@@ -210,6 +210,7 @@ public class GraphQLFactory {
 					.dataFetcher("suppliers", dataFetchers.getSupplierRequestsForPR())
 					.dataFetcher("audit", dataFetchers.getAuditMessagesForPR())
 					.dataFetcher("clusterRecord", dataFetchers.getClusterRecordForPR())
+					.dataFetcher("bibClusterId", dataFetchers.getBibClusterIdForPR())
 					.dataFetcher("requestingIdentity", dataFetchers.getPatronIdentityForPatronRequestRequest())
 					.dataFetcher("notes", patronRequestNoteDataFetchers.notesOfPatronRequest())
 					.dataFetcher("tags", patronRequestNoteDataFetchers.tagsOfPatronRequest())

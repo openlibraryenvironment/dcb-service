@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 
 import org.olf.dcb.core.model.BibRecord;
+import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.clustering.model.ClusterRecord;
 import org.olf.dcb.request.CannotFindSelectedBibException;
 import org.olf.dcb.storage.BibRepository;
@@ -59,8 +60,26 @@ public class SharedIndexService {
 	}
 
 	private Mono<BibRecord> getSelectedBib(ClusterRecord clusterRecord) {
-		return Mono.from(bibRepository.findById(clusterRecord.getSelectedBib()))
+		return Mono.justOrEmpty(clusterRecord.getSelectedBib())
+			.flatMap(id -> Mono.from(bibRepository.findById(id)))
 			.switchIfEmpty(Mono.error(new CannotFindSelectedBibException(clusterRecord)));
+	}
+
+	public Mono<ClusterRecord> findRequestCluster(PatronRequest request) {
+		final var submitted = Mono.justOrEmpty(request.getSubmittedBibClusterId())
+			.flatMap(id -> Mono.from(clusterRecordRepository.findById(id)));
+		final var bibId = request.getDcbBibId();
+		return Mono.justOrEmpty(bibId)
+			.flatMap(id -> Mono.from(bibRepository.findContributesToById(id)))
+			.filter(excludeDeleted(false))
+			.switchIfEmpty(submitted);
+	}
+
+	public Mono<PatronRequest> withCurrentRequestCluster(PatronRequest request) {
+		return findRequestCluster(request)
+			.map(ClusterRecord::getId)
+			.singleOptional()
+			.map(clusterId -> request.setCurrentBibClusterId(clusterId.orElse(null)));
 	}
 
 	private Mono<? extends ClusterRecord> findClusterRecord(UUID clusterRecordId, boolean includeDeleted) {

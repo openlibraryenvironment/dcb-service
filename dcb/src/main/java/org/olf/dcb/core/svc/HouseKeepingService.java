@@ -22,6 +22,7 @@ import reactor.util.function.Tuple2;
 import reactor.util.function.Tuple3;
 
 import org.olf.dcb.storage.HostLmsRepository;
+import org.olf.dcb.core.clustering.RecordClusteringService;
 import org.olf.dcb.core.interaction.PingResponse;
 
 import io.micrometer.core.annotation.Timed;
@@ -39,18 +40,21 @@ import java.util.stream.Collectors;
 public class HouseKeepingService {
 	
 	private final R2dbcOperations dbops;
+	private final RecordClusteringService recordClusteringService;
   private final AlarmsService alarmsService;
   private final SyslogService syslogService;
 	private final HostLmsPingService hostLmsPingService;
 
 	public HouseKeepingService(
 		R2dbcOperations dbops,
+		RecordClusteringService recordClusteringService,
 		HostLmsRepository hostLmsRepository,
 		AlarmsService alarmsService,
 		SyslogService syslogService,
 		HostLmsPingService hostLmsPingService) {
 
 		this.dbops = dbops;
+		this.recordClusteringService = recordClusteringService;
 		this.hostLmsPingService = hostLmsPingService;
 		this.hostLmsRepository = hostLmsRepository;
     this.alarmsService = alarmsService;
@@ -71,6 +75,7 @@ public class HouseKeepingService {
   private Map<String,Object> reprocessStatusReport = new HashMap<String,Object>();
 
   private static final int BATCH_SIZE = 10_000;
+  private static final int EMPTY_CLUSTER_BATCH_SIZE = 500;
 
   private static final String QUERY_DUPLICATE_IDS = """
       SELECT id FROM (
@@ -155,12 +160,6 @@ public class HouseKeepingService {
 
   private static final String TOUCH_BIB_OWNING_CLUSTER = """
     update cluster_record set date_updated = now() where id in ( select br.contributes_to from bib_record br where br.d = $1 )
-  """;
-
-  // First mark any clusters that no longer have bibs as deleted (All bibs directed to other clusters - DELETED bibs is another case we need to service)
-  private static final String PURGE_EMPTY_CLUSTERS = """
-    update cluster_record set is_deleted = true, date_updated=now()  where id in (
-    select cr.id from cluster_record cr left outer join bib_record br on br.contributes_to = cr.id group by cr.id having count(br.id) = 0 );
   """;
 
   // Find any clusters where the bib was modified after the cluster and touch the cluster
@@ -509,11 +508,12 @@ public class HouseKeepingService {
 			.thenReturn(tuple);
 	}	
 
+  // First mark any clusters that no longer have bibs as deleted (All bibs directed to other clusters - DELETED bibs is another case we need to service)
   private Mono<Void> purgeEmptyClusters() {
-    return Mono.from(dbops.withConnection(conn ->
-        Mono.from(conn.createStatement(PURGE_EMPTY_CLUSTERS).execute())
-            .flatMap(result -> Mono.from(result.getRowsUpdated()))
-    )).then();
+    return Mono.defer(() -> recordClusteringService.softDeleteEmptyClusterBatch(EMPTY_CLUSTER_BATCH_SIZE))
+        .repeat()
+        .takeUntil(count -> count < EMPTY_CLUSTER_BATCH_SIZE)
+        .then();
   }
 
   private Mono<Void> touchUpdatedClusters() {

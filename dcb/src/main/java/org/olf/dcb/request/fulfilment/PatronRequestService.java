@@ -13,8 +13,11 @@ import org.olf.dcb.core.interaction.HostLmsItem;
 import org.olf.dcb.core.model.Patron;
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.PatronRequestAudit;
+import org.olf.dcb.request.CannotFindSelectedBibException;
 import org.olf.dcb.request.fulfilment.PatronService.PatronId;
 import org.olf.dcb.request.fulfilment.PlacePatronRequestCommand.Requestor;
+import org.olf.dcb.request.resolution.CannotFindClusterRecordException;
+import org.olf.dcb.request.resolution.SharedIndexService;
 import org.olf.dcb.request.workflow.PatronRequestWorkflowService;
 import org.olf.dcb.storage.BibRepository;
 import org.olf.dcb.storage.PatronRequestAuditRepository;
@@ -48,6 +51,7 @@ public class PatronRequestService {
 	private final BeanProvider<PatronRequestAuditService> patronRequestAuditService;
 	private final HostLmsService hostLmsService;
 	private final BibRepository bibRepository;
+	private final SharedIndexService sharedIndexService;
 	private final AgencyRepository agencyRepository;
 	private final LocationService locationService;
 	private final IntMessageService intMessageService;
@@ -60,7 +64,7 @@ public class PatronRequestService {
 		BeanProvider<PatronRequestAuditService> patronRequestAuditService,
 															HostLmsService hostLmsService,
 															BibRepository bibRepository,
-		AgencyRepository agencyRepository, LocationService locationService,
+		SharedIndexService sharedIndexService, AgencyRepository agencyRepository, LocationService locationService,
 		IntMessageService intMessageService) {
 
 		this.patronRequestRepository = patronRequestRepository;
@@ -72,6 +76,7 @@ public class PatronRequestService {
 		this.patronRequestAuditService = patronRequestAuditService;
 		this.hostLmsService = hostLmsService;
 		this.bibRepository = bibRepository;
+		this.sharedIndexService = sharedIndexService;
 		this.agencyRepository = agencyRepository;
 		this.locationService = locationService;
 		this.intMessageService = intMessageService;
@@ -362,13 +367,19 @@ public class PatronRequestService {
 	private Mono<? extends PatronRequest> savePatronRequest(PatronRequest patronRequest) {
 		log.debug("savePatronRequest({})", patronRequest);
 
-		// Mono and publishers don't chain very well, so convert to mono
-		return Mono.from(patronRequestRepository.save(patronRequest));
+		return Mono.justOrEmpty(patronRequest.getSubmittedBibClusterId())
+			.flatMap(sharedIndexService::findSelectedBib)
+			.map(bib -> patronRequest.setDcbBibId(bib.getId()))
+			.onErrorComplete(CannotFindClusterRecordException.class)
+			.onErrorComplete(CannotFindSelectedBibException.class)
+			.defaultIfEmpty(patronRequest)
+			.flatMap(request -> Mono.from(patronRequestRepository.save(request)));
 	}
 
 	public Mono<PatronRequest> findById(UUID id) {
 		return Mono.from(patronRequestRepository.findById(id))
-			.zipWhen(this::findPatron, PatronRequestService::addPatron);
+			.zipWhen(this::findPatron, PatronRequestService::addPatron)
+			.flatMap(sharedIndexService::withCurrentRequestCluster);
 	}
 
 	private Mono<Patron> findPatron(PatronRequest patronRequest) {

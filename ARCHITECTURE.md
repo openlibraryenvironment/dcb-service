@@ -97,6 +97,14 @@ Persistence is owned by repositories in `storage` and implementations in
 records the business result (`SUPPLIED`, `NOT_SUPPLIED`, `CANCELLED`, or
 `UNKNOWN`) so finalisation does not erase whether fulfilment succeeded.
 
+`PatronRequest.dcbBibId` records the submitted cluster's selected DCB bib at
+placement. Workflow and GraphQL resolve its current cluster through catalogue
+membership. The submitted cluster ID stays in `bib_cluster_id` for fallback
+and historical queries. Cluster retirement copies the selected bib ID to
+older requests that lack it before clearing the cluster's selected bib.
+Housekeeping locates empty clusters through the repository and retires them
+through the same clustering service used during reclustering.
+
 No database schema changes are permitted without explicit approval. This includes
 new tables, columns, indexes, migrations, and changes to persisted domain model
 shape.

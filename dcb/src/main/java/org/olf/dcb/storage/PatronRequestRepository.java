@@ -42,6 +42,10 @@ public interface PatronRequestRepository {
 	@SingleResult
 	Publisher<PatronRequest> findById(@NotNull UUID id);
 
+	@SingleResult
+	@Vetoed
+	Publisher<Long> captureClusterBib(UUID clusterId, UUID bibId);
+
 	@NonNull
 	Publisher<PatronRequest> queryAll();
 

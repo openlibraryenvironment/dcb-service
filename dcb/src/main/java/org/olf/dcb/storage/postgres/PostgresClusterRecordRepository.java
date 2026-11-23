@@ -166,6 +166,18 @@ public interface PostgresClusterRecordRepository extends
 	@SingleResult
 	Publisher<ClusterRecord> findById(@NotNull UUID id);
 
+	@Override
+	@Query(value = """
+		SELECT cr.*
+		FROM cluster_record cr
+		WHERE (cr.is_deleted IS NOT TRUE OR cr.selected_bib IS NOT NULL)
+		  AND NOT EXISTS (SELECT 1 FROM bib_record b WHERE b.contributes_to = cr.id)
+		ORDER BY cr.id
+		LIMIT :batchSize
+		FOR UPDATE OF cr SKIP LOCKED
+		""", nativeQuery = true)
+	Publisher<ClusterRecord> findEmptyClustersForUpdate(int batchSize);
+
 	@Vetoed
 	@NonNull
 	@Override

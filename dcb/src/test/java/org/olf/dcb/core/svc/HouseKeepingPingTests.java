@@ -21,6 +21,7 @@ import org.olf.dcb.core.interaction.PingResponse;
 import org.olf.dcb.core.model.Alarm;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.storage.HostLmsRepository;
+import org.olf.dcb.core.clustering.RecordClusteringService;
 
 import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.serde.ObjectMapper;
@@ -33,7 +34,7 @@ class HouseKeepingPingTests {
 	private final AlarmsService alarmsService = mock(AlarmsService.class);
 
 	private final HouseKeepingService houseKeeping = new HouseKeepingService(mock(R2dbcOperations.class),
-		hostLmsRepository, alarmsService, mock(SyslogService.class),
+		mock(RecordClusteringService.class), hostLmsRepository, alarmsService, mock(SyslogService.class),
 		new HostLmsPingService(hostLmsService, hostLmsRepository, alarmsService, ObjectMapper.getDefault()));
 
 	@BeforeEach

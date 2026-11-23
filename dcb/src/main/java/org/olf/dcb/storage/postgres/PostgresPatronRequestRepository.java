@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 import io.micronaut.core.annotation.Nullable;
+import io.micronaut.core.async.annotation.SingleResult;
 import jakarta.transaction.Transactional;
 
 import org.olf.dcb.core.api.serde.DailyPatronRequestStat;
@@ -31,6 +32,16 @@ public interface PostgresPatronRequestRepository extends
         ReactiveStreamsPageableRepository<PatronRequest, UUID>, 
         ReactiveStreamsJpaSpecificationExecutor<PatronRequest>,
         PatronRequestRepository {
+
+	@Override
+	@SingleResult
+	// This backfill preserves the request's date_updated.
+	@Query(value = """
+		UPDATE patron_request
+		SET dcb_bib_id = :bibId
+		WHERE bib_cluster_id = :clusterId AND dcb_bib_id IS NULL
+		""", nativeQuery = true)
+	Publisher<Long> captureClusterBib(UUID clusterId, UUID bibId);
 	
 	// TODO: This currently ignores the values passed in.... We need to fix that,
 	// but the expansion seems to count each individual item in the expansion as a

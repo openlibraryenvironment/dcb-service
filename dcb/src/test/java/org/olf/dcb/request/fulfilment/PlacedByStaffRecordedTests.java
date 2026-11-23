@@ -18,6 +18,7 @@ import org.olf.dcb.core.IntMessageService;
 import org.olf.dcb.core.model.Patron;
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.svc.LocationService;
+import org.olf.dcb.request.resolution.SharedIndexService;
 import org.olf.dcb.request.workflow.PatronRequestWorkflowService;
 import org.olf.dcb.storage.AgencyRepository;
 import org.olf.dcb.storage.BibRepository;
@@ -45,11 +46,14 @@ class PlacedByStaffRecordedTests {
 		when(findOrCreatePatronService.findOrCreatePatron(any(), any(), any()))
 			.thenReturn(Mono.just(Patron.builder().id(UUID.randomUUID()).build()));
 
+		final var sharedIndexService = mock(SharedIndexService.class);
+		when(sharedIndexService.findSelectedBib(any())).thenReturn(Mono.empty());
+
 		service = new PatronRequestService(patronRequestRepository,
 			mock(PatronRequestWorkflowService.class), mock(PatronService.class),
 			findOrCreatePatronService, preflightChecksService,
 			mock(PatronRequestAuditRepository.class), mock(BeanProvider.class), mock(HostLmsService.class),
-			mock(BibRepository.class), mock(AgencyRepository.class), mock(LocationService.class),
+			mock(BibRepository.class), sharedIndexService, mock(AgencyRepository.class), mock(LocationService.class),
 			new IntMessageService());
 	}
 

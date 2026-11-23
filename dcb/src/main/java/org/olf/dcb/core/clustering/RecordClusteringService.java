@@ -25,6 +25,7 @@ public interface RecordClusteringService {
 	Mono<ClusterRecord> softDelete(ClusterRecord theRecord);
 
 	Mono<Void> softDeleteByIdInList(Collection<UUID> ids);
+	Mono<Integer> softDeleteEmptyClusterBatch(int batchSize);
 
 	Mono<Page<UUID>> findNextPageUpdatedBefore(Instant before, Pageable page);
 	

@@ -29,6 +29,7 @@ import org.olf.dcb.core.model.Location;
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.svc.LocationService;
 import org.olf.dcb.request.workflow.PatronRequestWorkflowService;
+import org.olf.dcb.request.resolution.SharedIndexService;
 import org.olf.dcb.storage.AgencyRepository;
 import org.olf.dcb.storage.BibRepository;
 import org.olf.dcb.storage.PatronRequestAuditRepository;
@@ -87,7 +88,7 @@ class WalkUpRequestTests {
 			mock(PatronRequestWorkflowService.class), mock(PatronService.class),
 			mock(FindOrCreatePatronService.class), preflightChecksService,
 			mock(PatronRequestAuditRepository.class), mock(BeanProvider.class), hostLmsService,
-			bibRepository, agencyRepository, locationService, new IntMessageService());
+			bibRepository, mock(SharedIndexService.class), agencyRepository, locationService, new IntMessageService());
 	}
 
 	@Test

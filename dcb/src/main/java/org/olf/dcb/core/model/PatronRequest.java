@@ -32,6 +32,7 @@ import io.micronaut.data.annotation.DateCreated;
 import io.micronaut.data.annotation.DateUpdated;
 import io.micronaut.data.annotation.Id;
 import io.micronaut.data.annotation.MappedEntity;
+import io.micronaut.data.annotation.MappedProperty;
 import io.micronaut.data.annotation.Relation;
 import io.micronaut.data.annotation.Transient;
 import io.micronaut.data.annotation.TypeDef;
@@ -171,7 +172,30 @@ public Status getNextExpectedStatus(String activeWorkflow) {
 
 	@Nullable
 	@TypeDef(type = DataType.UUID)
-	private UUID bibClusterId;
+	@MappedProperty("bib_cluster_id")
+	private UUID submittedBibClusterId;
+	@Nullable
+	@TypeDef(type = DataType.UUID)
+	private UUID dcbBibId;
+	@Nullable
+	@Transient
+	private UUID currentBibClusterId;
+
+	@Transient
+	@Nullable
+	public UUID getBibClusterId() {
+		return currentBibClusterId != null ? currentBibClusterId : submittedBibClusterId;
+	}
+
+	public PatronRequest setBibClusterId(UUID bibClusterId) {
+		return setSubmittedBibClusterId(bibClusterId);
+	}
+
+	public static class PatronRequestBuilder {
+		public PatronRequestBuilder bibClusterId(UUID bibClusterId) {
+			return submittedBibClusterId(bibClusterId);
+		}
+	}
 
 	@Nullable
 	@Size(max = 32)

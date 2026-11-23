@@ -18,6 +18,7 @@ import org.olf.dcb.core.interaction.HostLmsClient;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.core.model.SupplierRequest;
 import org.olf.dcb.core.svc.LocationService;
+import org.olf.dcb.request.resolution.SharedIndexService;
 import org.olf.dcb.request.resolution.SupplierRequestService;
 import org.olf.dcb.storage.AgencyRepository;
 import org.olf.dcb.storage.LibraryRepository;
@@ -45,7 +46,8 @@ class LenderDetailsEnrichmentResilienceTests {
 		mock(LocationService.class),
 		hostLmsService,
 		mock(PatronService.class),
-		mock(PatronRequestAuditService.class));
+		mock(PatronRequestAuditService.class),
+		mock(SharedIndexService.class));
 
 	// per_class test instance lifecycle is the module default, so the mock is
 	// shared between methods - reset it to keep each stubbing independent.

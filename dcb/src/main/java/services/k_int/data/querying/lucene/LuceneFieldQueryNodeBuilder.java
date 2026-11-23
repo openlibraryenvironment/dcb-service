@@ -31,6 +31,7 @@ public class LuceneFieldQueryNodeBuilder<T> implements JpaQuerySpecificationBuil
 	 * @see QueryPath
 	 */
 	public static final Map<String, QueryPath> QUERY_PATHS = Map.of(
+		"bibClusterId", QueryPath.property("submittedBibClusterId"),
 		// PatronRequest records the supplier on the supplier request, not on itself
 		"supplyingAgencyCode", QueryPath.joining("supplierRequests").matching("localAgency"),
 

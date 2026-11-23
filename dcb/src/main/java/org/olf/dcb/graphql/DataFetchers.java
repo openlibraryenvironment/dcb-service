@@ -15,6 +15,7 @@ import org.olf.dcb.core.model.*;
 import org.olf.dcb.core.clustering.model.*;
 import org.olf.dcb.core.svc.HostLmsPingService;
 import org.olf.dcb.dataimport.job.model.SourceRecord;
+import org.olf.dcb.request.resolution.SharedIndexService;
 import org.olf.dcb.storage.AgencyGroupMemberRepository;
 import org.olf.dcb.storage.HostLmsRepository;
 import org.olf.dcb.storage.LibraryGroupMemberRepository;
@@ -92,6 +93,7 @@ public class DataFetchers {
 	private final AgencyScopeResolver agencyScopeResolver;
 	private final MappingAccessService mappingAccessService;
 	private final HostLmsPingService hostLmsPingService;
+	private final SharedIndexService sharedIndexService;
 
 	public DataFetchers(AgencyScopeResolver agencyScopeResolver,
 											MappingAccessService mappingAccessService,
@@ -123,11 +125,12 @@ public class DataFetchers {
 											PostgresRoleRepository postgresRoleRepository,
 											PostgresSourceRecordRepository postgresSourceRecordRepository,
 											PostgresAlarmRepository postgresAlarmRepository,
-											QueryService qs) {
+											QueryService qs, SharedIndexService sharedIndexService) {
 		this.qs = qs;
 		this.agencyScopeResolver = agencyScopeResolver;
 		this.mappingAccessService = mappingAccessService;
 		this.hostLmsPingService = hostLmsPingService;
+		this.sharedIndexService = sharedIndexService;
 		this.postgresAgencyRepository = postgresAgencyRepository;
 		this.agencyGroupMemberRepository = agencyGroupMemberRepository;
 		this.postgresPatronRequestRepository = postgresPatronRequestRepository;
@@ -224,6 +227,7 @@ public class DataFetchers {
 			if ( pageno == null ) pageno = Integer.valueOf(0);
 			if ( pagesize == null ) pagesize = Integer.valueOf(10);
 			if ( order == null ) order = "dateCreated";
+			if ( "bibClusterId".equals(order) ) order = "submittedBibClusterId";
 			if ( direction == null ) direction = "ASC";
 
 			Sort.Order.Direction orderBy =  Sort.Order.Direction.valueOf(direction);
@@ -626,7 +630,17 @@ public class DataFetchers {
 		return env -> {
 			PatronRequest parent = (PatronRequest) env.getSource();
 			log.debug("Get the Bib Cluster Record for {}", parent);
-			return Mono.from(postgresClusterRecordRepository.findById(parent.getBibClusterId())).toFuture();
+			return sharedIndexService.findRequestCluster(parent).toFuture();
+		};
+	}
+
+	public DataFetcher<CompletableFuture<UUID>> getBibClusterIdForPR() {
+		return env -> {
+			PatronRequest request = env.getSource();
+			return sharedIndexService.findRequestCluster(request)
+				.map(ClusterRecord::getId)
+				.switchIfEmpty(Mono.justOrEmpty(request.getSubmittedBibClusterId()))
+				.toFuture();
 		};
 	}
 

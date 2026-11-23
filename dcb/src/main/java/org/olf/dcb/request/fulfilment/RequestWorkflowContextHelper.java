@@ -20,6 +20,7 @@ import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.SupplierRequest;
 import org.olf.dcb.core.svc.LocationService;
 import org.olf.dcb.request.fulfilment.PatronService.PatronId;
+import org.olf.dcb.request.resolution.SharedIndexService;
 import org.olf.dcb.request.resolution.SupplierRequestService;
 import org.olf.dcb.request.workflow.UnsupportedWorkflowProblem;
 import org.olf.dcb.request.workflow.exceptions.UnableToFindPickupLocationProblem;
@@ -50,6 +51,7 @@ public class RequestWorkflowContextHelper {
 	private final HostLmsService hostLmsService;
 	private final PatronService patronService;
 	private final PatronRequestAuditService patronRequestAuditService;
+	private final SharedIndexService sharedIndexService;
 
 	public Mono<RequestWorkflowContext> fetchWorkflowContext(UUID patronRequestUUID) {
 		return Mono.from(patronRequestRepository.findById(patronRequestUUID))
@@ -71,6 +73,7 @@ public class RequestWorkflowContextHelper {
 			.flatMap(this::resolvePickupLocationAgency)
 			.flatMap(this::decorateWithPickupLibrary)
 			.flatMap(this::decorateWithPickupPatronIdentity)
+			.flatMap(ctx -> sharedIndexService.withCurrentRequestCluster(ctx.getPatronRequest()).thenReturn(ctx))
 			.onErrorResume(error -> {
 				log.error("Error in RequestWorkflowContextHelper fromPatronRequest: {}",
 					getValue(error, Throwable::getMessage, "No error message available"), error);

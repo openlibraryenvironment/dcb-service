@@ -106,6 +106,9 @@ public interface ClusterRecordRepository {
 	@NonNull
 	@SingleResult
 	Publisher<Void> delete(@NonNull UUID id);
+
+	@Vetoed
+	Publisher<ClusterRecord> findEmptyClustersForUpdate(int batchSize);
 	
 	@SingleResult
 	@Vetoed

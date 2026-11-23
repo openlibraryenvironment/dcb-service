@@ -39,6 +39,7 @@ import org.olf.dcb.ingest.IngestService;
 import org.olf.dcb.ingest.conversion.SourceToIngestRecordConverter;
 import org.olf.dcb.storage.ClusterRecordRepository;
 import org.olf.dcb.storage.MatchPointRepository;
+import org.olf.dcb.storage.PatronRequestRepository;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -81,6 +82,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 	private static final double COMPARISON_THRESHOLD = 0.9;
 
 	private final ClusterRecordRepository clusterRecords;
+	private final PatronRequestRepository patronRequests;
 	private final Optional<SourceRecordService> sourceRecordService;
 	private final BeanProvider<HostLmsService> hostLmsService;
 	private final BeanProvider<SharedIndexService> sharedIndexService;
@@ -92,6 +94,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 
 	public DefaultRecordClusteringService(
 			ClusterRecordRepository clusterRecordRepository,
+			PatronRequestRepository patronRequests,
 			BibRecordService bibRecordService,
 			Environment environment,
 			MatchPointRepository matchPointRepository,
@@ -99,6 +102,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			BeanProvider<SharedIndexService> sharedIndexService, MatchpointService matchpointservice, ReactiveTransactionalBehaviours transactionalBehaviours, ProcessAuditService genericAuditService, BeanProvider<ClusterHousekeepingService> housekeepingProvider,
 			BeanProvider<HostLmsService> hostLmsService) {
 		this.clusterRecords = clusterRecordRepository;
+		this.patronRequests = patronRequests;
 		this.sourceRecordService = sourceRecordService;
 		this.hostLmsService = hostLmsService;
 		this.sharedIndexService = sharedIndexService;
@@ -150,16 +154,17 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 		log.debug("Soft delete {}", theRecord.getId());
 		return Mono.justOrEmpty(theRecord)
 				.filter(cr -> Objects.nonNull(cr.getId()))
-				.flatMap(current ->
 				// Create a new record for the deleted item.
-				Mono.just(ClusterRecord.builder()
-					.id(current.getId())
-					.dateCreated(current.getDateCreated())
-					.isDeleted(true)
-					.build())
-
-					.flatMap(deleted -> this.saveOrUpdate(deleted)
-							.thenReturn(deleted))
+				// Copy the selected bib to older requests that lack it before the new record clears it.
+				// If an earlier retirement already cleared the selected bib, there is nothing to copy.
+				.flatMap(current -> Mono.justOrEmpty(current.getSelectedBib())
+					.flatMap(bibId -> Mono.from(patronRequests.captureClusterBib(current.getId(), bibId)))
+					.then(Mono.fromSupplier(() -> ClusterRecord.builder()
+						.id(current.getId())
+						.dateCreated(current.getDateCreated())
+						.isDeleted(true)
+						.build()))
+					.flatMap(deleted -> this.saveOrUpdate(deleted).thenReturn(deleted))
 					.doOnNext(cr -> log.debug("Soft deleted cluster {}", cr.getId())));
 	}
 
@@ -173,6 +178,18 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 		return findAllByIdInList(ids)
 				.flatMap(this::softDelete)
 				.then();
+	}
+
+	@Override
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public Mono<Integer> softDeleteEmptyClusterBatch(int batchSize) {
+		return Flux.from(clusterRecords.findEmptyClustersForUpdate(batchSize))
+			.collectList()
+			.flatMap(clusters -> Flux.fromIterable(clusters)
+				.concatMap(cluster -> bibRecords.findAllByContributesTo(cluster).hasElements()
+					// A bib may have joined before the cluster row was locked.
+					.flatMap(hasBibs -> hasBibs ? Mono.empty() : softDelete(cluster)))
+				.then(Mono.just(clusters.size())));
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
