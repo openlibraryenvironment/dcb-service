@@ -178,6 +178,28 @@ class DataChangeUndoTests {
 	}
 
 	@Test
+	void anOperationWithAnyChangeNotOfferedIsRefusedWhole() {
+		final var agency = UUID.randomUUID();
+		final var location = UUID.randomUUID();
+		sql.run(Map.of(),
+			"insert into agency (id, code, name) values ('%s', 'UNDO-%s', 'Leaving')".formatted(agency, agency.toString().substring(0, 8)),
+			"insert into location (id, code, name, agency_fk) values ('%s', 'UNDO-%s', 'Branch', '%s')"
+				.formatted(location, location.toString().substring(0, 8), agency));
+
+		sql.run(EDITOR,
+			"delete from location where id = '%s'".formatted(location),
+			"delete from agency where id = '%s'".formatted(agency));
+
+		final var check = check(entry(location, "DELETE"));
+
+		assertThat(check.get("possible"), is(false));
+		assertThat(check.get("reason"), is("An agency deletion cannot be undone here."));
+		assertThat(undo(entry(location, "DELETE"), List.of("ADMIN")).getErrors().toString(),
+			containsString("An agency deletion cannot be undone here."));
+		assertThat(sql.column("select count(*) from location where id = $1", Long.class, location), is(List.of(0L)));
+	}
+
+	@Test
 	void aChangeOlderThanTheWindowIsNotOffered() {
 		final var person = newPerson();
 		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));

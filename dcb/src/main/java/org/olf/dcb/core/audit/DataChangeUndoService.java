@@ -147,7 +147,7 @@ public class DataChangeUndoService {
 			return Optional.of("A change to %s cannot be undone here.".formatted(readable(entry.entityType())));
 		}
 		if (!rule.actions().contains(entry.action())) {
-			return Optional.of("A %s %s cannot be undone here.".formatted(readable(entry.entityType()), past(entry.action())));
+			return Optional.of("%s cannot be undone here.".formatted(withArticle(readable(entry.entityType()) + " " + past(entry.action()))));
 		}
 
 		return rule.protectedColumns().stream()
@@ -219,6 +219,10 @@ public class DataChangeUndoService {
 
 	private static String readable(String name) {
 		return name.replace('_', ' ');
+	}
+
+	private static String withArticle(String phrase) {
+		return ("aeiou".indexOf(phrase.charAt(0)) >= 0 ? "An " : "A ") + phrase;
 	}
 
 	private static String past(String action) {
