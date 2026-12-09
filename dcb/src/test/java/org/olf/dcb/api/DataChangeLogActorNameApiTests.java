@@ -1,5 +1,7 @@
 package org.olf.dcb.api;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
@@ -9,7 +11,6 @@ import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 import static org.olf.dcb.security.RoleNames.ADMINISTRATOR;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -140,7 +141,7 @@ class DataChangeLogActorNameApiTests {
 		final var saved = client.toBlocking().retrieve(HttpRequest.POST("/agencies", agency(code))
 			.bearerAuth(token(shape)), AgencyDTO.class);
 
-		assertThat(latestEntry(saved.getId()), is(expected(shape)));
+		assertThat(entry(saved.getId(), "INSERT"), is(expected(shape)));
 	}
 
 	@ParameterizedTest
@@ -155,7 +156,7 @@ class DataChangeLogActorNameApiTests {
 			.bearerAuth(token(shape)), String.class);
 
 		assertThat(response, not(containsString("errors")));
-		assertThat(latestEntry(agency.getId()), is(expected(shape)));
+		assertThat(entry(agency.getId(), "UPDATE"), is(expected(shape)));
 		assertThat(sql.column("select last_edited_by from agency where id = $1", String.class, agency.getId()),
 			is(List.of(shape.recordedName())));
 	}
@@ -195,21 +196,21 @@ class DataChangeLogActorNameApiTests {
 			.build();
 	}
 
-	private static Map<String, String> expected(Shape shape) {
-		return Map.of("last_edited_by", shape.recordedName(), "actor_issuer", shape.issuer(),
-			"actor_subject", shape.subject());
+	private static List<String> expected(Shape shape) {
+		return List.of(shape.recordedName(), shape.issuer(), shape.subject());
 	}
 
-	private Map<String, String> latestEntry(UUID entity) {
-		final var entry = new HashMap<String, String>();
+	/**
+	 * The entry's recorded name, issuer and subject, read as one row. Waits for it: the GraphQL
+	 * mutations answer before their transaction commits, as they did before the change log.
+	 */
+	private List<String> entry(UUID entity, String action) {
+		final var found = await().atMost(10, SECONDS).until(() -> sql.column("""
+			select concat_ws(' | ', coalesce(last_edited_by, '-'), coalesce(actor_issuer, '-'), coalesce(actor_subject, '-'))
+			from data_change_log where entity_id = $1 and action_info = $2 order by sequence desc limit 1""",
+			String.class, entity, action), rows -> !rows.isEmpty());
 
-		for (var column : List.of("last_edited_by", "actor_issuer", "actor_subject")) {
-			entry.put(column, sql.column("""
-				select %s from data_change_log where entity_id = $1 order by sequence desc limit 1"""
-				.formatted(column), String.class, entity).get(0));
-		}
-
-		return entry;
+		return List.of(found.get(0).split(" \\| "));
 	}
 
 	private List<String> warningsWhile(Runnable action) {
