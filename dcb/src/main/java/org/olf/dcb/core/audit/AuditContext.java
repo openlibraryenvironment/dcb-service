@@ -56,4 +56,12 @@ public record AuditContext(
 		return operation != null ? this
 			: new AuditContext(issuer, subject, name, system, reason, category, referenceUrl, UUID.randomUUID());
 	}
+
+	/**
+	 * Who acted, as an application log line may name them: the process, or only that a person
+	 * did. A person's name can be their subject, which no log line carries; the change log has it.
+	 */
+	public String loggableActor() {
+		return system != null ? system : "a member of staff";
+	}
 }

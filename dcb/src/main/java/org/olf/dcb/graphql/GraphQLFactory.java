@@ -67,6 +67,7 @@ public class GraphQLFactory {
 			UpdateAgencyDataFetcher updateAgencyDataFetcher,
 			CreateHostLmsDataFetcher createHostLmsDataFetcher,
 			UpdateHostLmsDataFetcher updateHostLmsDataFetcher,
+			DataChangeLogDataFetchers dataChangeLogDataFetchers,
 			LibraryUserDataFetchers libraryUserDataFetchers,
 			PatronRequestNoteDataFetchers patronRequestNoteDataFetchers,
 			StaffNotificationDataFetcher staffNotificationDataFetcher,
@@ -91,6 +92,7 @@ public class GraphQLFactory {
 				.type(TypeRuntimeWiring.newTypeWiring("Query")
 						.dataFetcher("agencies", dataFetchers.getAgenciesDataFetcher())
 						.dataFetcher("hostLms", dataFetchers.getHostLMSDataFetcher())
+						.dataFetcher("dataChangeUndoCheck", dataChangeLogDataFetchers.dataChangeUndoCheck())
 						.dataFetcher("locations", dataFetchers.getLocationsDataFetcher())
 						.dataFetcher("agencyGroups", dataFetchers.getPaginatedAgencyGroupsDataFetcher())
 						.dataFetcher("patronRequests", dataFetchers.getPatronRequestsDataFetcher())
@@ -161,6 +163,8 @@ public class GraphQLFactory {
 						.dataFetcher("resendLibraryUserInvite", libraryUserDataFetchers.resendLibraryUserInviteDataFetcher())
 						.dataFetcher("addPatronRequestNote", patronRequestNoteDataFetchers.addPatronRequestNote())
 						.dataFetcher("retractPatronRequestNote", patronRequestNoteDataFetchers.retractPatronRequestNote())
+						.dataFetcher("undoDataChange", dataChangeLogDataFetchers.undoDataChange())
+						.dataFetcher("purgeDataChangeLog", dataChangeLogDataFetchers.purgeDataChangeLog())
 						.dataFetcher("tagPatronRequest", patronRequestNoteDataFetchers.tagPatronRequest())
 						.dataFetcher("untagPatronRequest", patronRequestNoteDataFetchers.untagPatronRequest())
 						.dataFetcher("createRequestTag", patronRequestNoteDataFetchers.createRequestTag())

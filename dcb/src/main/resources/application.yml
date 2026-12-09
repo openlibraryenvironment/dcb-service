@@ -298,6 +298,7 @@ dcb:
         - "0:0:0:0:0:0:0:1" # Allow localhost IP6
 
     # admin-ui: the DCB Admin access bar is off unless client-id is set; mode defaults to WARN. AdminUiAccessConfig.
+  # data-change-log.retention: no default, a consortium decision; unset, nothing is purged. DataChangeLogRetentionConfig.
   shutdown:
     # Wait up to 60s on shutdown for ingest processes to end
     maxwait: 0

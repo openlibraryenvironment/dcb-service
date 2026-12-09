@@ -81,4 +81,9 @@ public class DataChangeLog {
 	@Nullable
 	@TypeDef(type = DataType.UUID)
 	private UUID operationId;
+
+	/** The operation this entry undid, when an undo wrote it. */
+	@Nullable
+	@TypeDef(type = DataType.UUID)
+	private UUID undoesOperationId;
 }

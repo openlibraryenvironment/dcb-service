@@ -1,0 +1,263 @@
+package org.olf.dcb.core.audit;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.is;
+import static org.olf.dcb.graphql.GraphQLSecurityContextCustomizer.AGENCY_CODES;
+import static org.olf.dcb.test.PublisherUtils.singleValueFrom;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+import org.olf.dcb.graphql.GraphQLAudit;
+import org.olf.dcb.test.DcbTest;
+import org.olf.dcb.test.TransactionSql;
+
+import graphql.ExecutionInput;
+import graphql.ExecutionResult;
+import graphql.GraphQL;
+import io.micronaut.data.r2dbc.operations.R2dbcOperations;
+import jakarta.inject.Inject;
+
+/**
+ * Undo, through the real schema: one action is reversed whole, a field changed since stops it,
+ * only the allowed record types and actions are offered, and it is itself recorded.
+ */
+@DcbTest
+class DataChangeUndoTests {
+	private static final Map<String, String> EDITOR = Map.of(
+		"dcb.actor_name", "the-editor", "dcb.actor_subject", "editor-subject");
+
+	@Inject
+	GraphQL graphQL;
+	@Inject
+	TransactionSql sql;
+	@Inject
+	R2dbcOperations operations;
+	@Inject
+	AuditedWrites auditedWrites;
+
+	@Test
+	void anEditIsUndoneAndTheUndoIsRecorded() {
+		final var person = newPerson();
+		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));
+
+		final var result = undo(entry(person, "UPDATE"), List.of("CONSORTIUM_ADMIN"));
+
+		assertThat(result.getErrors().toString(), result.getErrors().isEmpty(), is(true));
+		assertThat(firstName(person), is("First"));
+
+		final var undoEntry = sql.column("""
+			select last_edited_by || ' / ' || change_category || ' / ' || reason from data_change_log
+			where entity_id = $1 and undoes_operation_id is not null""", String.class, person);
+		assertThat(undoEntry, is(List.of("undoer / Undo / Typed the wrong name")));
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void theLogSaysWhichOperationAnUndoUndid() {
+		final var person = newPerson();
+		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));
+		final var change = entry(person, "UPDATE");
+		final var undone = sql.column("select operation_id::text from data_change_log where id = $1", String.class, change);
+
+		undo(change, List.of("ADMIN"));
+
+		final var undoEntry = sql.column("select id::text from data_change_log where entity_id = $1 and undoes_operation_id is not null",
+			String.class, person).get(0);
+		final var result = graphQL.execute(ExecutionInput.newExecutionInput()
+			.query("query($query: String) { dataChangeLog(query: $query) { content { undoesOperationId } } }")
+			.variables(Map.of("query", "id:" + undoEntry))
+			.graphQLContext(Map.of("roles", List.of("ADMIN"), "userName", "reader", AGENCY_CODES, List.of()))
+			.build());
+
+		assertThat(result.getErrors().toString(), result.getErrors().isEmpty(), is(true));
+		final var content = (List<Map<String, Object>>) ((Map<String, Object>) ((Map<String, Object>) result.getData())
+			.get("dataChangeLog")).get("content");
+		assertThat(content.get(0).get("undoesOperationId"), is(undone.get(0)));
+	}
+
+	@Test
+	void anActionIsUndoneOnlyOnce() {
+		final var person = newPerson();
+		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));
+		final var change = entry(person, "UPDATE");
+
+		undo(change, List.of("ADMIN"));
+
+		assertThat(undo(change, List.of("ADMIN")).getErrors().toString(), containsString("already been undone"));
+	}
+
+	@Test
+	void aFieldChangedSinceStopsTheUndo() {
+		final var person = newPerson();
+		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));
+		final var change = entry(person, "UPDATE");
+		sql.run(EDITOR, "update person set first_name = 'Later' where id = '%s'".formatted(person));
+
+		assertThat(undo(change, List.of("ADMIN")).getErrors().toString(), containsString("The first name has changed since"));
+		assertThat(firstName(person), is("Later"));
+	}
+
+	@Test
+	void aDeletedRecordIsRecreated() {
+		final var person = newPerson();
+		sql.run(EDITOR, "delete from person where id = '%s'".formatted(person));
+
+		undo(entry(person, "DELETE"), List.of("ADMIN"));
+
+		assertThat(firstName(person), is("First"));
+	}
+
+	@Test
+	void aWholeImportIsUndoneTogether() {
+		final var previous = UUID.randomUUID();
+		final var imported = UUID.randomUUID();
+		sql.run(Map.of(), mapping(previous, "OLD"));
+
+		sql.run(EDITOR,
+			"update reference_value_mapping set deleted = true where id = '%s'".formatted(previous),
+			mapping(imported, "NEW"));
+
+		final var check = check(entry(imported, "INSERT"));
+		assertThat(check.toString(), check.get("possible"), is(true));
+		assertThat(check.get("entries"), is(2));
+
+		undo(entry(imported, "INSERT"), List.of("ADMIN"));
+
+		assertThat(deleted(previous), is(false));
+		assertThat(deleted(imported), is(true));
+	}
+
+	@Test
+	void aCheckChangesNothing() {
+		final var person = newPerson();
+		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));
+
+		assertThat(check(entry(person, "UPDATE")).get("possible"), is(true));
+		assertThat(firstName(person), is("Mistaken"));
+	}
+
+	@Test
+	void aLibrarySystemChangeIsNotOffered() {
+		final var hostLms = UUID.randomUUID();
+		sql.run(EDITOR, """
+			insert into host_lms (id, code, name, lms_client_class, client_config)
+			values ('%s', '%s', 'Undoable?', 'org.olf.dcb.core.interaction.sierra.SierraLmsClient', '{}')
+			""".formatted(hostLms, "U" + hostLms.toString().substring(0, 8)));
+		sql.run(EDITOR, "update host_lms set name = 'Renamed' where id = '%s'".formatted(hostLms));
+
+		final var check = check(entry(hostLms, "UPDATE"));
+
+		assertThat(check.get("possible"), is(false));
+		assertThat((String) check.get("reason"), containsString("host lms cannot be undone"));
+	}
+
+	@Test
+	void aLocationCreationIsNotOffered() {
+		final var location = UUID.randomUUID();
+		sql.run(EDITOR, "insert into location (id, code, name) values ('%s', 'UNDO-%s', 'New')"
+			.formatted(location, location.toString().substring(0, 8)));
+
+		assertThat((String) check(entry(location, "INSERT")).get("reason"), containsString("location creation cannot be undone"));
+	}
+
+	@Test
+	void aParticipationChangeIsNotOffered() {
+		final var agency = UUID.randomUUID();
+		sql.run(Map.of(), "insert into agency (id, code, name, is_supplying_agency) values ('%s', 'UNDO-%s', 'Agency', true)"
+			.formatted(agency, agency.toString().substring(0, 8)));
+		sql.run(EDITOR, "update agency set is_supplying_agency = false where id = '%s'".formatted(agency));
+
+		assertThat((String) check(entry(agency, "UPDATE")).get("reason"), containsString("is supplying agency"));
+	}
+
+	@Test
+	void aChangeOlderThanTheWindowIsNotOffered() {
+		final var person = newPerson();
+		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));
+
+		final var later = new DataChangeUndoService(operations, auditedWrites,
+			Clock.offset(Clock.systemUTC(), DataChangeUndoService.WINDOW.plus(Duration.ofDays(1))));
+
+		final var check = singleValueFrom(later.check(entry(person, "UPDATE"), AuditContext.system("test")));
+
+		assertThat(check.possible(), is(false));
+		assertThat(check.reason(), containsString("30 days"));
+	}
+
+	@Test
+	void aChangeRecordedBeforeUndoExistedIsNotOffered() {
+		final var entry = UUID.randomUUID();
+		sql.run(Map.of(), """
+			insert into data_change_log (id, entity_id, entity_type, action_info, changes, timestamp_logged)
+			values ('%s', '%s', 'person', 'UPDATE', '{}', current_timestamp)""".formatted(entry, UUID.randomUUID()));
+
+		assertThat((String) check(entry).get("reason"), containsString("before changes could be undone"));
+	}
+
+	@Test
+	void libraryStaffMayNotUndo() {
+		final var person = newPerson();
+		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));
+
+		assertThat(undo(entry(person, "UPDATE"), List.of("LIBRARY_ADMIN")).getErrors().toString(), containsString("Access denied"));
+		assertThat(firstName(person), is("Mistaken"));
+	}
+
+	private ExecutionResult undo(UUID entry, List<String> roles) {
+		return graphQL.execute(ExecutionInput.newExecutionInput()
+			.query("mutation($input: UndoDataChangeInput!) { undoDataChange(input: $input) { undone } }")
+			.variables(Map.of("input", Map.of("id", entry.toString(), "reason", "Typed the wrong name")))
+			.graphQLContext(Map.of("roles", roles, "userName", "undoer", GraphQLAudit.SUBJECT, "undoer-subject",
+				AGENCY_CODES, List.of()))
+			.build());
+	}
+
+	@SuppressWarnings("unchecked")
+	private Map<String, Object> check(UUID entry) {
+		final var result = graphQL.execute(ExecutionInput.newExecutionInput()
+			.query("query($id: ID!) { dataChangeUndoCheck(id: $id) { possible reason entries availableUntil } }")
+			.variables(Map.of("id", entry.toString()))
+			.graphQLContext(Map.of("roles", List.of("CONSORTIUM_ADMIN"), "userName", "checker", AGENCY_CODES, List.of()))
+			.build());
+
+		assertThat(result.getErrors().toString(), result.getErrors().isEmpty(), is(true));
+		return (Map<String, Object>) ((Map<String, Object>) result.getData()).get("dataChangeUndoCheck");
+	}
+
+	private UUID newPerson() {
+		final var person = UUID.randomUUID();
+		sql.run(Map.of(), """
+			insert into person (id, first_name, last_name, email, is_primary_contact)
+			values ('%s', 'First', 'Last', 'person@example.org', false)""".formatted(person));
+		return person;
+	}
+
+	private static String mapping(UUID id, String value) {
+		return """
+			insert into reference_value_mapping (id, from_context, from_category, from_value, to_context, to_category, to_value, deleted)
+			values ('%s', 'UNDO', 'ItemType', '%s', 'DCB', 'ItemType', 'BKM', false)""".formatted(id, value);
+	}
+
+	private UUID entry(UUID entity, String action) {
+		final var entries = sql.column("""
+			select id from data_change_log where entity_id = $1 and action_info = $2
+			order by sequence desc limit 1""", UUID.class, entity, action);
+		assertThat(entries, hasSize(1));
+		return entries.get(0);
+	}
+
+	private String firstName(UUID person) {
+		return sql.column("select first_name from person where id = $1", String.class, person).get(0);
+	}
+
+	private boolean deleted(UUID mapping) {
+		return sql.column("select deleted from reference_value_mapping where id = $1", Boolean.class, mapping).get(0);
+	}
+}
