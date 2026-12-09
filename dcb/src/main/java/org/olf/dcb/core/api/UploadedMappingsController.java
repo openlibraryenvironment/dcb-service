@@ -4,8 +4,10 @@ import static io.micronaut.http.MediaType.APPLICATION_JSON;
 import static io.micronaut.http.MediaType.MULTIPART_FORM_DATA;
 
 import io.micronaut.core.annotation.Nullable;
+import io.micronaut.security.authentication.Authentication;
 import io.micronaut.security.utils.SecurityService;
 import org.olf.dcb.core.api.exceptions.FileUploadValidationException;
+import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.model.ReferenceValueMapping;
 import org.olf.dcb.security.RoleNames;
 import org.olf.dcb.storage.ReferenceValueMappingRepository;
@@ -79,8 +81,9 @@ public class UploadedMappingsController {
 	@Post(value = "/upload", consumes = MULTIPART_FORM_DATA, produces = APPLICATION_JSON)
 	// Uploaded configuration is read and parsed synchronously when its publisher is subscribed.
 	@ExecuteOn(TaskExecutors.BLOCKING)
-	public Mono<UploadedConfigImport> post(CompletedFileUpload file, String code, String type, String category, String reason, @Nullable String changeCategory, @Nullable String changeReferenceUrl) {
+	public Mono<UploadedConfigImport> post(CompletedFileUpload file, String code, String type, String category, String reason, @Nullable String changeCategory, @Nullable String changeReferenceUrl, @Nullable Authentication authentication) {
 		String username = securityService.username().orElseThrow();
-			return configurationService.importConfiguration(type, category, code, file, reason, changeCategory, changeReferenceUrl, username);
+			return configurationService.importConfiguration(type, category, code, file, reason, changeCategory, changeReferenceUrl, username,
+				AuditContext.from(authentication, "mappings import").because(reason, changeCategory, changeReferenceUrl));
 	}
 }

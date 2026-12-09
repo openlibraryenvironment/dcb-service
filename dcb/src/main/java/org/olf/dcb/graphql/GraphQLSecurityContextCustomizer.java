@@ -73,6 +73,8 @@ public class GraphQLSecurityContextCustomizer implements GraphQLExecutionInputCu
 				Collection<String> agencyCodes = agencyCodesFrom(attributes);
 
 				putIfPresent(context, "currentUser", userID);
+				putIfPresent(context, GraphQLAudit.ISSUER, stringAttribute(attributes, "iss").orElse(null));
+				putIfPresent(context, GraphQLAudit.SUBJECT, stringAttribute(attributes, "sub").orElse(null));
 				putIfPresent(context, "userName", prefName);
 				putIfPresent(context, "userEmail", email);
 				putIfPresent(context, "userFullName", name);

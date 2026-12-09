@@ -5,6 +5,8 @@ import java.util.List;
 import jakarta.transaction.Transactional;
 import jakarta.transaction.Transactional.TxType;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Agency;
 import org.olf.dcb.core.model.DataAgency;
 import org.olf.dcb.core.model.DataHostLms;
@@ -51,14 +53,20 @@ public class ConfigurationService implements Runnable {
 
 	private final RefdataValueRepository refdataValueRepository;
 
+	private final AuditedWrites auditedWrites;
+
+	private static final AuditContext NETWORK_CONFIGURATION = AuditContext.system("network configuration ingest");
+
 	public ConfigurationService(List<IngestSourcesProvider> sourceProviders,
 			ShelvingLocationRepository shelvingLocationRepository, AgencyRepository agencyRepository,
-			LocationRepository locationRepository, RefdataValueRepository refdataValueRepository) {
+			LocationRepository locationRepository, RefdataValueRepository refdataValueRepository,
+			AuditedWrites auditedWrites) {
 		this.sourceProviders = sourceProviders;
 		this.shelvingLocationRepository = shelvingLocationRepository;
 		this.agencyRepository = agencyRepository;
 		this.locationRepository = locationRepository;
 		this.refdataValueRepository = refdataValueRepository;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@jakarta.annotation.PostConstruct
@@ -120,7 +128,8 @@ public class ConfigurationService implements Runnable {
 				.doOnNext(exists -> log.debug("Location with id {} exists? {}", l.getId(), exists))
 				// .map(exists -> Mono.fromDirect(exists ? locationRepository.update(l) :
 				// locationRepository.save(l)))
-				.flatMap(exists -> Mono.fromDirect(exists ? locationRepository.update(l) : locationRepository.save(l)))
+				.flatMap(exists -> auditedWrites.run(NETWORK_CONFIGURATION,
+					() -> Mono.fromDirect(exists ? locationRepository.update(l) : locationRepository.save(l))))
 				.doOnError(err -> {
 					log.error("Unable to upsert location {}:{}", l, err);
 				});
@@ -150,8 +159,9 @@ public class ConfigurationService implements Runnable {
 					.hostLms((DataHostLms) br.getLms()).build();
 
 			// log.debug("upsertAgency {}", br);
-			return Mono.from(agencyRepository.existsById(upsert_agency.getId())).flatMap(exists -> Mono
-					.fromDirect(exists ? agencyRepository.update(upsert_agency) : agencyRepository.save(upsert_agency)));
+			return Mono.from(agencyRepository.existsById(upsert_agency.getId())).flatMap(exists ->
+				auditedWrites.run(NETWORK_CONFIGURATION, () -> Mono
+					.fromDirect(exists ? agencyRepository.update(upsert_agency) : agencyRepository.save(upsert_agency))));
 		} else {
 			log.warn("Unable to save agency for statically configured HostLMS");
 			return Mono.empty();

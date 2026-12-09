@@ -2,6 +2,8 @@ package org.olf.dcb.export;
 
 import java.util.List;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.LibraryGroupMember;
 import org.olf.dcb.export.model.IngestResult;
 import org.olf.dcb.export.model.ProcessingResult;
@@ -19,9 +21,15 @@ public class IngestLibraryGroupMemberService {
 	
 	private final LibraryGroupMemberRepository libraryGroupMemberRepository;
 	
+	private static final AuditContext INGEST = AuditContext.system("configuration ingest");
+
+	private final AuditedWrites auditedWrites;
+
 	public IngestLibraryGroupMemberService(
-			LibraryGroupMemberRepository libraryGroupMemberRepository
+			LibraryGroupMemberRepository libraryGroupMemberRepository,
+		AuditedWrites auditedWrites
 	) {
+		this.auditedWrites = auditedWrites;
 		this.libraryGroupMemberRepository = libraryGroupMemberRepository;
 	}
 
@@ -47,7 +55,7 @@ public class IngestLibraryGroupMemberService {
 		LibraryGroupMember libraryGroupMember,
 		ProcessingResult processingResult 
 	) {
-		return(Mono.from(libraryGroupMemberRepository.saveOrUpdate(libraryGroupMember))
+		return(auditedWrites.run(INGEST, () -> Mono.from(libraryGroupMemberRepository.saveOrUpdate(libraryGroupMember)))
 			.doOnSuccess(a -> {
 				processingResult.success(libraryGroupMember.getId().toString(), libraryGroupMember.getLibrary().getId().toString());
 			})

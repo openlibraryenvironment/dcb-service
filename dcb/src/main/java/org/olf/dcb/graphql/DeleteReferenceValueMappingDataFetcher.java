@@ -12,6 +12,7 @@ import java.util.concurrent.CompletableFuture;
 
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.storage.ReferenceValueMappingRepository;
 
 import org.slf4j.Logger;
@@ -19,7 +20,6 @@ import org.slf4j.LoggerFactory;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Mono;
 
@@ -28,12 +28,12 @@ public class DeleteReferenceValueMappingDataFetcher implements DataFetcher<Compl
 
 	private static Logger log = LoggerFactory.getLogger(DeleteReferenceValueMappingDataFetcher.class);
 	private ReferenceValueMappingRepository referenceValueMappingRepository;
-	private R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	public DeleteReferenceValueMappingDataFetcher(ReferenceValueMappingRepository referenceValueMappingRepository,
-																	 R2dbcOperations r2dbcOperations) {
+																	 AuditedWrites auditedWrites) {
 		this.referenceValueMappingRepository = referenceValueMappingRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -64,7 +64,7 @@ public class DeleteReferenceValueMappingDataFetcher implements DataFetcher<Compl
 		UUID entityId = UUID.fromString(id);
 
 
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				Mono.from(referenceValueMappingRepository.findById(entityId))
 					.flatMap(referenceValueMapping -> {
 						if (referenceValueMapping == null) {

@@ -16,6 +16,8 @@ import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.olf.dcb.core.api.exceptions.EntityCreationException;
 import org.olf.dcb.core.api.exceptions.FileUploadValidationException;
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.core.model.Location;
 import org.olf.dcb.core.model.LocationCreationSource;
@@ -57,36 +59,40 @@ public class DCBConfigurationService {
 	private final LocationRepository locationRepository;
 	private final HostLmsRepository hostLmsRepository;
 	private final AgencyRepository agencyRepository;
+	private final AuditedWrites auditedWrites;
 
 	public DCBConfigurationService(
 		HttpClient httpClient,
 		ReferenceValueMappingRepository referenceValueMappingRepository,
 		NumericRangeMappingRepository numericRangeMappingRepository,
 		LocationRepository locationRepository, HostLmsRepository hostLmsRepository,
-		AgencyRepository agencyRepository) {
+		AgencyRepository agencyRepository, AuditedWrites auditedWrites) {
 		this.httpClient = httpClient;
 		this.referenceValueMappingRepository = referenceValueMappingRepository;
 		this.numericRangeMappingRepository = numericRangeMappingRepository;
 		this.locationRepository = locationRepository;
 		this.hostLmsRepository = hostLmsRepository;
 		this.agencyRepository = agencyRepository;
+		this.auditedWrites = auditedWrites;
 	}
 
 	List<String> validPatronTypes = Arrays.asList("ADULT", "CHILD", "FACULTY", "GRADUATE", "NOT_ELIGIBLE", "PATRON", "POSTDOC", "SENIOR", "STAFF", "UNDERGRADUATE", "YOUNG_ADULT");
 	List<String> validItemTypes = Arrays.asList("CIRC", "NONCIRC", "CIRCAV");
 
-	public Mono<ConfigImportResult> importConfiguration(String profile, String url) {
+	public Mono<ConfigImportResult> importConfiguration(String profile, String url, AuditContext caller) {
+		// One import is one action, though it writes row by row
+		final var context = caller.asOneOperation();
 
 		log.info("importConfiguration({},{})",profile,url);
 
 		return switch ( profile ) {
-			case "numericRangeMappingImport" -> numericRangeImport(url);
-			case "referenceValueMappingImport" -> referenceValueMappingImport(url);
+			case "numericRangeMappingImport" -> numericRangeImport(url, context);
+			case "referenceValueMappingImport" -> referenceValueMappingImport(url, context);
 			default -> Mono.just(ConfigImportResult.builder().message("ERROR").build());
 		};
 	}
 
-	private Mono<ConfigImportResult> referenceValueMappingImport(String url) {
+	private Mono<ConfigImportResult> referenceValueMappingImport(String url, AuditContext context) {
 		HttpRequest<?> request = HttpRequest.GET(url);
 
 		long start_time = System.currentTimeMillis();
@@ -95,7 +101,7 @@ public class DCBConfigurationService {
 			.flatMapMany( this::extractData )
 			.concatMap( rvm -> {
 				log.debug("Process ref value mapping from {}: {}",url,Arrays.toString(rvm));
-				return processReferenceValueMapping(rvm);
+				return processReferenceValueMapping(rvm, context);
 			})
 			.collectList()
 			.map(recordList -> ConfigImportResult.builder()
@@ -116,7 +122,9 @@ public class DCBConfigurationService {
 	 * @param file The mappings file (.tsv or .csv format).
 	 */
 
-	public Mono<UploadedConfigImport> importConfiguration(String type, String category, String code, CompletedFileUpload file, String reason, String changeCategory, String changeReferenceUrl, String username) {
+	public Mono<UploadedConfigImport> importConfiguration(String type, String category, String code, CompletedFileUpload file, String reason, String changeCategory, String changeReferenceUrl, String username, AuditContext caller) {
+		// One import is one action, though it writes row by row
+		final var context = caller.asOneOperation();
 		log.debug("importConfiguration({}, {}, {}, for user {})", type, category, file.getFilename(), username);
 
 		if (code == null || code.isEmpty() || code.equals("undefined")) {
@@ -145,7 +153,8 @@ public class DCBConfigurationService {
 				reason,
 				changeCategory,
 				changeReferenceUrl,
-				username
+				username,
+				context
 			))
 			.doOnNext(uci -> {
 				if (type.equals("Locations")) {
@@ -182,7 +191,7 @@ public class DCBConfigurationService {
 	}
 
 // Methods for processing the import of reference value mappings OR numeric range mappings.
-	private Mono<UploadedConfigImport> processImport(String type, String category, String code, List<String[]> data, List <IgnoredConfigItem> ignoredConfigItems, String reason, String changeCategory, String changeReferenceUrl, String username) {
+	private Mono<UploadedConfigImport> processImport(String type, String category, String code, List<String[]> data, List <IgnoredConfigItem> ignoredConfigItems, String reason, String changeCategory, String changeReferenceUrl, String username, AuditContext context) {
 		if (type.equals("Locations")) {
 			return Mono.from(hostLmsRepository.findByCode(code))
 				.switchIfEmpty(Mono.error(new FileUploadValidationException("Invalid Host LMS code provided")))
@@ -206,7 +215,7 @@ public class DCBConfigurationService {
 						.collectList()
 						// After validation passes, delete existing locations and capture the count
 						.flatMap(validatedLocations ->
-							cleanupLocations(hostLms)
+							cleanupLocations(hostLms, context)
 								.map(deletedCount -> new ValidationDeleteResult(validatedLocations, deletedCount))
 						)
 						// Then save all new locations
@@ -215,7 +224,7 @@ public class DCBConfigurationService {
 							Long deletedCount = result.deletedCount();
 							return Flux.fromIterable(validatedLocations)
 								.concatMap(location ->
-									Mono.from(locationRepository.saveOrUpdate(location))
+									auditedWrites.run(context, () -> Mono.from(locationRepository.saveOrUpdate(location)))
 								)
 								.collectList()
 								.map(locations -> UploadedConfigImport.builder()
@@ -229,12 +238,12 @@ public class DCBConfigurationService {
 						});
 				});
 		} else {
-			return cleanupMappings(type, category, code)
+			return cleanupMappings(type, category, code, context)
 				.flatMap(cleanupResult -> {
 					if ("Reference value mappings".equals(type)) {
-						return processReferenceValueMappings(data, cleanupResult, ignoredConfigItems, reason, changeCategory, changeReferenceUrl, username);
+						return processReferenceValueMappings(data, cleanupResult, ignoredConfigItems, reason, changeCategory, changeReferenceUrl, username, context);
 					} else {
-						return processNumericRangeMappings(data, cleanupResult, ignoredConfigItems, reason, changeCategory, changeReferenceUrl);
+						return processNumericRangeMappings(data, cleanupResult, ignoredConfigItems, reason, changeCategory, changeReferenceUrl, context);
 					}
 				});
 		}
@@ -263,9 +272,9 @@ public class DCBConfigurationService {
 				.creationSource(LocationCreationSource.IMPORT)
 				.build());
 	}
-	private Mono<UploadedConfigImport> processReferenceValueMappings(List<String[]> data, Long cleanupResult, List <IgnoredConfigItem> ignoredConfigItems, String reason, String changeCategory, String changeReferenceUrl, String username) {
+	private Mono<UploadedConfigImport> processReferenceValueMappings(List<String[]> data, Long cleanupResult, List <IgnoredConfigItem> ignoredConfigItems, String reason, String changeCategory, String changeReferenceUrl, String username, AuditContext context) {
 		return Flux.fromIterable(data)
-			.concatMap(rvm -> processReferenceValueMapping(rvm, reason, changeCategory, changeReferenceUrl, username))
+			.concatMap(rvm -> processReferenceValueMapping(rvm, reason, changeCategory, changeReferenceUrl, username, context))
 			.collectList()
 			.map(mappings -> UploadedConfigImport.builder()
 				.message(mappings.size() + " mappings have been imported successfully.")
@@ -277,9 +286,9 @@ public class DCBConfigurationService {
 				.build());
 	}
 
-	private Mono<UploadedConfigImport> processNumericRangeMappings(List<String[]> data, Long cleanupResult, List <IgnoredConfigItem> ignoredConfigItems, String reason, String changeCategory, String changeReferenceUrl) {
+	private Mono<UploadedConfigImport> processNumericRangeMappings(List<String[]> data, Long cleanupResult, List <IgnoredConfigItem> ignoredConfigItems, String reason, String changeCategory, String changeReferenceUrl, AuditContext context) {
 		return Flux.fromIterable(data)
-			.concatMap(nrm -> processNumericRangeMapping(nrm, reason, changeCategory, changeReferenceUrl))
+			.concatMap(nrm -> processNumericRangeMapping(nrm, reason, changeCategory, changeReferenceUrl, context))
 			.collectList()
 			.map(mappings -> UploadedConfigImport.builder()
 				.message(mappings.size() + " mappings have been imported successfully.")
@@ -383,9 +392,9 @@ public class DCBConfigurationService {
 		}
 	}
 
-	protected Mono<Long> cleanupLocations(DataHostLms hostLms) {
+	protected Mono<Long> cleanupLocations(DataHostLms hostLms, AuditContext context) {
 		log.debug("Cleaning up existing locations for host system {}", hostLms.getCode());
-		return Mono.from(locationRepository.deleteByHostSystem(hostLms))
+		return auditedWrites.run(context, () -> Mono.from(locationRepository.deleteByHostSystem(hostLms)))
 			.doOnNext(affectedRows -> log.info("Deleted {} existing locations for host system {}",
 				affectedRows, hostLms.getCode()));
 	}
@@ -678,26 +687,26 @@ public class DCBConfigurationService {
 	}
 
 	@Transactional
-	protected Mono<Long> cleanupMappings(String mappingType, String mappingCategory, String context) {
+	protected Mono<Long> cleanupMappings(String mappingType, String mappingCategory, String context, AuditContext audit) {
 		// This method marks any existing mappings for the given category and context as deleted.
 		if (mappingCategory.equals("all")) {
 			// If "all" selected, we can mark as deleted based on context only.
 			if (mappingType.equals("Reference value mappings")) {
-				return Mono.from(referenceValueMappingRepository.markAsDeleted(context)).doOnNext(affectedRows -> log.info("Marked {} rows as deleted", affectedRows));
+				return auditedWrites.run(audit, () -> Mono.from(referenceValueMappingRepository.markAsDeleted(context))).doOnNext(affectedRows -> log.info("Marked {} rows as deleted", affectedRows));
 			} else {
-				return Mono.from(numericRangeMappingRepository.markAsDeleted(context)).doOnNext(affectedRows -> log.info("Marked {} rows as deleted", affectedRows));
+				return auditedWrites.run(audit, () -> Mono.from(numericRangeMappingRepository.markAsDeleted(context))).doOnNext(affectedRows -> log.info("Marked {} rows as deleted", affectedRows));
 			}
 		} else {
 			// Otherwise there has been a specific category selected and we need to take this into account
 			if (mappingType.equals("Reference value mappings")) {
-				return Mono.from(referenceValueMappingRepository.markAsDeleted(context, mappingCategory)).doOnNext(affectedRows -> log.info("Marked {} rows as deleted", affectedRows));
+				return auditedWrites.run(audit, () -> Mono.from(referenceValueMappingRepository.markAsDeleted(context, mappingCategory))).doOnNext(affectedRows -> log.info("Marked {} rows as deleted", affectedRows));
 			} else {
-				return Mono.from(numericRangeMappingRepository.markAsDeleted(context, mappingCategory)).doOnNext(affectedRows -> log.info("Marked {} rows as deleted", affectedRows));
+				return auditedWrites.run(audit, () -> Mono.from(numericRangeMappingRepository.markAsDeleted(context, mappingCategory))).doOnNext(affectedRows -> log.info("Marked {} rows as deleted", affectedRows));
 			}
 		}
 	}
 
-	private Mono<ConfigImportResult> numericRangeImport(String url) {
+	private Mono<ConfigImportResult> numericRangeImport(String url, AuditContext context) {
 
 		HttpRequest<?> request = HttpRequest.GET(url);
 
@@ -707,7 +716,7 @@ public class DCBConfigurationService {
 				.flatMapMany( this::extractData )
 				.concatMap( nrmr -> {
 					log.debug("Process range: {}",nrmr.toString());
-					return processNumericRangeMapping(nrmr);
+					return processNumericRangeMapping(nrmr, context);
 				})
 				.collectList()
 				.map(recordList -> ConfigImportResult.builder()
@@ -734,7 +743,7 @@ public class DCBConfigurationService {
 		return Flux.fromIterable(all_Rows);
 	}
 
-	private Mono<ReferenceValueMapping> processReferenceValueMapping(String[] rvm) {
+	private Mono<ReferenceValueMapping> processReferenceValueMapping(String[] rvm, AuditContext context) {
 		ReferenceValueMapping rvmd= ReferenceValueMapping.builder()
 			.id(UUIDUtils.dnsUUID(rvm[0]+":"+rvm[1]+":"+rvm[2]+":"+rvm[3]+":"+rvm[4]))
 			.fromContext(rvm[0])
@@ -751,10 +760,10 @@ public class DCBConfigurationService {
 		if ( rvm.length > 6 )
 			rvmd.setLabel(rvm[6]);
 
-		return Mono.from(referenceValueMappingRepository.saveOrUpdate(rvmd));
+		return auditedWrites.run(context, () -> Mono.from(referenceValueMappingRepository.saveOrUpdate(rvmd)));
 	}
 
-	private Mono<ReferenceValueMapping> processReferenceValueMapping(String[] rvm, String reason, String changeCategory, String changeReferenceUrl, String username) {
+	private Mono<ReferenceValueMapping> processReferenceValueMapping(String[] rvm, String reason, String changeCategory, String changeReferenceUrl, String username, AuditContext context) {
 		ReferenceValueMapping rvmd= ReferenceValueMapping.builder()
 			.id(UUIDUtils.dnsUUID(rvm[0]+":"+rvm[1]+":"+rvm[2]+":"+rvm[3]+":"+rvm[4]))
 			.fromContext(rvm[0].trim())
@@ -773,10 +782,10 @@ public class DCBConfigurationService {
 		// If there was an optional label, set it
 		if ( rvm.length > 6 )
 			rvmd.setLabel(rvm[6]);
-		return Mono.from(referenceValueMappingRepository.saveOrUpdate(rvmd));
+		return auditedWrites.run(context, () -> Mono.from(referenceValueMappingRepository.saveOrUpdate(rvmd)));
 	}
 
-	private Mono<NumericRangeMapping> processNumericRangeMapping(String[] nrmr) {
+	private Mono<NumericRangeMapping> processNumericRangeMapping(String[] nrmr, AuditContext context) {
 
                 NumericRangeMapping nrm = NumericRangeMapping.builder()
                         .id(UUIDUtils.dnsUUID(nrmr[0]+":"+nrmr[1]+":"+nrmr[2]+":"+nrmr[5]))
@@ -790,10 +799,10 @@ public class DCBConfigurationService {
 												.deleted(false)
                         .build();
 
-		return Mono.from(numericRangeMappingRepository.saveOrUpdate(nrm));
+		return auditedWrites.run(context, () -> Mono.from(numericRangeMappingRepository.saveOrUpdate(nrm)));
 	}
 
-	private Mono<NumericRangeMapping> processNumericRangeMapping(String[] nrmr, String reason, String changeCategory, String changeReferenceUrl) {
+	private Mono<NumericRangeMapping> processNumericRangeMapping(String[] nrmr, String reason, String changeCategory, String changeReferenceUrl, AuditContext context) {
 		NumericRangeMapping nrm = NumericRangeMapping.builder()
 			.id(UUIDUtils.dnsUUID(nrmr[0]+":"+nrmr[1]+":"+nrmr[2]+":"+nrmr[5]))
 			.context(nrmr[0])
@@ -809,7 +818,7 @@ public class DCBConfigurationService {
 			.changeReferenceUrl(changeReferenceUrl)
 			.build();
 
-		return Mono.from(numericRangeMappingRepository.saveOrUpdate(nrm));
+		return auditedWrites.run(context, () -> Mono.from(numericRangeMappingRepository.saveOrUpdate(nrm)));
 	}
 
 	@Data

@@ -26,6 +26,7 @@ import org.olf.dcb.storage.AgencyRepository;
 import org.olf.dcb.storage.HostLmsRepository;
 import org.olf.dcb.storage.LibraryRepository;
 import org.olf.dcb.storage.LocationRepository;
+import org.olf.dcb.test.PassThroughAuditedWrites;
 import reactor.core.publisher.Mono;
 
 class DcbProfileRegistrationServiceTests {
@@ -138,7 +139,8 @@ class DcbProfileRegistrationServiceTests {
 			new DcbProfileRegistrationProperties(),
 			new DcbPeerAuthProperties(),
 			new NcipIdentityConfiguration(),
-			readinessService
+			readinessService,
+			new PassThroughAuditedWrites()
 		);
 	}
 

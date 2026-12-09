@@ -16,6 +16,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.storage.HostLmsRepository;
+import org.olf.dcb.test.PassThroughAuditedWrites;
 
 import io.micronaut.context.event.ApplicationEventPublisher;
 import reactor.core.publisher.Mono;
@@ -35,7 +36,7 @@ class ImportIngestDetailsCodesTests {
 			.thenReturn(Mono.just(List.of()));
 
 		controller = new HostLmssController(mock(HostLmsRepository.class), hostLmsService,
-			mock(ApplicationEventPublisher.class));
+			mock(ApplicationEventPublisher.class), new PassThroughAuditedWrites());
 	}
 
 	@ParameterizedTest

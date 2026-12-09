@@ -3,6 +3,8 @@ package org.olf.dcb.export;
 import java.util.List;
 import java.util.Map;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.export.model.IngestResult;
 import org.olf.dcb.export.model.ProcessingResult;
@@ -28,13 +30,19 @@ public class IngestHostLmsService {
 	NumericRangeMappingRepository numericRangeMappingRepository;
 	private final ReferenceValueMappingRepository referenceValueMappingRepository;
 	
+	private static final AuditContext INGEST = AuditContext.system("configuration ingest");
+
+	private final AuditedWrites auditedWrites;
+
 	public IngestHostLmsService(
 			AgencyRepository agencyRepository,
 		HostLmsRepository hostLmsRepository,
 		LocationRepository locationRepository,
 		NumericRangeMappingRepository numericRangeMappingRepository,
-		ReferenceValueMappingRepository referenceValueMappingRepository
+		ReferenceValueMappingRepository referenceValueMappingRepository,
+		AuditedWrites auditedWrites
 	) {
+		this.auditedWrites = auditedWrites;
 		this.agencyRepository = agencyRepository;
 		this.hostLmsRepository = hostLmsRepository;
 		this.locationRepository = locationRepository;
@@ -94,10 +102,10 @@ public class IngestHostLmsService {
 					);
 
 					// Now we can update the host lms
-					return(Mono.fromDirect(hostLmsRepository.update(dataHostLms)));
+					return auditedWrites.run(INGEST, () -> Mono.fromDirect(hostLmsRepository.update(dataHostLms)));
 				} else {
 					// Just create the host lms
-					return(Mono.fromDirect(hostLmsRepository.save(dataHostLms)));
+					return auditedWrites.run(INGEST, () -> Mono.fromDirect(hostLmsRepository.save(dataHostLms)));
 				}
 			})
 			.doOnSuccess(a -> {

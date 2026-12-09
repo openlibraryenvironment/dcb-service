@@ -4,12 +4,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataAgency;
 import org.olf.dcb.storage.AgencyRepository;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
@@ -23,11 +23,11 @@ public class UpdateConsortialMaxLoansDataFetcher implements DataFetcher<Completa
 
 
 		private final AgencyRepository agencyRepository;
-		private final R2dbcOperations r2dbcOperations;
+		private final AuditedWrites auditedWrites;
 
-		public UpdateConsortialMaxLoansDataFetcher(AgencyRepository agencyRepository, R2dbcOperations r2dbcOperations) {
+		public UpdateConsortialMaxLoansDataFetcher(AgencyRepository agencyRepository, AuditedWrites auditedWrites) {
 			this.agencyRepository = agencyRepository;
-			this.r2dbcOperations = r2dbcOperations;
+			this.auditedWrites = auditedWrites;
 		}
 
 
@@ -63,7 +63,7 @@ public class UpdateConsortialMaxLoansDataFetcher implements DataFetcher<Completa
 			Optional<String> changeCategory = Optional.ofNullable(input_map.get("changeCategory"))
 				.map(Object::toString);
 
-			Mono<DataAgency> transactionMono = Mono.from(r2dbcOperations.withTransaction(status ->
+			Mono<DataAgency> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				Mono.from(agencyRepository.findOneByCode(code))
 					.flatMap(agency -> {
 						reason.ifPresent(agency::setReason);

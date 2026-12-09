@@ -12,6 +12,7 @@ import java.util.concurrent.CompletableFuture;
 
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.storage.NumericRangeMappingRepository;
 
 import org.slf4j.Logger;
@@ -19,7 +20,6 @@ import org.slf4j.LoggerFactory;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Mono;
 
@@ -28,12 +28,12 @@ public class DeleteNumericRangeMappingDataFetcher implements DataFetcher<Complet
 
 	private static Logger log = LoggerFactory.getLogger(DeleteNumericRangeMappingDataFetcher.class);
 	private NumericRangeMappingRepository numericRangeMappingRepository;
-	private R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	public DeleteNumericRangeMappingDataFetcher(NumericRangeMappingRepository numericRangeMappingRepository,
-																								R2dbcOperations r2dbcOperations) {
+																								AuditedWrites auditedWrites) {
 		this.numericRangeMappingRepository = numericRangeMappingRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -64,7 +64,7 @@ public class DeleteNumericRangeMappingDataFetcher implements DataFetcher<Complet
 		UUID entityId = UUID.fromString(id);
 
 
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				Mono.from(numericRangeMappingRepository.findById(entityId))
 					.flatMap(numericRangeMapping -> {
 						if (numericRangeMapping == null) {

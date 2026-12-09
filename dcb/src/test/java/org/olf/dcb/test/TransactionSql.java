@@ -26,17 +26,18 @@ public class TransactionSql {
 
 	/** Runs each statement in order, in one transaction, after the settings. */
 	public void run(Map<String, String> settings, String... statements) {
-		singleValueFrom(Mono.from(operations.withTransaction(status ->
+		// Flux, not Mono.from: the value is wanted once the transaction has committed, not before
+		singleValueFrom(Flux.from(operations.withTransaction(status ->
 			applySettings(status.getConnection(), settings)
 				.thenMany(Flux.fromArray(statements)
 					.concatMap(sql -> Mono.from(status.getConnection().createStatement(sql).execute())
 						.flatMap(result -> Mono.from(result.getRowsUpdated()))))
-				.then(Mono.just(true)))));
+				.then(Mono.just(true)))).reduce((earlier, later) -> later));
 	}
 
 	/** The first column of each row a query returns. */
 	public <T> List<T> column(String sql, Class<T> type, Object... binds) {
-		return singleValueFrom(Mono.from(operations.withTransaction(status -> {
+		return singleValueFrom(Flux.from(operations.withTransaction(status -> {
 			final var statement = status.getConnection().createStatement(sql);
 
 			for (int index = 0; index < binds.length; index++) {
@@ -48,7 +49,7 @@ public class TransactionSql {
 				.concatMap(result -> result.map((row, metadata) -> Optional.ofNullable(row.get(0, type))))
 				.collectList()
 				.map(values -> values.stream().map(value -> value.orElse(null)).toList());
-		})));
+		})).reduce((earlier, later) -> later));
 	}
 
 	private static Mono<Void> applySettings(Connection connection, Map<String, String> settings) {

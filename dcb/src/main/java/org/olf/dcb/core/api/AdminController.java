@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import io.micronaut.context.BeanProvider;
 import io.micronaut.context.annotation.Value;
 import org.olf.dcb.core.api.serde.ImportCommand;
+import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.ProcessState;
 import org.olf.dcb.core.model.RecordCountSummary;
@@ -174,9 +175,10 @@ public class AdminController {
 	// importCommand) {
 
 	@Post(uri = "/cfg", produces = APPLICATION_JSON)
-	public Mono<ConfigImportResult> importCfg(@Body @Valid ImportCommand ic) {
+	public Mono<ConfigImportResult> importCfg(@Body @Valid ImportCommand ic, @Nullable Authentication authentication) {
 		log.info("Import configuration request {}", ic);
-		return configurationService.importConfiguration(ic.getProfile(), ic.getUrl());
+		return configurationService.importConfiguration(ic.getProfile(), ic.getUrl(),
+			AuditContext.from(authentication, "configuration import"));
 	}
 
 	@Get(uri = "/cfg", produces = APPLICATION_JSON)

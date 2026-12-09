@@ -2,6 +2,8 @@ package org.olf.dcb.export;
 
 import java.util.List;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataAgency;
 import org.olf.dcb.export.model.IngestResult;
 import org.olf.dcb.export.model.ProcessingResult;
@@ -19,9 +21,15 @@ public class IngestAgencyService {
 	
 	private final AgencyRepository agencyRepository;
 	
+	private static final AuditContext INGEST = AuditContext.system("configuration ingest");
+
+	private final AuditedWrites auditedWrites;
+
 	public IngestAgencyService(
-			AgencyRepository agencyRepository
+			AgencyRepository agencyRepository,
+		AuditedWrites auditedWrites
 	) {
+		this.auditedWrites = auditedWrites;
 		this.agencyRepository = agencyRepository;
 	}
 
@@ -48,7 +56,7 @@ public class IngestAgencyService {
 		ProcessingResult processingResult 
 	) {
 		return(Mono.from(agencyRepository.existsById(agency.getId()))
-				.flatMap(exists -> Mono.fromDirect(exists ? agencyRepository.update(agency) : agencyRepository.save(agency)))
+				.flatMap(exists -> auditedWrites.run(INGEST, () -> Mono.fromDirect(exists ? agencyRepository.update(agency) : agencyRepository.save(agency))))
 			.doOnSuccess(a -> {
 				processingResult.success(agency.getId().toString(), agency.getName());
 			})

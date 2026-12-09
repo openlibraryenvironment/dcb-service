@@ -8,9 +8,13 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.http.annotation.*;
+import io.micronaut.security.authentication.Authentication;
 import io.micronaut.serde.annotation.Serdeable;
 import org.olf.dcb.core.api.serde.AgencyDTO;
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataAgency;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.core.model.FunctionalSettingType;
@@ -52,13 +56,15 @@ public class AgenciesController {
 	private final HostLmsRepository hostLmsRepository;
 	private final LibraryRepository libraryRepository;
 	private final LocationRepository locationRepository;
+	private final AuditedWrites auditedWrites;
 
 	public AgenciesController(
 		AgencyRepository agencyRepository,
 		FunctionalSettingRepository functionalSettingRepository,
 		HostLmsRepository hostLmsRepository,
 		LibraryRepository libraryRepository,
-		LocationRepository locationRepository
+		LocationRepository locationRepository,
+		AuditedWrites auditedWrites
 	) {
 
 		this.agencyRepository = agencyRepository;
@@ -66,6 +72,7 @@ public class AgenciesController {
 		this.hostLmsRepository = hostLmsRepository;
 		this.libraryRepository = libraryRepository;
 		this.locationRepository = locationRepository;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Operation(
@@ -98,7 +105,7 @@ public class AgenciesController {
 	}
 
 	@Post("/")
-	public Mono<AgencyDTO> postAgency(@Body AgencyDTO agencyToSave) {
+	public Mono<AgencyDTO> postAgency(@Body AgencyDTO agencyToSave, @Nullable Authentication authentication) {
 		log.debug("REST, save or update agency: {}", agencyToSave);
 
 		// Should we always set the id, since it should follow a set format ??
@@ -116,7 +123,8 @@ public class AgenciesController {
 				return Mono.just(mapToAgency(agencyToSave, hostLms));
 			})
 			.doOnNext(a -> log.debug("save agency {}", a))
-			.flatMap(this::saveOrUpdate)
+			.flatMap(agency -> auditedWrites.run(AuditContext.from(authentication, "agencies API"),
+				() -> saveOrUpdate(agency)))
 			.flatMap(this::addHostLms)
 			.flatMap(this::addLibraryLabels)
 			.map(mapToAgencyDTO());

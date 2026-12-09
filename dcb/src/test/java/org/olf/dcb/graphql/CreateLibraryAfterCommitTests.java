@@ -16,6 +16,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.branding.BrandingValidator;
 import org.olf.dcb.storage.AgencyRepository;
 import org.olf.dcb.storage.HostLmsRepository;
@@ -91,7 +92,7 @@ class CreateLibraryAfterCommitTests {
 
 		final var dataFetcher = new CreateLibraryDataFetcher(libraryRepository, personRepository,
 			libraryContactRepository, roleRepository, agencyRepository, hostLmsRepository,
-			recordingCompletion(r2dbcOperations, transactionCompleted), brandingValidator);
+			new AuditedWrites(recordingCompletion(r2dbcOperations, transactionCompleted)), brandingValidator);
 
 		dataFetcher.get(environment(input("after-commit")))
 			.thenAccept(library -> completedWhenHandedBack.set(transactionCompleted.get()))

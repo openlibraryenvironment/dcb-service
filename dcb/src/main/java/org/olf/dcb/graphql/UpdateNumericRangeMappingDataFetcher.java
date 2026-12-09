@@ -2,10 +2,10 @@ package org.olf.dcb.graphql;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.NumericRangeMapping;
 
 import org.olf.dcb.storage.NumericRangeMappingRepository;
@@ -25,14 +25,14 @@ public class UpdateNumericRangeMappingDataFetcher implements DataFetcher<Complet
 
 	private final NumericRangeMappingRepository numericRangeMappingRepository;
 
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	private static Logger log = LoggerFactory.getLogger(DataFetchers.class);
 
 
-	public UpdateNumericRangeMappingDataFetcher(NumericRangeMappingRepository numericRangeMappingRepository, R2dbcOperations r2dbcOperations) {
+	public UpdateNumericRangeMappingDataFetcher(NumericRangeMappingRepository numericRangeMappingRepository, AuditedWrites auditedWrites) {
 		this.numericRangeMappingRepository = numericRangeMappingRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 	@Override
 	public CompletableFuture<NumericRangeMapping> get(DataFetchingEnvironment env) {
@@ -59,7 +59,7 @@ public class UpdateNumericRangeMappingDataFetcher implements DataFetcher<Complet
 			log.warn("updateNumericRangeMappingDataFetcher: Access denied for user {}: user does not have the required role to update a numericRangeMapping.", userString);
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
-		Mono<NumericRangeMapping> transactionMono = Mono.from(r2dbcOperations.withTransaction(status ->
+		Mono<NumericRangeMapping> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			Mono.from(numericRangeMappingRepository.findById(id))
 				.flatMap(numericRangeMapping -> {
 					if (mappedValue != null) {

@@ -11,7 +11,7 @@ import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
 import io.micronaut.context.event.ApplicationEventPublisher;
 import io.micronaut.core.annotation.Introspected;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
+import org.olf.dcb.core.audit.AuditedWrites;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.serde.annotation.Serdeable;
@@ -28,7 +28,7 @@ import services.k_int.utils.UUIDUtils;
 public class CreateHostLmsDataFetcher implements DataFetcher<CompletableFuture<CreateHostLmsDataFetcher.CreateHostLmsResult>> {
 
 	private final HostLmsRepository hostLmsRepository;
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 	private final ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher;
 	private final HostLmsConfigValidator configValidator;
 	private final HostLmsVerificationService verificationService;
@@ -45,12 +45,12 @@ public class CreateHostLmsDataFetcher implements DataFetcher<CompletableFuture<C
 	private static final String CLASS_ORS_APPLIANCE = "org.olf.dcb.request.lifecycle.ncip.ORSApplianceHostLMS";
 
 	public CreateHostLmsDataFetcher(HostLmsRepository hostLmsRepository,
-																	R2dbcOperations r2dbcOperations,
+																	AuditedWrites auditedWrites,
 																	ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher,
 																	HostLmsConfigValidator configValidator,
 		HostLmsVerificationService verificationService) {
 		this.hostLmsRepository = hostLmsRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 		this.eventPublisher = eventPublisher;
 		this.configValidator = configValidator;
 		this.verificationService = verificationService;
@@ -119,7 +119,7 @@ public class CreateHostLmsDataFetcher implements DataFetcher<CompletableFuture<C
 			.lastEditedBy(userString)
 			.build();
 
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				Mono.from(hostLmsRepository.save(newHostLms))
 			))
 			.doOnSuccess(saved -> {

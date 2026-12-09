@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.storage.LocationRepository;
 import org.olf.dcb.storage.LibraryRepository;
 import org.olf.dcb.storage.PersonRepository;
@@ -21,7 +22,6 @@ import org.slf4j.LoggerFactory;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Mono;
 
@@ -34,16 +34,16 @@ public class DeleteLibraryDataFetcher implements DataFetcher<CompletableFuture<M
 	private LibraryContactRepository libraryContactRepository;
 
 	private LibraryGroupMemberRepository libraryGroupMemberRepository;
-	private R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	public DeleteLibraryDataFetcher(LibraryRepository libraryRepository,
 																	PersonRepository personRepository,
 																	LibraryContactRepository libraryContactRepository, LibraryGroupMemberRepository libraryGroupMemberRepository, LocationRepository locationRepository,
-																	R2dbcOperations r2dbcOperations) {
+																	AuditedWrites auditedWrites) {
 		this.libraryRepository = libraryRepository;
 		this.libraryContactRepository = libraryContactRepository;
 		this.libraryGroupMemberRepository = libraryGroupMemberRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 
@@ -74,7 +74,7 @@ public class DeleteLibraryDataFetcher implements DataFetcher<CompletableFuture<M
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				Mono.from(libraryRepository.findById(entityId))
 					.flatMap(library -> {
 						if (library == null) {

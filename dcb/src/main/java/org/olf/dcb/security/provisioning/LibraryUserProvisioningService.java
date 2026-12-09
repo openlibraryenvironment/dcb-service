@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Library;
 import org.olf.dcb.core.model.LibraryUserAccount;
 import org.olf.dcb.storage.LibraryRepository;
@@ -51,13 +53,16 @@ public class LibraryUserProvisioningService {
 	private final Optional<IdentityProviderClient> identityProvider;
 	private final LibraryUserAccountRepository accountRepository;
 	private final LibraryRepository libraryRepository;
+	private final AuditedWrites auditedWrites;
 
 	public LibraryUserProvisioningService(Optional<IdentityProviderClient> identityProvider,
-		LibraryUserAccountRepository accountRepository, LibraryRepository libraryRepository) {
+		LibraryUserAccountRepository accountRepository, LibraryRepository libraryRepository,
+		AuditedWrites auditedWrites) {
 
 		this.identityProvider = identityProvider;
 		this.accountRepository = accountRepository;
 		this.libraryRepository = libraryRepository;
+		this.auditedWrites = auditedWrites;
 	}
 
 	/**
@@ -138,12 +143,13 @@ public class LibraryUserProvisioningService {
 		return account(accountId)
 			.flatMap(account -> provider.setEnabled(account.getIdentityProviderUserId(), enabled)
 				.then(statusAfter(provider, account, enabled))
-				.flatMap(status -> Mono.from(accountRepository.update(account
-					.setStatus(status)
-					.setLastEditedBy(actor)
-					.setReason(reason)
-					.setChangeCategory(changeCategory)
-					.setChangeReferenceUrl(changeReferenceUrl)))))
+				.flatMap(status -> auditedWrites.run(provisioning(actor, reason, changeCategory, changeReferenceUrl),
+					() -> Mono.from(accountRepository.update(account
+						.setStatus(status)
+						.setLastEditedBy(actor)
+						.setReason(reason)
+						.setChangeCategory(changeCategory)
+						.setChangeReferenceUrl(changeReferenceUrl))))))
 			.map(LibraryUserAccount.class::cast);
 	}
 
@@ -208,8 +214,17 @@ public class LibraryUserProvisioningService {
 			.changeReferenceUrl(changeReferenceUrl)
 			.build();
 
-		return Mono.from(accountRepository.save(account))
+		return auditedWrites.run(provisioning(actor, reason, changeCategory, changeReferenceUrl),
+				() -> Mono.from(accountRepository.save(account)))
 			.map(LibraryUserAccount.class::cast);
+	}
+
+	// The person is known here only by name; the process names the rest
+	private static AuditContext provisioning(String actor, String reason, String changeCategory,
+		String changeReferenceUrl) {
+
+		return new AuditContext(null, null, actor, "library user provisioning", reason, changeCategory,
+			changeReferenceUrl, null);
 	}
 
 	/**

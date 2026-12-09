@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.storage.ConsortiumContactRepository;
 import org.olf.dcb.storage.ConsortiumFunctionalSettingRepository;
 import org.olf.dcb.storage.ConsortiumRepository;
@@ -20,7 +21,6 @@ import org.slf4j.LoggerFactory;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -36,15 +36,15 @@ public class DeleteConsortiumDataFetcher implements DataFetcher<CompletableFutur
 
 	private LibraryGroupRepository libraryGroupRepository;
 
-	private R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	public DeleteConsortiumDataFetcher(ConsortiumRepository consortiumRepository, ConsortiumContactRepository consortiumContactRepository, ConsortiumFunctionalSettingRepository consortiumFunctionalSettingRepository, LibraryGroupRepository libraryGroupRepository,
-																		 R2dbcOperations r2dbcOperations) {
+																		 AuditedWrites auditedWrites) {
 		this.consortiumRepository = consortiumRepository;
 		this.consortiumContactRepository = consortiumContactRepository;
 		this.consortiumFunctionalSettingRepository = consortiumFunctionalSettingRepository;
 		this.libraryGroupRepository = libraryGroupRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 
@@ -75,7 +75,8 @@ public class DeleteConsortiumDataFetcher implements DataFetcher<CompletableFutur
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 
-		return Mono.from(consortiumRepository.findById(entityId))
+		// One transaction: the consortium, its contacts, settings and group go together or not at all
+		return auditedWrites.run(GraphQLAudit.from(env), () -> Mono.from(consortiumRepository.findById(entityId))
 			.flatMap(consortium -> {
 				if (consortium == null) {
 					log.error("Consortium not found for ID: {}", entityId);
@@ -118,7 +119,7 @@ public class DeleteConsortiumDataFetcher implements DataFetcher<CompletableFutur
 							.then(Mono.from(libraryGroupRepository.delete(libraryGroupId)))
 							.thenReturn(createResult(true, multipleConsortia ? "The legacy consortia and their shared library group were deleted successfully" : "The consortium, its associated data and its associated library group were deleted successfully"));
 					});
-			})
+			}))
 			.onErrorResume(e -> {
 				log.error("Error during consortium deletion", e);
 				return Mono.just(createResult(false, "Error deleting consortium: " + e.getMessage()));

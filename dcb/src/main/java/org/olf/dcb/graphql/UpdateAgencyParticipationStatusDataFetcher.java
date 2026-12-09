@@ -2,10 +2,10 @@ package org.olf.dcb.graphql;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataAgency;
 import org.olf.dcb.storage.AgencyRepository;
 
@@ -22,14 +22,14 @@ import java.util.concurrent.CompletableFuture;
 public class UpdateAgencyParticipationStatusDataFetcher implements DataFetcher<CompletableFuture<DataAgency>> {
 
 	private final AgencyRepository agencyRepository;
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	private static Logger log = LoggerFactory.getLogger(DataFetchers.class);
 
 
-	public UpdateAgencyParticipationStatusDataFetcher(AgencyRepository agencyRepository, R2dbcOperations r2dbcOperations) {
+	public UpdateAgencyParticipationStatusDataFetcher(AgencyRepository agencyRepository, AuditedWrites auditedWrites) {
 		this.agencyRepository = agencyRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 
@@ -64,7 +64,7 @@ public class UpdateAgencyParticipationStatusDataFetcher implements DataFetcher<C
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 
-		Mono<DataAgency> transactionMono = Mono.from(r2dbcOperations.withTransaction(status ->
+		Mono<DataAgency> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			Mono.from(agencyRepository.findOneByCode(code))
 				.flatMap(agency -> {
 					reason.ifPresent(agency::setReason);

@@ -2,7 +2,7 @@ package org.olf.dcb.graphql;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
+import org.olf.dcb.core.audit.AuditedWrites;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import org.olf.dcb.core.api.exceptions.EntityCreationException;
@@ -22,15 +22,15 @@ public class UpdateAgencyDataFetcher implements DataFetcher<CompletableFuture<Da
 
 
 	private final AgencyRepository agencyRepository;
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 	private static final double MIN_LATITUDE = -90.0;
 	private static final double MAX_LATITUDE = 90.0;
 	private static final double MIN_LONGITUDE = -180.0;
 	private static final double MAX_LONGITUDE = 180.0;
 
-	public UpdateAgencyDataFetcher(AgencyRepository agencyRepository, R2dbcOperations r2dbcOperations) {
+	public UpdateAgencyDataFetcher(AgencyRepository agencyRepository, AuditedWrites auditedWrites) {
 		this.agencyRepository = agencyRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 
@@ -73,7 +73,7 @@ public class UpdateAgencyDataFetcher implements DataFetcher<CompletableFuture<Da
 		Optional<String> changeCategory = Optional.ofNullable(input_map.get("changeCategory"))
 			.map(Object::toString);
 
-		Mono<DataAgency> transactionMono = Mono.from(r2dbcOperations.withTransaction(status ->
+		Mono<DataAgency> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			Mono.from(agencyRepository.findOneByCode(code))
 				.flatMap(agency -> {
 					reason.ifPresent(agency::setReason);

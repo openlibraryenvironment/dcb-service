@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.branding.BrandingValidator;
 import org.olf.dcb.core.model.Announcement;
 import org.olf.dcb.storage.AnnouncementRepository;
@@ -32,13 +33,16 @@ public class DeleteAnnouncementDataFetcher implements DataFetcher<CompletableFut
 	private final AnnouncementRepository announcements;
 	private final AnnouncementAuthorisation authorisation;
 	private final BrandingValidator brandingValidator;
+	private final AuditedWrites auditedWrites;
 
 	public DeleteAnnouncementDataFetcher(AnnouncementRepository announcements,
-		AnnouncementAuthorisation authorisation, BrandingValidator brandingValidator) {
+		AnnouncementAuthorisation authorisation, BrandingValidator brandingValidator,
+		AuditedWrites auditedWrites) {
 
 		this.announcements = announcements;
 		this.authorisation = authorisation;
 		this.brandingValidator = brandingValidator;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -55,7 +59,8 @@ public class DeleteAnnouncementDataFetcher implements DataFetcher<CompletableFut
 		final var id = UUID.fromString(
 			CreateAnnouncementDataFetcher.AnnouncementInputs.required(input, "id", 64));
 
-		return Mono.from(announcements.findById(id))
+		// The stamp and the delete in one transaction, so they share an operation
+		return auditedWrites.run(CreateAnnouncementDataFetcher.audit(env), () -> Mono.from(announcements.findById(id))
 			.switchIfEmpty(Mono.error(new HttpStatusException(HttpStatus.NOT_FOUND,
 				"No announcement with id " + id)))
 			.flatMap(existing -> authorisation
@@ -66,7 +71,7 @@ public class DeleteAnnouncementDataFetcher implements DataFetcher<CompletableFut
 			.map(existing -> stampWithdrawal(existing, input, userString))
 			.flatMap(existing -> Mono.from(announcements.update(existing)).thenReturn(existing))
 			.flatMap(existing -> Mono.from(announcements.delete(existing.getId()))
-				.thenReturn(existing))
+				.thenReturn(existing)))
 			.map(deleted -> result(deleted, userString))
 			.toFuture();
 	}

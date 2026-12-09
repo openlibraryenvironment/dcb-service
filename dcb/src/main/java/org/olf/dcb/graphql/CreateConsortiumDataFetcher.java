@@ -14,6 +14,7 @@ import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import lombok.extern.slf4j.Slf4j;
 import org.olf.dcb.core.api.exceptions.ConsortiumCreationException;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.branding.BrandingValidator;
 
 import org.olf.dcb.core.model.Consortium;
@@ -34,7 +35,6 @@ import org.olf.dcb.storage.RoleRepository;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -51,14 +51,14 @@ public class CreateConsortiumDataFetcher implements DataFetcher<CompletableFutur
 	private FunctionalSettingRepository functionalSettingRepository;
 	private RoleRepository roleRepository;
 	private ConsortiumFunctionalSettingRepository consortiumFunctionalSettingRepository;
-	private R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 	private final BrandingValidator brandingValidator;
 
 	public CreateConsortiumDataFetcher(ConsortiumRepository consortiumRepostory, LibraryGroupRepository libraryGroupRepository,
 																		 ConsortiumContactRepository consortiumContactRepository, PersonRepository personRepository,
 																		 ConsortiumFunctionalSettingRepository consortiumFunctionalSettingRepository,
 																		 FunctionalSettingRepository functionalSettingRepository, RoleRepository roleRepository,
-																		 R2dbcOperations r2dbcOperations, BrandingValidator brandingValidator) {
+																		 AuditedWrites auditedWrites, BrandingValidator brandingValidator) {
 		this.brandingValidator = brandingValidator;
 		this.consortiumRepository = consortiumRepostory;
 		this.libraryGroupRepository = libraryGroupRepository;
@@ -67,7 +67,7 @@ public class CreateConsortiumDataFetcher implements DataFetcher<CompletableFutur
 		this.personRepository = personRepository;
 		this.roleRepository = roleRepository;
 		this.functionalSettingRepository = functionalSettingRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -177,8 +177,8 @@ public class CreateConsortiumDataFetcher implements DataFetcher<CompletableFutur
 								changeCategory.ifPresent(consortium::setChangeCategory);
 								reason.ifPresent(consortium::setReason);
 								// Save consortium first. Then associate contacts and settings
-									return Mono.from(r2dbcOperations.withTransaction(status ->
-											Mono.from(consortiumRepository.saveOrUpdate(consortium))))
+									return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
+											Mono.from(consortiumRepository.saveOrUpdate(consortium))
 										.flatMap(savedConsortium -> {
 											Mono<? extends List<? extends Person>> contactsMono = Flux.fromIterable(contactsInput)
 												.flatMap(contactInput -> createPersonFromInput(contactInput, userString)
@@ -195,7 +195,7 @@ public class CreateConsortiumDataFetcher implements DataFetcher<CompletableFutur
 														.then(Mono.just(savedConsortium));
 												}));
 										});
-									});
+									})));
 							});
 						}
 				}

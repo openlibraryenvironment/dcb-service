@@ -7,12 +7,12 @@ import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import lombok.extern.slf4j.Slf4j;
 
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Person;
 import org.olf.dcb.storage.ConsortiumContactRepository;
 import org.olf.dcb.storage.PersonRepository;
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Mono;
 
@@ -26,16 +26,16 @@ public class DeleteConsortiumContactDataFetcher implements DataFetcher<Completab
 
 	private final ConsortiumContactRepository consortiumContactRepository;
 	private final PersonRepository personRepository;
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	public DeleteConsortiumContactDataFetcher(
 		ConsortiumContactRepository consortiumContactRepository,
 		PersonRepository personRepository,
-		R2dbcOperations r2dbcOperations) {
+		AuditedWrites auditedWrites) {
 
 		this.consortiumContactRepository = consortiumContactRepository;
 		this.personRepository = personRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -75,7 +75,7 @@ public class DeleteConsortiumContactDataFetcher implements DataFetcher<Completab
 		}
 
 
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			// First find the consortium contact to ensure it exists and to get the associated person
 			Mono.from(consortiumContactRepository.findByConsortiumIdAndPersonId(consortiumId, personId))
 				.switchIfEmpty(Mono.error(new HttpStatusException(HttpStatus.NOT_FOUND,

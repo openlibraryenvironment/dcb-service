@@ -38,6 +38,7 @@ import org.olf.dcb.storage.HostLmsRepository;
 import org.olf.dcb.storage.JobCheckpointRepository;
 import org.olf.dcb.storage.RawSourceRepository;
 import org.olf.dcb.storage.SourceRecordRepository;
+import org.olf.dcb.test.PassThroughAuditedWrites;
 
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.BeanProvider;
@@ -213,6 +214,6 @@ class ImportIngestDetailsServiceTests {
 
 		return new HostLmsService(mock(BibRecordService.class), context, hostLmsRepository,
 			mock(RawSourceRepository.class), sourceRecordRepository, jobCheckpointRepository,
-			bibRepository, sourceRecordServiceProvider);
+			bibRepository, sourceRecordServiceProvider, new PassThroughAuditedWrites());
 	}
 }

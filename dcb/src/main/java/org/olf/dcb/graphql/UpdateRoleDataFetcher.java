@@ -2,11 +2,11 @@ package org.olf.dcb.graphql;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Role;
 import org.olf.dcb.core.model.RoleName;
 import org.olf.dcb.storage.RoleRepository;
@@ -22,11 +22,11 @@ import java.util.concurrent.CompletableFuture;
 public class UpdateRoleDataFetcher implements DataFetcher<CompletableFuture<Role>> {
 
 	private final RoleRepository roleRepository;
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
-	public UpdateRoleDataFetcher(RoleRepository roleRepository, R2dbcOperations r2dbcOperations) {
+	public UpdateRoleDataFetcher(RoleRepository roleRepository, AuditedWrites auditedWrites) {
 		this.roleRepository = roleRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -74,7 +74,7 @@ public class UpdateRoleDataFetcher implements DataFetcher<CompletableFuture<Role
 
 
 
-		Mono<Role> transactionMono = Mono.from(r2dbcOperations.withTransaction(status ->
+		Mono<Role> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			Mono.from(roleRepository.findByName(roleName))
 				.flatMap(role -> {
 					displayName.ifPresent(role::setDisplayName);

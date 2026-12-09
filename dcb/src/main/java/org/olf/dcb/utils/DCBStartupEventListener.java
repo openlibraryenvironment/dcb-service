@@ -16,6 +16,8 @@ import java.util.Optional;
 import io.micronaut.management.endpoint.info.*;
 
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.core.model.Grant;
 import org.olf.dcb.core.model.StatusCode;
@@ -66,6 +68,7 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 	private final AppConfig appConfig;
 	private final PollingConfig pollingConfig;
 	private final AlarmsService alarmsService;
+	private final AuditedWrites auditedWrites;
 
 	@Value("${dcb.env.code:UNKNOWN}")
 	String envCode;
@@ -78,7 +81,8 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 		HazelcastInstance hazelcastInstance,
 		AppConfig appConfig,
 		PollingConfig pollingConfig,
-    AlarmsService alarmsService) {
+    AlarmsService alarmsService,
+		AuditedWrites auditedWrites) {
 
 		this.environment = environment;
 		this.statusCodeRepository = statusCodeRepository;
@@ -89,6 +93,7 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 		this.appConfig = appConfig;
 		this.pollingConfig = pollingConfig;
 		this.alarmsService = alarmsService;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -158,7 +163,7 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 			.build();
 
 		// we don't want to proceed until this is done
-		hostLmsRepository.saveOrUpdate(db_representation).block();
+		auditedWrites.run(AuditContext.system("startup"), () -> hostLmsRepository.saveOrUpdate(db_representation)).block();
 		log.debug("Save complete");
 	}
 

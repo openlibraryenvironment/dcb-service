@@ -2,6 +2,8 @@ package org.olf.dcb.export;
 
 import java.util.List;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Location;
 import org.olf.dcb.export.model.IngestResult;
 import org.olf.dcb.export.model.ProcessingResult;
@@ -19,9 +21,15 @@ public class IngestLocationService {
 	
 	private final LocationRepository locationRepository;
 	
+	private static final AuditContext INGEST = AuditContext.system("configuration ingest");
+
+	private final AuditedWrites auditedWrites;
+
 	public IngestLocationService(
-			LocationRepository locationRepository
+			LocationRepository locationRepository,
+		AuditedWrites auditedWrites
 	) {
+		this.auditedWrites = auditedWrites;
 		this.locationRepository = locationRepository;
 	}
 
@@ -48,7 +56,7 @@ public class IngestLocationService {
 		ProcessingResult processingResult 
 	) {
 		return(Mono.from(locationRepository.existsById(location.getId()))
-				.flatMap(exists -> Mono.fromDirect(exists ? locationRepository.update(location) : locationRepository.save(location)))
+				.flatMap(exists -> auditedWrites.run(INGEST, () -> Mono.fromDirect(exists ? locationRepository.update(location) : locationRepository.save(location))))
 			.doOnSuccess(a -> {
 				processingResult.success(location.getId().toString(), location.getName());
 			})

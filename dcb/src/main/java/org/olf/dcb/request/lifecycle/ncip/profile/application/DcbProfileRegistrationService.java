@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.interaction.ors.ORSApplianceOaiPmhIngestSource;
 import org.olf.dcb.core.model.DataAgency;
 import org.olf.dcb.core.model.DataHostLms;
@@ -54,6 +56,9 @@ public class DcbProfileRegistrationService {
 	private final DcbPeerAuthProperties peerAuthProperties;
 	private final NcipIdentityConfiguration ncipIdentity;
 	private final DcbProfileReadinessService readinessService;
+	private final AuditedWrites auditedWrites;
+
+	private static final AuditContext PROFILE_REGISTRATION = AuditContext.system("dcb profile registration");
 
 	public DcbProfileRegistrationService(
 		DcbProfileMembershipRepository membershipRepository,
@@ -66,7 +71,8 @@ public class DcbProfileRegistrationService {
 		DcbProfileRegistrationProperties properties,
 		DcbPeerAuthProperties peerAuthProperties,
 		NcipIdentityConfiguration ncipIdentity,
-		DcbProfileReadinessService readinessService
+		DcbProfileReadinessService readinessService,
+		AuditedWrites auditedWrites
 	) {
 		this.membershipRepository = membershipRepository;
 		this.hostLmsRepository = hostLmsRepository;
@@ -79,6 +85,7 @@ public class DcbProfileRegistrationService {
 		this.peerAuthProperties = peerAuthProperties;
 		this.ncipIdentity = ncipIdentity;
 		this.readinessService = readinessService;
+		this.auditedWrites = auditedWrites;
 	}
 
 	public DcbProfileRegistrationApi.InvitationResponse issue(
@@ -173,7 +180,7 @@ public class DcbProfileRegistrationService {
 		ValidatedRegistration validated = directoryPullService.validate(invitation, request, proof);
 		validateObjectConflicts(invitation, validated);
 
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(PROFILE_REGISTRATION, status ->
 			Mono.from(membershipRepository.findByTokenHashForUpdate(hash(token)))
 				.switchIfEmpty(Mono.error(DcbProfileRegistrationException.unauthorized(
 					"INVITATION_INVALID", "Invitation is invalid.")))
@@ -299,7 +306,7 @@ public class DcbProfileRegistrationService {
 			throw DcbProfileRegistrationException.conflict(
 				"MEMBERSHIP_NOT_ACTIVE", "Only an active membership can be revoked.", "membershipId");
 		}
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(PROFILE_REGISTRATION, status ->
 			disableMembershipObjects(membership)
 				.then(Mono.defer(() -> {
 					Instant now = Instant.now();
@@ -406,7 +413,7 @@ public class DcbProfileRegistrationService {
 		ValidatedRegistration validated,
 		String reason
 	) {
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(PROFILE_REGISTRATION, status ->
 			updateMembershipObjects(membership, validated, reason)
 				.then(Mono.defer(() -> {
 					Instant now = Instant.now();

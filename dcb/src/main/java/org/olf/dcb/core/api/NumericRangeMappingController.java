@@ -2,12 +2,15 @@ package org.olf.dcb.core.api;
 
 import java.util.UUID;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.NumericRangeMapping;
 import org.olf.dcb.security.RoleNames;
 import org.olf.dcb.storage.NumericRangeMappingRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
 import io.micronaut.http.annotation.Body;
@@ -15,6 +18,7 @@ import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.security.annotation.Secured;
+import io.micronaut.security.authentication.Authentication;
 import io.micronaut.validation.Validated;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -34,9 +38,12 @@ public class NumericRangeMappingController {
 	private static final Logger log = LoggerFactory.getLogger(NumericRangeMappingController.class);
 
 	private NumericRangeMappingRepository numericRangeMappingRepository;
+	private final AuditedWrites auditedWrites;
 
-	public NumericRangeMappingController(NumericRangeMappingRepository numericRangeMappingRepository) {
+	public NumericRangeMappingController(NumericRangeMappingRepository numericRangeMappingRepository,
+		AuditedWrites auditedWrites) {
 		this.numericRangeMappingRepository = numericRangeMappingRepository;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Operation(summary = "Browse Numeric Range Mappings", description = "Paginate through the list of known host LMSs", parameters = {
@@ -57,13 +64,14 @@ public class NumericRangeMappingController {
 	}
 
 	@Post("/")
-	public Mono<NumericRangeMapping> postHostLMS(@Body NumericRangeMapping nrm) {
+	public Mono<NumericRangeMapping> postHostLMS(@Body NumericRangeMapping nrm, @Nullable Authentication authentication) {
 		// Should we always set the id, since it should follow a set format ??
 		if (UUIDUtils.isEmpty(nrm.getId())) {
 			nrm.setId(UUIDUtils.generateRangeMappingId(nrm.getContext(), nrm.getDomain(), nrm.getLowerBound()));
 		}
 
-		return Mono.from(numericRangeMappingRepository.existsById(nrm.getId())).flatMap(exists -> Mono
-				.fromDirect(exists ? numericRangeMappingRepository.update(nrm) : numericRangeMappingRepository.save(nrm)));
+		return Mono.from(numericRangeMappingRepository.existsById(nrm.getId())).flatMap(exists ->
+			auditedWrites.run(AuditContext.from(authentication, "numeric range mappings API"), () -> Mono
+				.fromDirect(exists ? numericRangeMappingRepository.update(nrm) : numericRangeMappingRepository.save(nrm))));
 	}
 }

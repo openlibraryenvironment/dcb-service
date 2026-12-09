@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.LibraryGroup;
 import org.olf.dcb.storage.LibraryGroupRepository;
 import org.slf4j.Logger;
@@ -14,7 +15,6 @@ import org.slf4j.LoggerFactory;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Mono;
 import services.k_int.utils.UUIDUtils;
@@ -25,11 +25,11 @@ public class CreateLibraryGroupDataFetcher implements DataFetcher<CompletableFut
 	private static Logger log = LoggerFactory.getLogger(DataFetchers.class);
 
 	private LibraryGroupRepository libraryGroupRepository;
-	private R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
-	public CreateLibraryGroupDataFetcher(LibraryGroupRepository libraryGroupRepository, R2dbcOperations r2dbcOperations) {
+	public CreateLibraryGroupDataFetcher(LibraryGroupRepository libraryGroupRepository, AuditedWrites auditedWrites) {
 		this.libraryGroupRepository = libraryGroupRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -70,7 +70,7 @@ public class CreateLibraryGroupDataFetcher implements DataFetcher<CompletableFut
 
 		log.debug("save or update group {}", input);
 
-		return Mono.from(r2dbcOperations.withTransaction(status -> Mono.from(libraryGroupRepository.saveOrUpdate(input))))
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status -> Mono.from(libraryGroupRepository.saveOrUpdate(input))))
 			.toFuture();
 	}
 }

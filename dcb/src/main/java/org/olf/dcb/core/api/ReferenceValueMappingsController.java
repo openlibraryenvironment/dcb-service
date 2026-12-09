@@ -2,12 +2,15 @@ package org.olf.dcb.core.api;
 
 import java.util.UUID;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.ReferenceValueMapping;
 import org.olf.dcb.security.RoleNames;
 import org.olf.dcb.storage.ReferenceValueMappingRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
 import io.micronaut.http.annotation.Body;
@@ -15,6 +18,7 @@ import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.security.annotation.Secured;
+import io.micronaut.security.authentication.Authentication;
 import io.micronaut.validation.Validated;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -34,9 +38,12 @@ public class ReferenceValueMappingsController {
 	private static final Logger log = LoggerFactory.getLogger(ReferenceValueMappingsController.class);
 
 	private ReferenceValueMappingRepository referenceValueMappingRepository;
+	private final AuditedWrites auditedWrites;
 
-	public ReferenceValueMappingsController(ReferenceValueMappingRepository referenceValueMappingRepository) {
+	public ReferenceValueMappingsController(ReferenceValueMappingRepository referenceValueMappingRepository,
+		AuditedWrites auditedWrites) {
 		this.referenceValueMappingRepository = referenceValueMappingRepository;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Operation(summary = "Browse HOST LMSs", description = "Paginate through the list of known host LMSs", parameters = {
@@ -57,13 +64,14 @@ public class ReferenceValueMappingsController {
 	}
 
 	@Post("/")
-	public Mono<ReferenceValueMapping> postHostLMS(@Body ReferenceValueMapping rvm) {
+	public Mono<ReferenceValueMapping> postHostLMS(@Body ReferenceValueMapping rvm, @Nullable Authentication authentication) {
 		// Should we always set the id, since it should follow a set format ??
 		if (UUIDUtils.isEmpty(rvm.getId())) {
 			rvm.setId(UUIDUtils.generateReferenceMappingId(rvm.getFromContext(), rvm.getFromCategory(), rvm.getFromValue(), rvm.getToContext(), rvm.getToCategory()));
 		}
-		return Mono.from(referenceValueMappingRepository.existsById(rvm.getId())).flatMap(exists -> Mono
-				.fromDirect(exists ? referenceValueMappingRepository.update(rvm) : referenceValueMappingRepository.save(rvm)));
+		return Mono.from(referenceValueMappingRepository.existsById(rvm.getId())).flatMap(exists ->
+			auditedWrites.run(AuditContext.from(authentication, "reference value mappings API"), () -> Mono
+				.fromDirect(exists ? referenceValueMappingRepository.update(rvm) : referenceValueMappingRepository.save(rvm))));
 	}
 
 }

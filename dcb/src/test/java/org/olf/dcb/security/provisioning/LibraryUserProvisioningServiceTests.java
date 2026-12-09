@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.olf.dcb.core.model.LibraryUserAccount;
 import org.olf.dcb.storage.LibraryRepository;
 import org.olf.dcb.storage.LibraryUserAccountRepository;
+import org.olf.dcb.test.PassThroughAuditedWrites;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -47,7 +48,7 @@ class LibraryUserProvisioningServiceTests {
 		accounts = mock(LibraryUserAccountRepository.class);
 
 		service = new LibraryUserProvisioningService(Optional.of(provider), accounts,
-			mock(LibraryRepository.class));
+			mock(LibraryRepository.class), new PassThroughAuditedWrites());
 
 		when(accounts.findById(ACCOUNT_ID)).thenReturn(Mono.just(storedAccount()));
 		when(accounts.update(any())).thenAnswer(call -> Mono.just(call.getArgument(0)));

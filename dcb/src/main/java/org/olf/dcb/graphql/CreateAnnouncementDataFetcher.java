@@ -9,6 +9,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.branding.BrandingValidator;
 import org.olf.dcb.core.model.Announcement;
 import org.olf.dcb.core.model.ScopeLevel;
@@ -36,13 +38,16 @@ public class CreateAnnouncementDataFetcher implements DataFetcher<CompletableFut
 	private final AnnouncementRepository announcements;
 	private final AnnouncementAuthorisation authorisation;
 	private final BrandingValidator brandingValidator;
+	private final AuditedWrites auditedWrites;
 
 	public CreateAnnouncementDataFetcher(AnnouncementRepository announcements,
-		AnnouncementAuthorisation authorisation, BrandingValidator brandingValidator) {
+		AnnouncementAuthorisation authorisation, BrandingValidator brandingValidator,
+		AuditedWrites auditedWrites) {
 
 		this.announcements = announcements;
 		this.authorisation = authorisation;
 		this.brandingValidator = brandingValidator;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -67,7 +72,7 @@ public class CreateAnnouncementDataFetcher implements DataFetcher<CompletableFut
 		final var changeReferenceUrl = brandingValidator.linkUrl(
 			InputValues.stringValue(input, "changeReferenceUrl"));
 
-		return authorisation.assertMayWrite(env, scopeType, scopeId)
+		return auditedWrites.run(audit(env), () -> authorisation.assertMayWrite(env, scopeType, scopeId)
 			.flatMap(permitted -> Mono.from(announcements.save(Announcement.builder()
 				.id(randomUUID())
 				.scopeType(scopeType)
@@ -83,10 +88,19 @@ public class CreateAnnouncementDataFetcher implements DataFetcher<CompletableFut
 				.changeCategory(InputValues.stringValue(input, "changeCategory"))
 				.changeReferenceUrl(changeReferenceUrl)
 				.build())))
-			.cast(Announcement.class)
+			.cast(Announcement.class))
 			.doOnSuccess(saved -> log.info("Announcement published at {} scope by {}",
 				saved.getScopeType(), userString))
 			.toFuture();
+	}
+
+	/**
+	 * The caller and the reason they gave. The reference URL is left to the row, which holds it
+	 * once it has passed the link check.
+	 */
+	static AuditContext audit(DataFetchingEnvironment env) {
+		final var audit = GraphQLAudit.from(env);
+		return audit.because(audit.reason(), audit.category(), null);
 	}
 
 	/**

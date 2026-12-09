@@ -2,6 +2,8 @@ package org.olf.dcb.export;
 
 import java.util.List;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.NumericRangeMapping;
 import org.olf.dcb.export.model.IngestResult;
 import org.olf.dcb.export.model.ProcessingResult;
@@ -19,9 +21,15 @@ public class IngestNumericRangeMappingService {
 	
 	private final NumericRangeMappingRepository numericRangeMappingRepository;
 	
+	private static final AuditContext INGEST = AuditContext.system("configuration ingest");
+
+	private final AuditedWrites auditedWrites;
+
 	public IngestNumericRangeMappingService(
-			NumericRangeMappingRepository numericRangeMappingRepository
+			NumericRangeMappingRepository numericRangeMappingRepository,
+		AuditedWrites auditedWrites
 	) {
+		this.auditedWrites = auditedWrites;
 		this.numericRangeMappingRepository = numericRangeMappingRepository;
 	}
 
@@ -47,8 +55,7 @@ public class IngestNumericRangeMappingService {
 		NumericRangeMapping numericRangeMapping,
 		ProcessingResult processingResult 
 	) {
-		return(Mono.from(numericRangeMappingRepository.existsById(numericRangeMapping.getId())).flatMap(exists -> Mono
-			.fromDirect(exists ? numericRangeMappingRepository.update(numericRangeMapping) : numericRangeMappingRepository.save(numericRangeMapping)))
+		return(Mono.from(numericRangeMappingRepository.existsById(numericRangeMapping.getId())).flatMap(exists -> auditedWrites.run(INGEST, () -> Mono.fromDirect(exists ? numericRangeMappingRepository.update(numericRangeMapping) : numericRangeMappingRepository.save(numericRangeMapping))))
 			.doOnSuccess(a -> {
 				processingResult.success(numericRangeMapping.getId().toString(), numericRangeMapping.getContext() + ":" + numericRangeMapping.getDomain() + ":" + numericRangeMapping.getLowerBound().toString() + ":" + numericRangeMapping.getUpperBound().toString());
 			})
