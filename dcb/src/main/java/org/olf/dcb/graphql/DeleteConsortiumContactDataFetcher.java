@@ -70,7 +70,7 @@ public class DeleteConsortiumContactDataFetcher implements DataFetcher<Completab
 
 		// Check permissions - only ADMIN or LIBRARY_ADMIN can delete consortium contacts
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("deleteConsortiumContactDataFetcher: Access denied for user {}: user does not have the required role", userString);
+			log.warn("deleteConsortiumContactDataFetcher: Access denied for user {}: user does not have the required role", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 

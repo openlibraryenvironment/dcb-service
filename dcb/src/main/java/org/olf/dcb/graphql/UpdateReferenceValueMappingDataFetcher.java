@@ -63,7 +63,7 @@ public class UpdateReferenceValueMappingDataFetcher implements DataFetcher<Compl
 
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("updateReferenceValueMappingDataFetcher: Access denied for user {}: user does not have the required role to update a referenceValueMapping.", userString);
+			log.warn("updateReferenceValueMappingDataFetcher: Access denied for user {}: user does not have the required role to update a referenceValueMapping.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		// Entitlement is decided against the mapping being edited, not against the
@@ -76,7 +76,7 @@ public class UpdateReferenceValueMappingDataFetcher implements DataFetcher<Compl
 			.flatMap(existing -> mappingAccessService.assertMayEdit(env, existing)
 				.doOnError(refusal -> log.warn(
 					"updateReferenceValueMappingDataFetcher: refused edit of mapping {} for user {}: {}",
-					id, userString, refusal.getMessage()))
+					id, GraphQLRoles.loggedName(env), refusal.getMessage()))
 				.then(Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 					Mono.from(referenceValueMappingRepository.findById(id))
 						.flatMap(referenceValueMapping -> {

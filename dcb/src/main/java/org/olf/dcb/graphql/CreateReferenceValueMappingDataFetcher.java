@@ -152,7 +152,7 @@ public class CreateReferenceValueMappingDataFetcher implements DataFetcher<Compl
 
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("createReferenceValueMappingDataFetcher: Access denied for user {}: user does not have the required role to create a reference value mapping.", userString);
+			log.warn("createReferenceValueMappingDataFetcher: Access denied for user {}: user does not have the required role to create a reference value mapping.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 
@@ -185,7 +185,7 @@ public class CreateReferenceValueMappingDataFetcher implements DataFetcher<Compl
 		return mappingAccessService.assertMayEdit(env, rvm)
 			.doOnError(refusal -> log.warn(
 				"createReferenceValueMappingDataFetcher: refused creation of {}:{}:{} for user {}: {}",
-				fromContext, fromCategory, fromValue, userString, refusal.getMessage()))
+				fromContext, fromCategory, fromValue, GraphQLRoles.loggedName(env), refusal.getMessage()))
 			.then(Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				checkForDuplicateMapping(fromValue, fromContext, toContext, fromCategory, toCategory)
 					.then(Mono.from(referenceValueMappingRepository.saveOrUpdate(rvm)))))

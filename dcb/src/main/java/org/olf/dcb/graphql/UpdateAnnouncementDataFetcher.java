@@ -74,7 +74,7 @@ public class UpdateAnnouncementDataFetcher implements DataFetcher<CompletableFut
 			.flatMap(updated -> Mono.from(announcements.update(updated)))
 			.cast(Announcement.class))
 			.doOnSuccess(saved -> log.info("Announcement at {} scope edited by {}",
-				saved.getScopeType(), userString))
+				saved.getScopeType(), GraphQLRoles.loggedName(env)))
 			.toFuture();
 	}
 

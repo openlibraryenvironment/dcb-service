@@ -85,7 +85,7 @@ public class UpdateConsortiumDataFetcher implements DataFetcher<CompletableFutur
 
 		// Check if the user has the required role to edit consortium information
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("updateConsortiumDataFetcher: Access denied for user {}: user does not have the required role to update a consortium.", userString);
+			log.warn("updateConsortiumDataFetcher: Access denied for user {}: user does not have the required role to update a consortium.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		// The brand (N-1.3). Read and validated BEFORE the transaction opens, so a bad logo

@@ -60,7 +60,7 @@ public class UpdateAgencyParticipationStatusDataFetcher implements DataFetcher<C
 
 		// Check if the user has the required role
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("updateAgencyParticipationStatusDataFetcher: Access denied for user {}: user does not have the required role to update a library's participation status.", userString);
+			log.warn("updateAgencyParticipationStatusDataFetcher: Access denied for user {}: user does not have the required role to update a library's participation status.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 

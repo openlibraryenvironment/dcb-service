@@ -58,7 +58,7 @@ public class UpdateFunctionalSettingDataFetcher implements DataFetcher<Completab
 
 		// If this is ever expanded to libraries, we will need to also supply context for potentially different role-based access here.
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("updateFunctionalSettingDataFetcher: Access denied for user {}: user does not have the required role to update a functional setting", userString);
+			log.warn("updateFunctionalSettingDataFetcher: Access denied for user {}: user does not have the required role to update a functional setting", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		if (id == null)

@@ -57,7 +57,7 @@ public class DeleteNumericRangeMappingDataFetcher implements DataFetcher<Complet
 
 		// Check if the user has the required role
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("deleteNumericRangeMappingDataFetcher: Access denied for user {}: user does not have the required role to delete a numericRangeMapping.", userString);
+			log.warn("deleteNumericRangeMappingDataFetcher: Access denied for user {}: user does not have the required role to delete a numericRangeMapping.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 

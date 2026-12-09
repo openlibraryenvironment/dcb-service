@@ -66,7 +66,7 @@ public class CreateFunctionalSettingDataFetcher implements DataFetcher<Completab
 			.map(Object::toString);
 		log.debug("createFunctionalSettingDataFetcher {}", input_map);
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("createFunctionalSettingDataFetcher: Access denied for user {}: user does not have the required role to create a functional setting.", userString);
+			log.warn("createFunctionalSettingDataFetcher: Access denied for user {}: user does not have the required role to create a functional setting.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to create a functional setting.");
 		}
 		// Now check the name for validity. If it's valid, we can look it up and check for an existing functional setting.

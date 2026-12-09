@@ -57,7 +57,7 @@ public class DeleteReferenceValueMappingDataFetcher implements DataFetcher<Compl
 
 		// Check if the user has the required role
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("deleteReferenceValueMappingDataFetcher: Access denied for user {}: user does not have the required role to delete a referenceValueMapping.", userString);
+			log.warn("deleteReferenceValueMappingDataFetcher: Access denied for user {}: user does not have the required role to delete a referenceValueMapping.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 

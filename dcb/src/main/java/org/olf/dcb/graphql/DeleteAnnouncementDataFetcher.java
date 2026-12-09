@@ -72,7 +72,7 @@ public class DeleteAnnouncementDataFetcher implements DataFetcher<CompletableFut
 			.flatMap(existing -> Mono.from(announcements.update(existing)).thenReturn(existing))
 			.flatMap(existing -> Mono.from(announcements.delete(existing.getId()))
 				.thenReturn(existing)))
-			.map(deleted -> result(deleted, userString))
+			.map(deleted -> result(deleted, GraphQLRoles.loggedName(env)))
 			.toFuture();
 	}
 
@@ -88,8 +88,8 @@ public class DeleteAnnouncementDataFetcher implements DataFetcher<CompletableFut
 		return existing;
 	}
 
-	private Map<String, Object> result(Announcement deleted, String userString) {
-		log.info("Announcement at {} scope withdrawn by {}", deleted.getScopeType(), userString);
+	private Map<String, Object> result(Announcement deleted, String loggedName) {
+		log.info("Announcement at {} scope withdrawn by {}", deleted.getScopeType(), loggedName);
 
 		return Map.of("success", true,
 			"message", "Announcement withdrawn");

@@ -63,7 +63,7 @@ public class CreateLibraryContactDataFetcher implements DataFetcher<CompletableF
 		Collection<String> roles = env.getGraphQlContext().get("roles");
 		log.debug("createLibraryContactDataFetcher input: {}, libraryId: {}", input_map, libraryId);
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("createLibraryContactDataFetcher: Access denied for user {}: user does not have the required role to update a library contact.", userString);
+			log.warn("createLibraryContactDataFetcher: Access denied for user {}: user does not have the required role to update a library contact.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 

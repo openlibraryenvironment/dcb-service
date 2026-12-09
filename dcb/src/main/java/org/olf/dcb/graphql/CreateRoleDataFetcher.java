@@ -45,7 +45,7 @@ public class CreateRoleDataFetcher implements DataFetcher<CompletableFuture<Role
 			.orElse("User not detected");
 
 		if (roles == null || (!roles.contains("ADMIN"))) {
-			log.warn("createRoleDataFetcher: Access denied for user {}: user does not have the required role to create a contact role.", userString);
+			log.warn("createRoleDataFetcher: Access denied for user {}: user does not have the required role to create a contact role.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to create a contact role.");
 		}
 

@@ -40,7 +40,7 @@ public class UpdateRoleDataFetcher implements DataFetcher<CompletableFuture<Role
 
 		// Check if the user has the required role to edit role information
 		if (roles == null || (!roles.contains("ADMIN"))) {
-			log.warn("updateRoleDataFetcher: Access denied for user {}: user does not have the required role to update a role.", userString);
+			log.warn("updateRoleDataFetcher: Access denied for user {}: user does not have the required role to update a role.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 

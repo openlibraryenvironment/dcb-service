@@ -63,7 +63,7 @@ public class UpdateHostLmsDataFetcher implements DataFetcher<CompletableFuture<U
 		log.debug("updateHostLmsDataFetcher id={} fields={}", input_map.get("id"), input_map.keySet());
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("updateHostLmsDataFetcher: Access denied for user {}: user does not have the required role to update a Host LMS.", userString);
+			log.warn("updateHostLmsDataFetcher: Access denied for user {}: user does not have the required role to update a Host LMS.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to update a Host LMS.");
 		}
 

@@ -80,7 +80,7 @@ public class LibraryUserDataFetchers {
 			final var email = requiredString(input.get("email"), "email");
 
 			log.info("Provisioning a {} account for library {} at the request of {}",
-				role, input.get("libraryId"), actor(env));
+				role, input.get("libraryId"), GraphQLRoles.loggedName(env));
 
 			return provisioningService.provision(
 					requiredUuid(input.get("libraryId"), "libraryId"),

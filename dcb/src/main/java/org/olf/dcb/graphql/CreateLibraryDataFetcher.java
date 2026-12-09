@@ -79,7 +79,7 @@ public class CreateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 			.orElse("User not detected");
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("createLibraryDataFetcher: Access denied for user {}: user does not have the required role to create a library.", userString);
+			log.warn("createLibraryDataFetcher: Access denied for user {}: user does not have the required role to create a library.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to create a library.");
 		}
 

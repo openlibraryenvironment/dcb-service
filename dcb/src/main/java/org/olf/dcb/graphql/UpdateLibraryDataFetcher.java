@@ -68,7 +68,7 @@ public class UpdateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 
 		// Check if the user has the required role to edit library information
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("updateLibraryDataFetcher: Access denied for user {}: user does not have the required role to update a library.", userString);
+			log.warn("updateLibraryDataFetcher: Access denied for user {}: user does not have the required role to update a library.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		String backupDowntimeSchedule = InputValues.stringValue(input_map, "backupDowntimeSchedule");

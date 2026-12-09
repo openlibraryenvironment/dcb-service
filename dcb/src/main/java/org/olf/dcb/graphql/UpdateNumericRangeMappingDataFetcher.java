@@ -56,7 +56,7 @@ public class UpdateNumericRangeMappingDataFetcher implements DataFetcher<Complet
 
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("updateNumericRangeMappingDataFetcher: Access denied for user {}: user does not have the required role to update a numericRangeMapping.", userString);
+			log.warn("updateNumericRangeMappingDataFetcher: Access denied for user {}: user does not have the required role to update a numericRangeMapping.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		Mono<NumericRangeMapping> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->

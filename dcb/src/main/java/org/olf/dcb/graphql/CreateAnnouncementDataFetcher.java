@@ -90,7 +90,7 @@ public class CreateAnnouncementDataFetcher implements DataFetcher<CompletableFut
 				.build())))
 			.cast(Announcement.class))
 			.doOnSuccess(saved -> log.info("Announcement published at {} scope by {}",
-				saved.getScopeType(), userString))
+				saved.getScopeType(), GraphQLRoles.loggedName(env)))
 			.toFuture();
 	}
 

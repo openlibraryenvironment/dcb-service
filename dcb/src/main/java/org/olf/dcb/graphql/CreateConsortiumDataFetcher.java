@@ -93,7 +93,7 @@ public class CreateConsortiumDataFetcher implements DataFetcher<CompletableFutur
 
 		log.debug("createConsortiumDataFetcher {}", input_map);
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("createConsortiumDataFetcher: Access denied for user {}: user does not have the required role to create a consortium.", userString);
+			log.warn("createConsortiumDataFetcher: Access denied for user {}: user does not have the required role to create a consortium.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to create a consortium.");
 		}
 

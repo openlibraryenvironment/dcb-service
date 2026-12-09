@@ -71,7 +71,7 @@ public class DeleteConsortiumDataFetcher implements DataFetcher<CompletableFutur
 
 		// Check if the user has the required role
 		if (roles == null || (!roles.contains("ADMIN"))) {
-			log.warn("deleteConsortiumDataFetcher: Access denied for user {}: user does not have the required role to delete a consortium.", userString);
+			log.warn("deleteConsortiumDataFetcher: Access denied for user {}: user does not have the required role to delete a consortium.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 

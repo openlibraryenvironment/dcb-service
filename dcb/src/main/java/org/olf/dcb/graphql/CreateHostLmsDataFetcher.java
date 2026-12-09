@@ -67,7 +67,7 @@ public class CreateHostLmsDataFetcher implements DataFetcher<CompletableFuture<C
 			.orElse("User not detected");
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("CreateHostLmsDataFetcher: Access denied for user {}: user does not have the required role to create a host LMS.", userString);
+			log.warn("CreateHostLmsDataFetcher: Access denied for user {}: user does not have the required role to create a host LMS.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to create a Host LMS.");
 		}
 

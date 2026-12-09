@@ -79,8 +79,9 @@ public class GraphQLSecurityContextCustomizer implements GraphQLExecutionInputCu
 				putIfPresent(context, "currentUser", userID);
 				putIfPresent(context, GraphQLAudit.ISSUER, stringAttribute(attributes, "iss").orElse(null));
 				putIfPresent(context, GraphQLAudit.SUBJECT, stringAttribute(attributes, "sub").orElse(null));
-				// The name every audit entry and last_edited_by records; prefName stays the access policy's
+				// The name every audit entry and last_edited_by records; prefName stays the logs' and the access policy's
 				putIfPresent(context, "userName", actorNames.nameOf(auth));
+				putIfPresent(context, GraphQLRoles.LOGGED_NAME, prefName);
 				putIfPresent(context, "userEmail", email);
 				putIfPresent(context, "userFullName", name);
 				context.put("roles", roles);

@@ -63,7 +63,7 @@ public class CreateLocationDataFetcher implements DataFetcher<CompletableFuture<
 
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("createLocation: Access denied for user {}: user does not have the required role to create a location.", userString);
+			log.warn("createLocation: Access denied for user {}: user does not have the required role to create a location.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		Optional<String> reason = Optional.ofNullable(input_map.get("reason"))

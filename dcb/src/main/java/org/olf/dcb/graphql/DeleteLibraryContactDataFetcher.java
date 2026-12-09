@@ -69,7 +69,7 @@ public class DeleteLibraryContactDataFetcher implements DataFetcher<CompletableF
 
 		// Check permissions - only ADMIN or LIBRARY_ADMIN can delete library contacts
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("deleteLibraryContactDataFetcher: Access denied for user {}: user does not have the required role", userString);
+			log.warn("deleteLibraryContactDataFetcher: Access denied for user {}: user does not have the required role", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 

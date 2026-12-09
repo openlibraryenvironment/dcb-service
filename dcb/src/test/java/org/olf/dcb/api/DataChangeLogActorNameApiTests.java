@@ -9,6 +9,7 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 import static org.olf.dcb.security.RoleNames.ADMINISTRATOR;
+import static org.olf.dcb.security.RoleNames.LIBRARY_ADMIN;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +26,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.olf.dcb.core.api.serde.AgencyDTO;
 import org.olf.dcb.core.audit.ActorNameResolver;
 import org.olf.dcb.core.model.DataHostLms;
+import org.olf.dcb.graphql.GraphQLRoles;
+import org.olf.dcb.graphql.DataFetchers;
 import org.olf.dcb.security.TestStaticTokenValidator;
 import org.olf.dcb.test.AgencyFixture;
 import org.olf.dcb.test.DcbTest;
@@ -84,6 +87,12 @@ class DataChangeLogActorNameApiTests {
 		}
 	}
 
+	private static final Shape ZITADEL = new Shape("ZITADEL", Map.of(
+		"iss", "https://northfield.zitadel.example.org",
+		"sub", "284750389129384756",
+		"email", "jo.smith@northfield.example.org"),
+		"284750389129384756", "jo.smith@northfield.example.org");
+
 	static Stream<Shape> shapes() {
 		return Stream.of(
 			new Shape("Keycloak", Map.of(
@@ -92,11 +101,7 @@ class DataChangeLogActorNameApiTests {
 				"preferred_username", "jsmith",
 				"email", "jo.smith@northfield.example.org"),
 				"jsmith", "jsmith"),
-			new Shape("ZITADEL", Map.of(
-				"iss", "https://northfield.zitadel.example.org",
-				"sub", "284750389129384756",
-				"email", "jo.smith@northfield.example.org"),
-				"284750389129384756", "jo.smith@northfield.example.org"),
+			ZITADEL,
 			new Shape("Entra v2", Map.of(
 				"iss", "https://login.microsoftonline.com/7c0e4a1d-2b3f-4c5d-8e9f-a0b1c2d3e4f5/v2.0",
 				"sub", "AAAAAAAAAAAAAAAAAAAAAIkzqFVrSaSaFHy782bbtaQ",
@@ -167,7 +172,7 @@ class DataChangeLogActorNameApiTests {
 		final var bare = new Shape("bare, warned", Map.of("iss", issuer, "sub", "warned-subject-0006"),
 			"warned-subject-0006", "warned-subject-0006");
 
-		final var warnings = warningsWhile(() -> {
+		final var warnings = warningsWhile(ActorNameResolver.class, () -> {
 			client.toBlocking().retrieve(HttpRequest.POST("/agencies", agency(newCode())).bearerAuth(token(bare)), AgencyDTO.class);
 			client.toBlocking().retrieve(HttpRequest.POST("/agencies", agency(newCode())).bearerAuth(token(bare)), AgencyDTO.class);
 		});
@@ -178,10 +183,43 @@ class DataChangeLogActorNameApiTests {
 		assertThat(warnings.get(0), not(containsString("warned-subject-0006")));
 	}
 
+	@Test
+	void aCallRefusedByTheSharedRoleCheckLogsMicronautsNameNotTheRecordedOne() {
+		final var warnings = warningsWhile(GraphQLRoles.class, () -> refusedGraphQL(
+			"mutation { createAgencyGroup(input: {code: \"%s\", name: \"Refused\"}) { id } }".formatted(newCode())));
+
+		assertThat(warnings, hasSize(1));
+		assertThat(warnings.get(0), containsString("Access denied for user " + ZITADEL.micronautName() + " "));
+		assertThat(warnings.get(0), not(containsString(ZITADEL.recordedName())));
+	}
+
+	@Test
+	void aCallRefusedByAFetchersOwnRoleCheckLogsMicronautsNameNotTheRecordedOne() {
+		// This fetcher logs under DataFetchers' logger
+		final var warnings = warningsWhile(DataFetchers.class, () -> refusedGraphQL(
+			"mutation { updateAgencyParticipationStatus(input: {code: \"%s\", isSupplyingAgency: false}) { id } }"
+				.formatted(newCode())));
+
+		assertThat(warnings, hasSize(1));
+		assertThat(warnings.get(0), containsString("Access denied for user " + ZITADEL.micronautName() + ":"));
+		assertThat(warnings.get(0), not(containsString(ZITADEL.recordedName())));
+	}
+
+	private void refusedGraphQL(String mutation) {
+		final var response = client.toBlocking().retrieve(HttpRequest.POST("/graphql", Map.of("query", mutation))
+			.bearerAuth(token(ZITADEL, List.of(LIBRARY_ADMIN))), String.class);
+
+		assertThat(response, containsString("Access denied"));
+	}
+
 	private String token(Shape shape) {
+		return token(shape, List.of(ADMINISTRATOR));
+	}
+
+	private String token(Shape shape, List<String> roles) {
 		final var token = "actor-name-" + UUID.randomUUID();
 		tokens.add(token);
-		TestStaticTokenValidator.add(token, shape.micronautName(), List.of(ADMINISTRATOR), shape.claims());
+		TestStaticTokenValidator.add(token, shape.micronautName(), roles, shape.claims());
 		return token;
 	}
 
@@ -213,8 +251,8 @@ class DataChangeLogActorNameApiTests {
 		return List.of(found.get(0).split(" \\| "));
 	}
 
-	private List<String> warningsWhile(Runnable action) {
-		final var logger = (Logger) LoggerFactory.getLogger(ActorNameResolver.class);
+	private List<String> warningsWhile(Class<?> source, Runnable action) {
+		final var logger = (Logger) LoggerFactory.getLogger(source);
 		final var captured = new ListAppender<ILoggingEvent>();
 		captured.start();
 		logger.addAppender(captured);
