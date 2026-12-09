@@ -259,6 +259,15 @@ dcb:
     # check is turned off by preflight-checks.duplicate-requests.enabled, not by an empty list.
     staff-client-ids: dcb-admin,dcb-admin-for-libraries
 
+  audit:
+    # The token claims that name a person in the data change log, in order: the first present
+    # wins, and with none the subject is recorded. Empty or absent stops startup. ActorNameResolver.
+    actor-name-claims:
+      - preferred_username
+      - email
+      - upn
+      - name
+
   insights:
     enabled: true
     collection-analysis:

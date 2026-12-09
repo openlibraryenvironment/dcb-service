@@ -7,9 +7,9 @@ import io.micronaut.http.HttpStatus;
 import io.micronaut.http.annotation.Error;
 import io.micronaut.http.multipart.CompletedFileUpload;
 import io.micronaut.security.authentication.Authentication;
-import io.micronaut.security.utils.SecurityService;
 import org.olf.dcb.core.api.exceptions.FileUploadValidationException;
 import org.olf.dcb.core.api.serde.LocationDTO;
+import org.olf.dcb.core.audit.ActorNameResolver;
 import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Location;
@@ -60,18 +60,18 @@ public class LocationController {
 
 	private DCBConfigurationService configurationService;
 
-	private final SecurityService securityService;
 	private final AuditedWrites auditedWrites;
+	private final ActorNameResolver actorNames;
 
 	public LocationController(LocationRepository locationRepository, AgencyRepository agencyRepository,
-			HostLmsRepository hostLmsRepository, DCBConfigurationService configurationService, SecurityService securityService,
-			AuditedWrites auditedWrites) {
+			HostLmsRepository hostLmsRepository, DCBConfigurationService configurationService,
+			AuditedWrites auditedWrites, ActorNameResolver actorNames) {
 		this.locationRepository = locationRepository;
 		this.agencyRepository = agencyRepository;
 		this.hostLmsRepository = hostLmsRepository;
 		this.configurationService = configurationService;
-		this.securityService = securityService;
 		this.auditedWrites = auditedWrites;
+		this.actorNames = actorNames;
 	}
 
 	@Secured(SecurityRule.IS_ANONYMOUS)
@@ -109,11 +109,9 @@ public class LocationController {
 	// Uploaded configuration is read and parsed synchronously when its publisher is subscribed.
 	@ExecuteOn(TaskExecutors.BLOCKING)
 	public Mono<DCBConfigurationService.UploadedConfigImport> importLocations(CompletedFileUpload file, String code, String type, String reason, @Nullable String changeCategory, @Nullable String changeReferenceUrl, @Nullable Authentication authentication) {
-		// Pulling this in from the token config to avoid the use of magic strings
-		// For future reference, if we want to use something other than Keycloak, will need to figure out how to configure these additional custom fields
-		String username = securityService.username().orElseThrow();
+		String username = actorNames.nameOf(authentication);
 		return configurationService.importConfiguration(type, "Location import", code, file, reason, changeCategory, changeReferenceUrl, username,
-			AuditContext.from(authentication, "location import").because(reason, changeCategory, changeReferenceUrl));
+			actorNames.contextOf(authentication, "location import").because(reason, changeCategory, changeReferenceUrl));
 	}
 
 
@@ -152,7 +150,7 @@ public class LocationController {
 
 		return enrichAgency(l, agencyId)
       .flatMap(loc -> Mono.from(locationRepository.existsById(l.getId())))
-			.flatMap(exists -> auditedWrites.run(AuditContext.from(authentication, "locations API"),
+			.flatMap(exists -> auditedWrites.run(actorNames.contextOf(authentication, "locations API"),
 				() -> Mono.fromDirect(exists ? locationRepository.update(l) : locationRepository.save(l))));
 	}
 

@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.olf.dcb.core.HostLmsService;
+import org.olf.dcb.core.audit.ActorNameResolver;
 import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.events.RulesetRelatedDataChangedEvent;
@@ -56,17 +57,19 @@ public class HostLmssController {
 	private final HostLmsService hostLmsService;
 	private final ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher;
 	private final AuditedWrites auditedWrites;
+	private final ActorNameResolver actorNames;
 
 	public HostLmssController(
 		HostLmsRepository hostLMSRepository,
 		HostLmsService hostLmsService,
 		ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher,
-		AuditedWrites auditedWrites
+		AuditedWrites auditedWrites, ActorNameResolver actorNames
 	) {
 		this.hostLMSRepository = hostLMSRepository;
 		this.hostLmsService = hostLmsService;
 		this.eventPublisher = eventPublisher;
 		this.auditedWrites = auditedWrites;
+		this.actorNames = actorNames;
 	}
 
 	@Operation(summary = "Browse HOST LMSs", description = "Paginate through the list of known host LMSs", parameters = {
@@ -93,7 +96,7 @@ public class HostLmssController {
 			hostLMS.setId(UUIDUtils.generateHostLmsId(hostLMS.getCode()));
 		}
 		return Mono.from(hostLMSRepository.existsById(hostLMS.getId()))
-			.flatMap(exists -> auditedWrites.run(AuditContext.from(authentication, "host LMS API"),
+			.flatMap(exists -> auditedWrites.run(actorNames.contextOf(authentication, "host LMS API"),
 				() -> Mono.fromDirect(exists ? hostLMSRepository.update(hostLMS) : hostLMSRepository.save(hostLMS))))
 			.doOnSuccess(data -> {
 				if (data != null) {
@@ -128,7 +131,7 @@ public class HostLmssController {
 				}
 				
 			})
-			.flatMap( lms -> startBackgroundDataRemoval(lms, AuditContext.from(authentication, "host LMS API")) )
+			.flatMap( lms -> startBackgroundDataRemoval(lms, actorNames.contextOf(authentication, "host LMS API")) )
 			.defaultIfEmpty(HttpResponse.notFound());
 	}
 

@@ -2,6 +2,7 @@ package org.olf.dcb.core.api;
 
 import java.util.UUID;
 
+import org.olf.dcb.core.audit.ActorNameResolver;
 import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.NumericRangeMapping;
@@ -39,11 +40,13 @@ public class NumericRangeMappingController {
 
 	private NumericRangeMappingRepository numericRangeMappingRepository;
 	private final AuditedWrites auditedWrites;
+	private final ActorNameResolver actorNames;
 
 	public NumericRangeMappingController(NumericRangeMappingRepository numericRangeMappingRepository,
-		AuditedWrites auditedWrites) {
+		AuditedWrites auditedWrites, ActorNameResolver actorNames) {
 		this.numericRangeMappingRepository = numericRangeMappingRepository;
 		this.auditedWrites = auditedWrites;
+		this.actorNames = actorNames;
 	}
 
 	@Operation(summary = "Browse Numeric Range Mappings", description = "Paginate through the list of known host LMSs", parameters = {
@@ -71,7 +74,7 @@ public class NumericRangeMappingController {
 		}
 
 		return Mono.from(numericRangeMappingRepository.existsById(nrm.getId())).flatMap(exists ->
-			auditedWrites.run(AuditContext.from(authentication, "numeric range mappings API"), () -> Mono
+			auditedWrites.run(actorNames.contextOf(authentication, "numeric range mappings API"), () -> Mono
 				.fromDirect(exists ? numericRangeMappingRepository.update(nrm) : numericRangeMappingRepository.save(nrm))));
 	}
 }

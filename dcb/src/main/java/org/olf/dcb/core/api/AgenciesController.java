@@ -13,6 +13,7 @@ import io.micronaut.http.annotation.*;
 import io.micronaut.security.authentication.Authentication;
 import io.micronaut.serde.annotation.Serdeable;
 import org.olf.dcb.core.api.serde.AgencyDTO;
+import org.olf.dcb.core.audit.ActorNameResolver;
 import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataAgency;
@@ -57,6 +58,7 @@ public class AgenciesController {
 	private final LibraryRepository libraryRepository;
 	private final LocationRepository locationRepository;
 	private final AuditedWrites auditedWrites;
+	private final ActorNameResolver actorNames;
 
 	public AgenciesController(
 		AgencyRepository agencyRepository,
@@ -64,7 +66,7 @@ public class AgenciesController {
 		HostLmsRepository hostLmsRepository,
 		LibraryRepository libraryRepository,
 		LocationRepository locationRepository,
-		AuditedWrites auditedWrites
+		AuditedWrites auditedWrites, ActorNameResolver actorNames
 	) {
 
 		this.agencyRepository = agencyRepository;
@@ -73,6 +75,7 @@ public class AgenciesController {
 		this.libraryRepository = libraryRepository;
 		this.locationRepository = locationRepository;
 		this.auditedWrites = auditedWrites;
+		this.actorNames = actorNames;
 	}
 
 	@Operation(
@@ -123,7 +126,7 @@ public class AgenciesController {
 				return Mono.just(mapToAgency(agencyToSave, hostLms));
 			})
 			.doOnNext(a -> log.debug("save agency {}", a))
-			.flatMap(agency -> auditedWrites.run(AuditContext.from(authentication, "agencies API"),
+			.flatMap(agency -> auditedWrites.run(actorNames.contextOf(authentication, "agencies API"),
 				() -> saveOrUpdate(agency)))
 			.flatMap(this::addHostLms)
 			.flatMap(this::addLibraryLabels)

@@ -3,12 +3,12 @@ package org.olf.dcb.core.audit;
 import java.util.UUID;
 
 import io.micronaut.core.annotation.Nullable;
-import io.micronaut.security.authentication.Authentication;
 
 /**
  * Who is making a change, and why: what audit_trigger() records for every row the change
  * writes. A person is named by the issuer and subject of their verified token, with their
  * display name beside them; a process that acts on no one's behalf, by its own name.
+ * A REST request's person comes from {@link ActorNameResolver#contextOf}.
  */
 public record AuditContext(
 	@Nullable String issuer,
@@ -22,20 +22,6 @@ public record AuditContext(
 
 	public static AuditContext person(@Nullable String issuer, @Nullable String subject, @Nullable String name) {
 		return new AuditContext(issuer, subject, name, null, null, null, null, null);
-	}
-
-	/** The person a REST request was authenticated as, or the named process when there is none. */
-	public static AuditContext from(@Nullable Authentication authentication, String otherwise) {
-		if (authentication == null) {
-			return system(otherwise);
-		}
-
-		final var attributes = authentication.getAttributes();
-		return person(text(attributes.get("iss")), text(attributes.get("sub")), authentication.getName());
-	}
-
-	private static String text(Object value) {
-		return value instanceof String text && !text.isBlank() ? text : null;
 	}
 
 	/** A process, named for the log: an import, a job, startup. */

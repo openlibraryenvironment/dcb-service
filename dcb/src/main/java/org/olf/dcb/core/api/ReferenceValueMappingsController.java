@@ -2,6 +2,7 @@ package org.olf.dcb.core.api;
 
 import java.util.UUID;
 
+import org.olf.dcb.core.audit.ActorNameResolver;
 import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.ReferenceValueMapping;
@@ -39,11 +40,13 @@ public class ReferenceValueMappingsController {
 
 	private ReferenceValueMappingRepository referenceValueMappingRepository;
 	private final AuditedWrites auditedWrites;
+	private final ActorNameResolver actorNames;
 
 	public ReferenceValueMappingsController(ReferenceValueMappingRepository referenceValueMappingRepository,
-		AuditedWrites auditedWrites) {
+		AuditedWrites auditedWrites, ActorNameResolver actorNames) {
 		this.referenceValueMappingRepository = referenceValueMappingRepository;
 		this.auditedWrites = auditedWrites;
+		this.actorNames = actorNames;
 	}
 
 	@Operation(summary = "Browse HOST LMSs", description = "Paginate through the list of known host LMSs", parameters = {
@@ -70,7 +73,7 @@ public class ReferenceValueMappingsController {
 			rvm.setId(UUIDUtils.generateReferenceMappingId(rvm.getFromContext(), rvm.getFromCategory(), rvm.getFromValue(), rvm.getToContext(), rvm.getToCategory()));
 		}
 		return Mono.from(referenceValueMappingRepository.existsById(rvm.getId())).flatMap(exists ->
-			auditedWrites.run(AuditContext.from(authentication, "reference value mappings API"), () -> Mono
+			auditedWrites.run(actorNames.contextOf(authentication, "reference value mappings API"), () -> Mono
 				.fromDirect(exists ? referenceValueMappingRepository.update(rvm) : referenceValueMappingRepository.save(rvm))));
 	}
 
