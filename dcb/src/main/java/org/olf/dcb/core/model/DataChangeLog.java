@@ -28,7 +28,8 @@ public class DataChangeLog {
 	@TypeDef(type = DataType.UUID)
 	private UUID id;
 
-	@NonNull
+	// Null for a row with no id column of its own
+	@Nullable
 	@TypeDef(type = DataType.UUID)
 	private UUID entityId;
 
@@ -55,10 +56,29 @@ public class DataChangeLog {
 	private String changeReferenceUrl;
 
 	@Nullable
-	@Size(max = 100)
+	@Size(max = 200)
 	private String changeCategory;
 
 	@NonNull
 	@TypeDef(type = DataType.JSON)
 	private String changes;
+
+	/** The issuer of the token of the person who acted; with actorSubject, who they are. */
+	@Nullable
+	@Size(max = 512)
+	private String actorIssuer;
+
+	@Nullable
+	@Size(max = 255)
+	private String actorSubject;
+
+	/** The process that acted, where no person did: an import, a job, a migration. */
+	@Nullable
+	@Size(max = 100)
+	private String actorSystem;
+
+	/** Shared by every entry one action wrote. */
+	@Nullable
+	@TypeDef(type = DataType.UUID)
+	private UUID operationId;
 }
