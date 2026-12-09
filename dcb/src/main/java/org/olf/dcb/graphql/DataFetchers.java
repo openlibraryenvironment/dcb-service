@@ -300,7 +300,8 @@ public class DataFetchers {
 		};
 	}
 
-	private static final int MAX_DATA_CHANGE_LOG_PAGE = 200;
+	// DCB Admin 2.3.0 exports the log in pages of 1000 (EXPORT_PAGE_SIZE); its grid asks for 200 at most
+	private static final int MAX_DATA_CHANGE_LOG_PAGE = 1000;
 	private static final java.util.Set<String> DATA_CHANGE_LOG_SORTS = java.util.Set.of("timestampLogged", "entityType",
 		"entityId", "actionInfo", "changeCategory", "reason", "lastEditedBy", "changeReferenceUrl", "id");
 
