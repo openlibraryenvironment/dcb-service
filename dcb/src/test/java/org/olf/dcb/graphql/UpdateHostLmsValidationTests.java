@@ -2,6 +2,7 @@ package org.olf.dcb.graphql;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 import static org.mockito.Mockito.mock;
@@ -67,6 +68,20 @@ class UpdateHostLmsValidationTests {
 
 		assertThat(failure.getCause() instanceof HttpStatusException, is(true));
 		assertThat(((HttpStatusException) failure.getCause()).getStatus(), is(HttpStatus.BAD_REQUEST));
+	}
+
+	@Test
+	void clearingARulesetNameStoresNoneRatherThanABlankName() throws Exception {
+		final var hostLms = hostLmsFixture.createAlmaHostLms("cleared-rulesets", "http://localhost:1");
+
+		dataFetcher.get(environment(Map.of(
+			"id", hostLms.getId().toString(),
+			"suppressionRulesetName", "",
+			"itemSuppressionRulesetName", "  "))).get();
+
+		final var saved = hostLmsFixture.findByCode("cleared-rulesets");
+		assertThat(saved.getSuppressionRulesetName(), is(nullValue()));
+		assertThat(saved.getItemSuppressionRulesetName(), is(nullValue()));
 	}
 
 	private static DataFetchingEnvironment environment(Map<String, Object> input) {

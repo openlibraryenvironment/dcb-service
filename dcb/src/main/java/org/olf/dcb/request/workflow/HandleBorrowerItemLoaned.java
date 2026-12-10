@@ -82,6 +82,7 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 				.map(triggeringItemStates::contains)
 				.orElse(false)) {
 				log.warn("PUA workflow, skipping home item checkout to local patron");
+				ctx.getPatronRequest().setLoanedAtPatronLibrary(Boolean.TRUE);
 
 				return Mono.just(ctx);
 			}
@@ -138,8 +139,8 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 						auditData.put("lender-system-code", rwc.getLenderSystemCode());
 						auditThrowable(auditData, "Throwable", error);
 
-						// The loan stands, but the lender's copy still shows Transferred and loops on
-						// check-in until someone checks it out by hand
+						// The loan stands, but without this checkout the lender's side is left as it was: Koha traps
+						// the copy again when it comes home, Polaris shows it Transferred and routes it on check-in
 						rwc.getPatronRequest().setNeedsAttention(Boolean.TRUE);
 
 						return patronRequestAuditService
@@ -152,6 +153,8 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 				log.error(
 					"NO BARCODE FOR PATRON VIRTUAL IDENTITY. UNABLE TO CHECK OUT {}",
 					rwc.getPatronVirtualIdentity().getLocalBarcode());
+
+				rwc.getPatronRequest().setNeedsAttention(Boolean.TRUE);
 
 				return patronRequestAuditService.addErrorAuditEntry(
 						rwc.getPatronRequest(),
@@ -248,7 +251,9 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 			.flatMap(hostLmsClient -> hostLmsClient.checkOutItemToPatron(command))
 			// The virtual item is lent now. Its last tracked status may say available, which
 			// HandleBorrowerRequestReturnTransit would read as returned in this same pass
-			.doOnNext(ok -> rwc.getPatronRequest().setLocalItemStatus(HostLmsItem.ITEM_LOANED))
+			.doOnNext(ok -> rwc.getPatronRequest()
+				.setLocalItemStatus(HostLmsItem.ITEM_LOANED)
+				.setLoanedAtPatronLibrary(Boolean.TRUE))
 			.map(ok -> logSuccessfulCheckout(rwc, command.getItemId(), command.getPatronBarcode()))
 			.onErrorResume(error -> handleCheckoutError(error, rwc, command.getItemId(), command.getPatronBarcode()));
 	}

@@ -580,6 +580,8 @@ public class PlacePatronRequestAtPickupAgencyStateTransition implements PatronRe
 				return client.createPatron(
 						Patron.builder()
 							.localBarcodes(patron_barcodes)
+							// The pickup library's hold slip and patron search show these
+							.localNames(parseList(requestingPatronIdentity.getLocalNames()))
 							.localPatronType(patronType)
 							.uniqueIds(stringToList(uniqueId))
 							.localHomeLibraryCode(requestingPatronIdentity.getLocalHomeLibraryCode())

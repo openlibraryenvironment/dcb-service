@@ -366,6 +366,14 @@ public class HostLmsFixture {
 		return savedHostLms;
 	}
 
+	/** Clears both rule set names as the admin UI does, by saving "", not null. */
+	public void clearRulesetNamesAsTheAdminUiDoes(String code) {
+		final var hostLms = findByCode(code);
+		hostLms.setSuppressionRulesetName("");
+		hostLms.setItemSuppressionRulesetName("");
+		singleValueFrom(hostLmsRepository.update(hostLms));
+	}
+
 	public void deleteAll() {
 		agencyFixture.deleteAll();
 		patronFixture.deleteAllPatrons();

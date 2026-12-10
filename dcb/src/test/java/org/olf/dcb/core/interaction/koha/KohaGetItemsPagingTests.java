@@ -40,6 +40,7 @@ class KohaGetItemsPagingTests {
 		hostLmsFixture.deleteAll();
 
 		hostLmsFixture.createKohaHostLms(KOHA_HOST_LMS_CODE, "https://" + KOHA_HOST);
+		hostLmsFixture.clearRulesetNamesAsTheAdminUiDoes(KOHA_HOST_LMS_CODE);
 		mockKohaFixture = new MockKohaFixture(mockServerClient, KOHA_HOST);
 		client = hostLmsFixture.createClient(KOHA_HOST_LMS_CODE);
 		mockKohaFixture.mockNoActiveHolds();

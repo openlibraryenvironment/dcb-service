@@ -254,6 +254,19 @@ public interface HostLmsClient
 
 	Mono<HostLmsRequest> getRequest(HostLmsRequest request);
 
+	/**
+	 * Reads one item's current state.
+	 * <p>
+	 * The argument names the item: {@code localId}, and where known {@code localRequestId} (DCB's hold
+	 * on it), {@code holdingId}, {@code bibId} and {@code localPatronId}. On a read of a lender's copy,
+	 * {@code localPatronId} is DCB's virtual patron there (see {@link HostLmsItem#localPatronId}).
+	 * <p>
+	 * A copy that DCB lent, that has come home and that the lender's system has already lent or trapped
+	 * for someone else, may be answered as available with a raw status that says so (the Koha adapter
+	 * answers {@code BACK_WITH_OWNER}), because the request's return leg completes only on an available
+	 * copy. An adapter does that only when it can show that DCB's own hold or loan has ended; otherwise
+	 * it answers the status as it is.
+	 */
 	Mono<HostLmsItem> getItem(HostLmsItem item);
 
 	Mono<String> updateItemStatus(HostLmsItem hostLmsItem, CanonicalItemState crs);

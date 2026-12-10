@@ -70,4 +70,18 @@ public class HostLmsItem {
 
 	@Nullable
 	String bibId;
+
+	/**
+	 * On a read of a lender's copy that DCB requested, the local id of the virtual patron DCB placed its
+	 * hold for and lends the copy to. Tracking sets it from the request's virtual identity when it reads
+	 * the supplier's item; every other read leaves it null.
+	 * <p>
+	 * It lets an adapter tell a copy still out with DCB from one that came home and went straight out
+	 * again to a local patron, which the item's status alone does not. An adapter that uses it must read
+	 * the copy as it is whenever it is null or does not decide the case, and must never treat it as the
+	 * real borrower: the virtual patron stands for a patron of another library. Adapters that do not
+	 * need it ignore it. See {@link HostLmsClient#getItem(HostLmsItem)}.
+	 */
+	@Nullable
+	String localPatronId;
 }

@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 
 import org.olf.dcb.core.HostLmsService;
@@ -483,6 +484,10 @@ public class SupplyingAgencyService {
 			? patron.getLocalBarcodes().toString()
 			: null;
 
+		// Never guessed from the requesting identity: a virtual patron found with no barcode is
+		// recorded with none, and the loan at the supplier then flags the request for staff. An
+		// adapter that keeps its virtual patron's barcode elsewhere, as Koha does in othernames,
+		// answers it in the patron it finds
 		if (barcodes_as_string == null) {
 			log.warn("VPatron will have no barcodes {}/{}",patronRequest,patron);
 		}

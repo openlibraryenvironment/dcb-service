@@ -495,6 +495,16 @@ public Status getNextExpectedStatus(String activeWorkflow) {
 	@Nullable
 	private Boolean isLoanedToPatron;
 
+	/**
+	 * In pickup anywhere, whether the borrower's virtual item was lent to the patron at their own library:
+	 * by DCB, or by staff there after DCB's loan failed, once tracking reads the item on loan.
+	 * Only then does that item reading available or in transit mean the patron returned the copy there:
+	 * when no loan was made the item reads available too. Null when none was seen, or one was made before
+	 * this was recorded.
+	 */
+	@Nullable
+	private Boolean loanedAtPatronLibrary;
+
 	@Nullable
 	private Integer resolutionCount;
 
@@ -535,6 +545,19 @@ public Status getNextExpectedStatus(String activeWorkflow) {
 			.setLocalItemStatus(hostLmsItem.getStatus() != null ? hostLmsItem.getStatus() : null)
 			.setRawLocalItemStatus(hostLmsItem.getRawStatus() != null ? hostLmsItem.getRawStatus() : null)
 			.setLocalHoldingId(hostLmsItem.getHoldingId() != null ? hostLmsItem.getHoldingId() : null);
+	}
+
+	/**
+	 * Records the status read from the borrower's virtual item. In pickup anywhere that item is at the
+	 * patron's own library, so reading it on loan records {@link #loanedAtPatronLibrary}, whoever made
+	 * the loan. A later status never clears it.
+	 */
+	public PatronRequest recordLocalItemStatus(String status) {
+		if (isUsingPickupAnywhereWorkflow() && HostLmsItem.ITEM_LOANED.equals(status)) {
+			setLoanedAtPatronLibrary(Boolean.TRUE);
+		}
+
+		return setLocalItemStatus(status);
 	}
 
 	public PatronRequest addPickupItemDetails(HostLmsItem hostLmsItem) {

@@ -1,6 +1,7 @@
 package org.olf.dcb.graphql;
 
 
+import org.olf.dcb.rules.RulesetNames;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
@@ -101,8 +102,9 @@ public class UpdateHostLmsDataFetcher implements DataFetcher<CompletableFuture<U
 
 						// Here come the updates. Note that the class changing is very important as it might have implications
 						name.ifPresent(hostLms::setName);
-						suppressionRulesetName.ifPresent(hostLms::setSuppressionRulesetName);
-						itemSuppressionRulesetName.ifPresent(hostLms::setItemSuppressionRulesetName);
+						// A blank name clears the rule set; an absent one leaves it as it is
+						suppressionRulesetName.ifPresent(value -> hostLms.setSuppressionRulesetName(RulesetNames.named(value)));
+						itemSuppressionRulesetName.ifPresent(value -> hostLms.setItemSuppressionRulesetName(RulesetNames.named(value)));
 						clientConfig.ifPresent(hostLms::setClientConfig);
 
 						boolean clientClassChanged = lmsClientClass.isPresent() && !lmsClientClass.get().equals(hostLms.getLmsClientClass());

@@ -2,6 +2,7 @@ package org.olf.dcb.request.fulfilment;
 
 import static org.olf.dcb.core.model.PatronRequest.Status.ERROR;
 import static org.olf.dcb.core.model.PatronRequest.Status.SUBMITTED_TO_DCB;
+import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 import static reactor.function.TupleUtils.function;
 
 import java.time.Instant;
@@ -133,7 +134,8 @@ public class PatronRequestService {
 
 		log.info("PRS::placePatronRequestExpeditedCheckout({})", command);
 
-		return preflightChecksService.check(withExpedited(command, true))
+		return refuseExpeditedOnOneSystem(command)
+			.then(Mono.defer(() -> preflightChecksService.check(withExpedited(command, true))))
 			.doOnError(PreflightCheckFailedException.class,
 				e -> log.error("Preflight check for expedited request {} failed", command, e))
 			.zipWhen(this::findOrCreatePatron)
@@ -166,6 +168,7 @@ public class PatronRequestService {
 		return hostLmsService.getClientFor(command.getItemHostLmsCode())
 			.flatMap(client -> requireItemAgencyOnHostLms(command.getItemAgencyCode(),
 					command.getItemHostLmsCode(), client.getHostLms().getId())
+				.then(refuseOnOneSystem(command.getPatronAgencyCode(), client))
 				.then(requirePickupAtItemLibrary(command.getPickupLocationCode(), command.getItemAgencyCode()))
 				.then(Mono.defer(() -> findWalkUpItem(command, client))));
 	}
@@ -201,6 +204,7 @@ public class PatronRequestService {
 		return hostLmsService.getClientFor(item.getLocalSystemCode())
 			.flatMap(client -> requireItemAgencyOnHostLms(item.getAgencyCode(),
 					item.getLocalSystemCode(), client.getHostLms().getId())
+				.then(refuseOnOneSystem(patronAgencyCode, client))
 				.then(requirePickupAtItemLibrary(command.getPickupLocationCode(), item.getAgencyCode()))
 				.then(refuseIfItemAlreadyRequested(item.getLocalSystemCode(), item.getLocalId()))
 				.then(Mono.defer(() -> placePatronRequestExpeditedCheckout(command))));
@@ -214,6 +218,40 @@ public class PatronRequestService {
 			.filter(itemHostLmsId::equals)
 			.switchIfEmpty(refuse("WALK_UP_ITEM_AGENCY_MISMATCH",
 				"Agency %s is not on library system %s".formatted(itemAgencyCode, itemHostLmsCode)))
+			.then();
+	}
+
+	// A patron of another library on the item's own system, as on a shared Koha, borrows there as
+	// any of that system's patrons does; through DCB it would be a second record of the same copy
+	private Mono<Void> refuseOnOneSystem(String patronAgencyCode, HostLmsClient itemClient) {
+		return refuseWhenOnOneSystem(Mono.from(agencyRepository.findOneByCode(patronAgencyCode))
+			.flatMap(agency -> Mono.from(agencyRepository.findHostLmsIdById(agency.getId())))
+			.flatMap(hostLmsService::getClientFor), Mono.just(itemClient));
+	}
+
+	/**
+	 * The expedited checkout endpoint takes the same refusal as a walk-up. Without it a patron on the
+	 * item's own system is given a local hold instead (the workflow is decided as RET-LOCAL), which
+	 * no expedited checkout follows, while the patron waits at the desk with the book.
+	 */
+	private Mono<Void> refuseExpeditedOnOneSystem(PlacePatronRequestCommand command) {
+		final var patronSystemCode = getValueOrNull(command, PlacePatronRequestCommand::getRequestorLocalSystemCode);
+		final var itemSystemCode = getValueOrNull(command, PlacePatronRequestCommand::getItem,
+			PlacePatronRequestCommand.Item::getLocalSystemCode);
+
+		if (patronSystemCode == null || itemSystemCode == null) {
+			return Mono.empty();
+		}
+
+		return refuseWhenOnOneSystem(Mono.defer(() -> hostLmsService.getClientFor(patronSystemCode)),
+			Mono.defer(() -> hostLmsService.getClientFor(itemSystemCode)));
+	}
+
+	private Mono<Void> refuseWhenOnOneSystem(Mono<HostLmsClient> patronClient, Mono<HostLmsClient> itemClient) {
+		return Mono.zip(patronClient, itemClient)
+			.filter(clients -> clients.getT1().compareTo(clients.getT2()) == 0)
+			.flatMap(sameSystem -> refuse("WALK_UP_SAME_SYSTEM",
+				"The patron's library is on the library system that holds the item, so this is a local loan"))
 			.then();
 	}
 

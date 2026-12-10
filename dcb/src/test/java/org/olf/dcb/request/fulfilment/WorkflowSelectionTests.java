@@ -9,12 +9,18 @@ import static org.olf.dcb.core.model.WorkflowConstants.LOCAL_WORKFLOW;
 import static org.olf.dcb.core.model.WorkflowConstants.PICKUP_ANYWHERE_WORKFLOW;
 import static org.olf.dcb.core.model.WorkflowConstants.STANDARD_WORKFLOW;
 
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.olf.dcb.core.interaction.HostLmsClient;
 import org.olf.dcb.core.model.DataAgency;
+import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.core.model.PatronRequest;
+import org.olf.dcb.devtools.interaction.dummy.DummyLmsClient;
 import org.olf.dcb.test.AgencyFixture;
 import org.olf.dcb.test.DcbTest;
 import org.olf.dcb.test.HostLmsFixture;
@@ -55,6 +61,19 @@ class WorkflowSelectionTests {
 
 		final var thirdSystem = hostLmsFixture.createDummyHostLms("THIRD-SYSTEM");
 		agencyFixture.defineAgency("third-agency", "Third Agency", thirdSystem);
+
+		// Two Host LMS records over one server, as separately administered co-tenants are
+		agencyFixture.defineAgency("split-first", "First Record On One Server",
+			hostLmsOnOneServer("SPLIT-FIRST"));
+		agencyFixture.defineAgency("split-second", "Second Record On One Server",
+			hostLmsOnOneServer("SPLIT-SECOND"));
+	}
+
+	private DataHostLms hostLmsOnOneServer(String code) {
+		return hostLmsFixture.createHostLms(UUID.randomUUID(), code, DummyLmsClient.class,
+			Optional.of(DummyLmsClient.class), new HashMap<>(Map.of(
+				"base-url", "https://one-server.example.org/" + code,
+				HostLmsClient.BASE_URL_QUALIFIER, "one-server")));
 	}
 
 	@Test
@@ -71,6 +90,28 @@ class WorkflowSelectionTests {
 		// -on-one-Koha case tractable at all.
 		assertThat(workflowFor("shared-second", "shared-first", "shared-first"),
 			is(LOCAL_WORKFLOW));
+	}
+
+	@Test
+	void shouldBeLocalWhenACopyIsCollectedAtTheLibraryThatOwnsItOnOneSharedSystem() {
+		// A patron of one library on a shared Koha collecting at the library that owns the copy:
+		// one catalogue, so a hold for the patron on the copy, not a walk-up
+		assertThat(workflowFor("shared-first", "shared-first", "shared-second"),
+			is(LOCAL_WORKFLOW));
+	}
+
+	@Test
+	void shouldBeLocalWhenThePatronsOwnLibraryLendsForCollectionAtAnotherOfItsSystemsLibraries() {
+		assertThat(workflowFor("shared-first", "shared-second", "shared-first"),
+			is(LOCAL_WORKFLOW));
+	}
+
+	@Test
+	void shouldBeStandardWhenThePatronCollectsOnTheirOwnServerUnderAnotherRecord() {
+		// Treated as pickup anywhere, the borrower's and the pickup's virtual items would be two
+		// items with the lender's barcode on one server, and Koha refuses the second
+		assertThat(workflowFor("other-agency", "split-second", "split-first"),
+			is(STANDARD_WORKFLOW));
 	}
 
 	@Test
@@ -113,18 +154,14 @@ class WorkflowSelectionTests {
 	}
 
 	@Test
-	void shouldRefuseToLendFromThePatronsOwnLibraryToAnotherPickup() {
+	void shouldRefuseToLendFromThePatronsOwnLibraryToAPickupOnAnotherSystem() {
 		// Reached only if something outside resolution selected this combination.
 		// ExcludeFromSameAgencyItemFilter drops items from the borrower's own agency
-		// whenever the pickup is elsewhere, so resolution never produces it - a patron
-		// at one branch of a 60-library Koha collecting at another branch is sourced
-		// from a third branch instead of from their own shelf.
-		//
-		// Pinned because the two behaviours have to be understood together: the routing
-		// cost is real and visible to borrowers, while this error is the safety net
-		// under it, and removing either without the other breaks the pair.
+		// whenever the pickup is elsewhere, so resolution never produces it. On one shared
+		// system the same combination is a local hold, above; across systems it has no
+		// workflow, and this error is the safety net.
 		final var problem = assertThrows(ThrowableProblem.class,
-			() -> workflowFor("shared-first", "shared-second", "shared-first"));
+			() -> workflowFor("other-agency", "third-agency", "other-agency"));
 
 		assertThat(problem.getMessage(),
 			containsString("Same supplying and borrowing library, different pickup library"));

@@ -34,6 +34,7 @@ public class IntMessageService {
 		Map.entry("PATRON_STATUS_UNCHECKED", "We couldn't check your library account just now, so your request has not been placed. Please try again in a few minutes. If this keeps happening, contact your library: they can check your account."),
 		Map.entry("REQUEST_LIMITS_UNCHECKED", "We are unable to check your request limits at the moment. Please try again later, or contact your library if this persists."),
 		Map.entry("WALK_UP_SAME_LIBRARY", "This borrower belongs to this library. Check the item out to them in your own system rather than through a walk-up."),
+		Map.entry("WALK_UP_SAME_SYSTEM", "This borrower's library is on the same library system as this item. Check the item out to them in that system rather than through a walk-up."),
 		Map.entry("WALK_UP_ITEM_AGENCY_MISMATCH", "This library is not on the library system named for the item. Check the library and system selected."),
 		Map.entry("WALK_UP_LIBRARY_REQUIRED", "We could not tell which library you belong to, so this item cannot be checked out here. Please ask library staff."),
 		Map.entry("WALK_UP_PICKUP_ELSEWHERE", "A walk-up is collected at the library that holds the item. Choose a pickup location at this library."),

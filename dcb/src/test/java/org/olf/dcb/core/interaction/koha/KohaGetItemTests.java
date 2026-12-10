@@ -40,6 +40,9 @@ class KohaGetItemTests {
 	private static final String KOHA_HOST = "fake-koha";
 	private static final String BIBLIO_ID = "4001";
 	private static final String ITEM_ID = "55";
+	private static final String DCB_HOLD_ID = "601";
+	private static final long VIRTUAL_PATRON_ID = 90L;
+	private static final long ANONYMOUS_PATRON_ID = 1L;
 
 	@Inject
 	private HostLmsFixture hostLmsFixture;
@@ -220,6 +223,105 @@ class KohaGetItemTests {
 
 		assertThat(item.getStatus(), is(ITEM_LOANED));
 		assertThat(item.getDueDate(), is(Instant.parse("2026-10-29T22:59:00Z")));
+	}
+
+	@Test
+	void aLentCopyNowOnLoanToAnotherPatronIsBackWithItsOwner() {
+		// Home and out again before tracking saw it on the shelf: RETURN_TRANSIT completes only
+		// on an available copy, and this one would never have read so
+		mockKohaFixture.mockItemCirculation(BIBLIO_ID, ITEM_ID, item()
+			.checkedOutDate("2026-11-20")
+			.checkout(KohaCheckout.builder().checkoutId(8L).patronId(13L).dueDate("2026-12-11T23:59:00Z").build())
+			.build());
+		dcbHoldEnded(VIRTUAL_PATRON_ID);
+
+		final var item = getItemForDcbHold();
+
+		assertThat(item.getStatus(), is(ITEM_AVAILABLE));
+		assertThat(item.getRawStatus(), is("BACK_WITH_OWNER"));
+	}
+
+	@Test
+	void aCopyOnLoanToAnotherPatronIsStillReadWhenDcbsHoldCannotBe() {
+		// Whether DCB's hold ended only refines the answer: a failed hold read must not fail the item
+		mockKohaFixture.mockItemCirculation(BIBLIO_ID, ITEM_ID, item()
+			.checkedOutDate("2026-11-20")
+			.checkout(KohaCheckout.builder().checkoutId(8L).patronId(13L).dueDate("2026-12-11T23:59:00Z").build())
+			.build());
+		mockKohaFixture.mockHoldServerError(DCB_HOLD_ID);
+
+		final var item = getItemForDcbHold();
+
+		assertThat(item.getStatus(), is(ITEM_LOANED));
+	}
+
+	@Test
+	void aLentCopyWaitingForAnotherPatronIsBackWithItsOwner() {
+		mockKohaFixture.mockItemCirculation(BIBLIO_ID, ITEM_ID, item()
+			.firstHold(KohaHoldResponse.builder().holdId(602L).patronId(13L).status("W").build())
+			.build());
+		dcbHoldEnded(VIRTUAL_PATRON_ID);
+
+		assertThat(getItemForDcbHold().getStatus(), is(ITEM_AVAILABLE));
+	}
+
+	@Test
+	void aCopyOnLoanToDcbsVirtualPatronStaysOnLoanWhenKohaHasAnonymisedTheHold() {
+		// A patron whose privacy is "never", or batch_anonymise.pl, gives a finished hold to
+		// AnonymousPatron: the copy is still in transit to its owner
+		mockKohaFixture.mockItemCirculation(BIBLIO_ID, ITEM_ID, item()
+			.checkedOutDate("2026-10-29")
+			.checkout(KohaCheckout.builder().checkoutId(7L).patronId(VIRTUAL_PATRON_ID).dueDate("2026-11-19T23:59:00Z").build())
+			.build());
+		dcbHoldEnded(ANONYMOUS_PATRON_ID);
+
+		assertThat(getItemForDcbHold().getStatus(), is(ITEM_LOANED));
+	}
+
+	@Test
+	void withoutDcbsVirtualPatronTheCopyReadsAsItIs() {
+		mockKohaFixture.mockItemCirculation(BIBLIO_ID, ITEM_ID, item()
+			.checkedOutDate("2026-11-20")
+			.checkout(KohaCheckout.builder().checkoutId(8L).patronId(13L).dueDate("2026-12-11T23:59:00Z").build())
+			.build());
+		dcbHoldEnded(VIRTUAL_PATRON_ID);
+
+		final var item = client.getItem(HostLmsItem.builder()
+				.localId(ITEM_ID)
+				.bibId(BIBLIO_ID)
+				.localRequestId(DCB_HOLD_ID)
+				.build())
+			.block();
+
+		assertThat(item.getStatus(), is(ITEM_LOANED));
+	}
+
+	@Test
+	void whileDcbsHoldIsOpenTheCopyReadsAsItIs() {
+		// A copy a local patron borrowed before staff pulled DCB's hold is not "back"
+		mockKohaFixture.mockItemCirculation(BIBLIO_ID, ITEM_ID, item()
+			.checkedOutDate("2026-10-20")
+			.checkout(KohaCheckout.builder().checkoutId(8L).patronId(13L).dueDate("2026-11-10T23:59:00Z").build())
+			.build());
+		mockKohaFixture.mockHold(KohaHoldResponse.builder().holdId(Long.valueOf(DCB_HOLD_ID))
+			.patronId(VIRTUAL_PATRON_ID).itemId(Long.valueOf(ITEM_ID)).build());
+
+		assertThat(getItemForDcbHold().getStatus(), is(ITEM_LOANED));
+	}
+
+	private void dcbHoldEnded(long patronId) {
+		mockKohaFixture.replaceHoldWithOldHold(KohaHoldResponse.builder()
+			.holdId(Long.valueOf(DCB_HOLD_ID)).patronId(patronId).itemId(Long.valueOf(ITEM_ID)).status("F").build());
+	}
+
+	private HostLmsItem getItemForDcbHold() {
+		return client.getItem(HostLmsItem.builder()
+				.localId(ITEM_ID)
+				.bibId(BIBLIO_ID)
+				.localRequestId(DCB_HOLD_ID)
+				.localPatronId(String.valueOf(VIRTUAL_PATRON_ID))
+				.build())
+			.block();
 	}
 
 	private HostLmsItem getItem() {

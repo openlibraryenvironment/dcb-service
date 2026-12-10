@@ -12,6 +12,8 @@ import static org.hamcrest.CoreMatchers.*;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -20,6 +22,8 @@ import static org.olf.dcb.core.model.PatronRequest.Status.*;
 import static org.olf.dcb.test.PublisherUtils.singleValueFrom;
 
 import org.olf.dcb.core.HostLmsService;
+import org.olf.dcb.core.interaction.CheckoutItemCommand;
+import org.olf.dcb.core.interaction.HostLmsClient;
 import org.olf.dcb.request.fulfilment.PatronRequestAuditService;
 import org.olf.dcb.storage.PatronRequestRepository;
 import reactor.core.publisher.Mono;
@@ -117,5 +121,114 @@ class HandleBorrowerItemLoanedTests {
 		assertThat(updated.getWorkflowMessages(), hasItem(
 			"Skipped supplier-side virtual patron checkout for declarative supplier request"));
 		verifyNoInteractions(hostLmsService, auditService);
+	}
+
+	@Test
+	void aLoanTheSupplierRefusesFlagsTheRequestForAttention() {
+		final var repository = mock(PatronRequestRepository.class);
+		final var hostLmsService = mock(HostLmsService.class);
+		final var auditService = mock(PatronRequestAuditService.class);
+		final var supplier = mock(HostLmsClient.class);
+		final var transition = new HandleBorrowerItemLoaned(repository, hostLmsService, auditService);
+		final var context = supplierLoanContext("[V-1234]");
+		when(hostLmsService.getClientFor("lender-host")).thenReturn(Mono.just(supplier));
+		when(supplier.reflectPatronLoanAtSupplier()).thenReturn(true);
+		when(supplier.checkOutItemToPatron(any(CheckoutItemCommand.class)))
+			.thenReturn(Mono.error(new IllegalStateException("Koha refused the checkout")));
+		when(auditService.addAuditEntry(any(PatronRequest.class), anyString(), anyMap()))
+			.thenReturn(Mono.just(new PatronRequestAudit()));
+		when(repository.saveOrUpdate(any())).thenReturn(Mono.just(context.getPatronRequest()));
+
+		final var updated = singleValueFrom(transition.attempt(context));
+
+		assertThat(updated.getPatronRequest().getStatus(), is(LOANED));
+		assertThat(updated.getPatronRequest().getNeedsAttention(), is(true));
+	}
+
+	@Test
+	void aVirtualIdentityWithNoBarcodeFlagsTheRequestForAttention() {
+		final var repository = mock(PatronRequestRepository.class);
+		final var hostLmsService = mock(HostLmsService.class);
+		final var auditService = mock(PatronRequestAuditService.class);
+		final var transition = new HandleBorrowerItemLoaned(repository, hostLmsService, auditService);
+		final var context = supplierLoanContext(null);
+		when(auditService.addErrorAuditEntry(any(PatronRequest.class), anyString()))
+			.thenReturn(Mono.just(new PatronRequestAudit()));
+		when(repository.saveOrUpdate(any())).thenReturn(Mono.just(context.getPatronRequest()));
+
+		final var updated = singleValueFrom(transition.attempt(context));
+
+		assertThat(updated.getPatronRequest().getNeedsAttention(), is(true));
+		verifyNoInteractions(hostLmsService);
+	}
+
+	@Test
+	void aLoanMadeAtThePatronsLibraryIsRecorded() {
+		final var hostLmsService = mock(HostLmsService.class);
+		final var borrower = mock(HostLmsClient.class);
+		final var transition = new HandleBorrowerItemLoaned(mock(PatronRequestRepository.class), hostLmsService,
+			mock(PatronRequestAuditService.class));
+		final var context = homeLoanContext();
+		when(hostLmsService.getClientFor("borrower-host")).thenReturn(Mono.just(borrower));
+		when(borrower.checkOutItemToPatron(any(CheckoutItemCommand.class))).thenReturn(Mono.just("OK"));
+
+		final var updated = singleValueFrom(transition.checkHomeItemOutToLocalPatron(context));
+
+		// Only a loan that was made lets the item reading available there count as a return
+		assertThat(updated.getPatronRequest().getLoanedAtPatronLibrary(), is(true));
+	}
+
+	@Test
+	void aLoanRefusedAtThePatronsLibraryIsNotRecordedAsMade() {
+		final var hostLmsService = mock(HostLmsService.class);
+		final var auditService = mock(PatronRequestAuditService.class);
+		final var borrower = mock(HostLmsClient.class);
+		final var transition = new HandleBorrowerItemLoaned(mock(PatronRequestRepository.class), hostLmsService,
+			auditService);
+		final var context = homeLoanContext();
+		when(hostLmsService.getClientFor("borrower-host")).thenReturn(Mono.just(borrower));
+		when(borrower.checkOutItemToPatron(any(CheckoutItemCommand.class)))
+			.thenReturn(Mono.error(new IllegalStateException("patron blocked")));
+		when(auditService.addAuditEntry(any(PatronRequest.class), anyString(), anyMap()))
+			.thenReturn(Mono.just(new PatronRequestAudit()));
+
+		final var updated = singleValueFrom(transition.checkHomeItemOutToLocalPatron(context));
+
+		assertThat(updated.getPatronRequest().getLoanedAtPatronLibrary(), is(nullValue()));
+		assertThat(updated.getPatronRequest().getNeedsAttention(), is(true));
+	}
+
+	private static RequestWorkflowContext homeLoanContext() {
+		return new RequestWorkflowContext()
+			.setPatronRequest(PatronRequest.builder()
+				.id(randomUUID())
+				.status(LOANED)
+				.localItemId("borrower-item")
+				.build())
+			.setPatronSystemCode("borrower-host")
+			.setPatronHomeIdentity(PatronIdentity.builder().localId("p-1").localBarcode("[B-1234]").build())
+			.setSupplierRequest(SupplierRequest.builder().id(randomUUID()).localItemBarcode("SUP-1").build());
+	}
+
+	private static RequestWorkflowContext supplierLoanContext(String virtualPatronBarcode) {
+		final var patronRequest = PatronRequest.builder()
+			.id(randomUUID())
+			.status(READY_FOR_PICKUP)
+			.localItemStatus(ITEM_LOANED)
+			.build();
+
+		return new RequestWorkflowContext()
+			.setPatronRequest(patronRequest)
+			.setLenderSystemCode("lender-host")
+			.setPatronVirtualIdentity(PatronIdentity.builder()
+				.localId("90")
+				.localBarcode(virtualPatronBarcode)
+				.build())
+			.setSupplierRequest(SupplierRequest.builder()
+				.id(randomUUID())
+				.localId("601")
+				.localItemId("71")
+				.localItemBarcode("KOHA-0071")
+				.build());
 	}
 }

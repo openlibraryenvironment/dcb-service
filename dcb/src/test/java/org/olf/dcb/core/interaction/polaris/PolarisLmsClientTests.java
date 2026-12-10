@@ -210,6 +210,8 @@ class PolarisLmsClientTests {
 
 		hostLmsFixture.createPolarisHostLms(CIRCULATING_HOST_LMS_CODE, key,
 			secret, baseUrl, domain, key, secret);
+		hostLmsFixture.clearRulesetNamesAsTheAdminUiDoes(CATALOGUING_HOST_LMS_CODE);
+		hostLmsFixture.clearRulesetNamesAsTheAdminUiDoes(CIRCULATING_HOST_LMS_CODE);
 
 		hostLmsFixture.createPolarisHostLms(ILL_FLOW_HOST_LMS_CODE, key,
 			secret, baseUrl, domain, key, secret, "default-agency-code",

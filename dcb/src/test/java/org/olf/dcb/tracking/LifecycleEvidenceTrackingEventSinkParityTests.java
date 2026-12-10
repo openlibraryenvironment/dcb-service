@@ -4,6 +4,9 @@ import static org.hamcrest.CoreMatchers.allOf;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_AVAILABLE;
+import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_LOANED;
+import static org.olf.dcb.core.model.WorkflowConstants.PICKUP_ANYWHERE_WORKFLOW;
 import static org.olf.dcb.test.PublisherUtils.singleValueFrom;
 import static org.olf.dcb.test.matchers.PatronRequestAuditMatchers.hasAuditDataProperty;
 import static org.olf.dcb.test.matchers.PatronRequestAuditMatchers.hasBriefDescription;
@@ -15,6 +18,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.SupplierRequest;
+import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
+import org.olf.dcb.request.workflow.HandleBorrowerRequestReturnTransit;
 import org.olf.dcb.test.AgencyFixture;
 import org.olf.dcb.test.DcbTest;
 import org.olf.dcb.test.HostLmsFixture;
@@ -43,6 +48,9 @@ class LifecycleEvidenceTrackingEventSinkParityTests {
 
 	@Inject
 	HostLmsFixture hostLmsFixture;
+
+	@Inject
+	HandleBorrowerRequestReturnTransit borrowerRequestReturnTransit;
 
 	@BeforeEach
 	void beforeEach() {
@@ -102,6 +110,53 @@ class LifecycleEvidenceTrackingEventSinkParityTests {
 		assertProjectsOntoSuppliedInstance(hostLmsReactions);
 		resetData();
 		assertProjectsOntoSuppliedInstance(lifecycleEvidenceTrackingEventSink);
+	}
+
+	@Test
+	void recordsALoanAtThePatronsLibraryThatStaffMadeAfterDcbsLoanFailed() {
+		assertLoanAtPatronLibraryIsRecordedFromTracking(hostLmsReactions);
+		resetData();
+		assertLoanAtPatronLibraryIsRecordedFromTracking(lifecycleEvidenceTrackingEventSink);
+	}
+
+	private void assertLoanAtPatronLibraryIsRecordedFromTracking(TrackingEventSink sink) {
+		final var patronRequest = savePatronRequest(PatronRequest.builder()
+			.id(UUID.randomUUID())
+			.activeWorkflow(PICKUP_ANYWHERE_WORKFLOW)
+			.status(PatronRequest.Status.LOANED)
+			.pickupItemStatus(ITEM_LOANED)
+			.localItemStatus(ITEM_AVAILABLE)
+			.needsAttention(true)
+			.build());
+
+		assertThat(isReturnTransitApplicable(patronRequest.getId()), is(false));
+
+		projectBorrowerItemChange(sink, patronRequest, ITEM_AVAILABLE, ITEM_LOANED);
+
+		assertThat(patronRequestsFixture.findById(patronRequest.getId()).getLoanedAtPatronLibrary(),
+			is(true));
+
+		projectBorrowerItemChange(sink, patronRequest, ITEM_LOANED, ITEM_AVAILABLE);
+
+		assertThat(isReturnTransitApplicable(patronRequest.getId()), is(true));
+	}
+
+	private static void projectBorrowerItemChange(TrackingEventSink sink,
+		PatronRequest patronRequest, String fromState, String toState) {
+
+		project(sink, StateChange.builder()
+			.resourceType("BorrowerVirtualItem")
+			.resource(patronRequest)
+			.resourceId(patronRequest.getId().toString())
+			.fromState(fromState)
+			.toState(toState)
+			.patronRequestId(patronRequest.getId())
+			.build());
+	}
+
+	private boolean isReturnTransitApplicable(UUID patronRequestId) {
+		return borrowerRequestReturnTransit.isApplicableFor(new RequestWorkflowContext()
+			.setPatronRequest(patronRequestsFixture.findById(patronRequestId)));
 	}
 
 	private void assertProjectsOntoSuppliedInstance(TrackingEventSink sink) {

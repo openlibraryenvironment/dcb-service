@@ -397,6 +397,51 @@ public class RequestWorkflowContextHelper {
 		// Grab a reference to the patron request.
 		final PatronRequest pr = rwc.getPatronRequest();
 
+		// RET-LOCAL means one party: the patron, the copy and the pickup all within one system,
+		// whichever of its agencies each belongs to. Decided before the agency codes are compared,
+		// because on a shared system a copy collected at the library that owns it is a local
+		// hold, not a walk-up, and an own-library copy collected at another of its branches is
+		// a local hold, not an unsupported variant
+		return allOnOneSystem(rwc)
+			.flatMap(oneSystem -> oneSystem
+				? Mono.just(rwc.setPatronRequest(pr.setActiveWorkflow(LOCAL_WORKFLOW)))
+				: workflowByAgency(rwc, patronAc, lenderAc, pickupAc));
+	}
+
+	// A comparison that cannot be made is not proof of one system: the agency codes then decide
+	private Mono<Boolean> allOnOneSystem(RequestWorkflowContext rwc) {
+		final PatronRequest pr = rwc.getPatronRequest();
+
+		// Micronaut Data can materialise relation objects with only their id populated.
+		// Calling HostLmsService with that partial HostLms loses the client class and
+		// reports "Host LMS null". Resolve via the agency host_lms_id FK instead so
+		// this comparison uses a fully loaded HostLms row.
+		return Mono.zip(
+				resolveHostLmsClientForAgency("lender", rwc.getLenderAgencyCode(), rwc.getLenderAgency()),
+				resolveHostLmsClientForAgency("pickup", rwc.getPickupAgencyCode(), rwc.getPickupAgency()),
+				resolveHostLmsClientForAgency("patron", rwc.getPatronAgencyCode(), rwc.getPatronAgency()))
+			.map(TupleUtils.function((ls, ps, bs) -> ls.compareTo(ps) == 0 && ls.compareTo(bs) == 0))
+			.defaultIfEmpty(false)
+			.onErrorResume(e -> {
+				final var message = "DCB-WORKFLOW-HOSTLMS-FK-RESOLUTION: failed to compare lender, pickup and patron Host LMS clients; falling back to agency-code workflow default. "
+					+ e.getMessage();
+				log.warn(message, e);
+				rwc.getWorkflowMessages().add(message);
+				return patronRequestAuditService.addAuditEntry(pr, message)
+					.onErrorResume(auditError -> {
+						log.warn("Unable to audit workflow Host LMS FK resolution failure for patron request {}",
+							getValueOrNull(pr, PatronRequest::getId), auditError);
+						return Mono.empty();
+					})
+					.thenReturn(false);
+			});
+	}
+
+	private Mono<RequestWorkflowContext> workflowByAgency(RequestWorkflowContext rwc,
+		String patronAc, String lenderAc, String pickupAc) {
+
+		final PatronRequest pr = rwc.getPatronRequest();
+
 		// Unsupported variant of pickup anywhere workflow
 		if (lenderAc.equals(patronAc) && !pickupAc.equals(lenderAc)) {
 			return Mono.error(new UnsupportedWorkflowProblem(
@@ -420,66 +465,32 @@ public class RequestWorkflowContextHelper {
 			}
 		}
 
-		// Different lender and Pickup agencies...
-
 		// Collecting at another branch of the patron's OWN system is not pickup anywhere. Treated
 		// as such, DCB creates a second virtual bib, item and patron in a catalogue that already
 		// holds the first - and an ILS that requires unique item barcodes and user identifiers,
-		// as Alma does, refuses every one of them. Compared by Host LMS record rather than by
-		// client, because an adapter whose identity is a shared vendor gateway would otherwise
-		// report two institutions as one.
-		final Mono<String> defaultWorkflow = patronAc.equals(pickupAc)
+		// as Alma and Koha do, refuses every one of them. One system is one Host LMS record, or
+		// two whose clients name the same system, as allOnOneSystem and SameServerItemFilter
+		// compare them; a gateway fronting several systems on one URL separates them with
+		// base-url-qualifier.
+		final Mono<String> workflow = patronAc.equals(pickupAc)
 			? Mono.just(STANDARD_WORKFLOW)
-			: onOneHostLms(patronAc, rwc.getPatronAgency(), pickupAc, rwc.getPickupAgency())
+			: onOneSystem(patronAc, rwc.getPatronAgency(), pickupAc, rwc.getPickupAgency())
 				.map(sameSystem -> sameSystem ? STANDARD_WORKFLOW : PICKUP_ANYWHERE_WORKFLOW);
 
-		// Default mono based on the values of just the agency codes. We also need to consider
-		// the scenario when agencies are not the same, but they live on the same system
-		final Mono<RequestWorkflowContext> defaultResolution = defaultWorkflow
+		return workflow
 			.map(pr::setActiveWorkflow)
 			.map(rwc::setPatronRequest);
+	}
 
-		// Micronaut Data can materialise relation objects with only their id populated.
-		// Calling HostLmsService with that partial HostLms loses the client class and
-		// reports "Host LMS null". Resolve via the agency host_lms_id FK instead so
-		// this comparison uses a fully loaded HostLms row.
-		final Mono<HostLmsClient> resolveLenderLms = resolveHostLmsClientForAgency(
-			"lender", lenderAc, rwc.getLenderAgency());
-
-		final Mono<HostLmsClient> resolvePickupLms = resolveHostLmsClientForAgency(
-			"pickup", pickupAc, rwc.getPickupAgency());
-
-		final Mono<HostLmsClient> resolvePatronLms = resolveHostLmsClientForAgency(
-			"patron", patronAc, rwc.getPatronAgency());
-
-		return Mono.zip(resolveLenderLms, resolvePickupLms, resolvePatronLms) // Empty sources will complete to error...
-
-			// RET-LOCAL means one party: WorkflowConstants defines it as the patron,
-			// pickup and lending roles all being within a single system. Comparing only
-			// lender and pickup made a request local whenever those two agencies shared a
-			// system even when the patron was somewhere else entirely - and RET-LOCAL then
-			// hands placeSingularRequest the borrowing identity's client together with the
-			// other system's bib and item ids.
-			.filter(TupleUtils.predicate((ls, ps, bs) ->
-				ls.compareTo(ps) == 0 && ls.compareTo(bs) == 0))
-			.map( _systems -> rwc.setPatronRequest( pr.setActiveWorkflow(LOCAL_WORKFLOW) ))
-
-			.onErrorResume( e -> {
-				final var message = "DCB-WORKFLOW-HOSTLMS-FK-RESOLUTION: failed to compare lender, pickup and patron Host LMS clients; falling back to agency-code workflow default. "
-					+ e.getMessage();
-				log.warn(message, e);
-				rwc.getWorkflowMessages().add(message);
-				return patronRequestAuditService.addAuditEntry(pr, message)
-					.onErrorResume(auditError -> {
-						log.warn("Unable to audit workflow Host LMS FK resolution failure for patron request {}",
-							getValueOrNull(pr, PatronRequest::getId), auditError);
-						return Mono.empty();
-					})
-					.then(defaultResolution);
-			})
-
-			// Empty means the systems did not match, just default.
-			.switchIfEmpty(defaultResolution);
+	private Mono<Boolean> onOneSystem(String patronCode, Agency patron, String pickupCode, Agency pickup) {
+		return onOneHostLms(patronCode, patron, pickupCode, pickup)
+			.flatMap(sameHostLms -> sameHostLms
+				? Mono.just(true)
+				: Mono.zip(resolveHostLmsClientForAgency("patron", patronCode, patron),
+						resolveHostLmsClientForAgency("pickup", pickupCode, pickup))
+					.map(clients -> clients.getT1().compareTo(clients.getT2()) == 0)
+					.defaultIfEmpty(false)
+					.onErrorReturn(WorkflowHostLmsResolutionException.class, false));
 	}
 
 	private Mono<Boolean> onOneHostLms(String firstCode, Agency first, String secondCode, Agency second) {

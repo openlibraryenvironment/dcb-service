@@ -1,5 +1,7 @@
 package org.olf.dcb.request.workflow;
 
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -12,6 +14,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.olf.dcb.core.interaction.HostLmsClient;
 import org.olf.dcb.core.model.DataAgency;
 import org.olf.dcb.core.model.DataHostLms;
@@ -67,6 +70,20 @@ class PickupPatronBarcodeAuditTests {
 		transition.createPatronAtPickupAgency(patronRequest, pickupClient, identity, PICKUP).block();
 
 		verify(auditService, never()).addAuditEntry(any(PatronRequest.class), eq(NO_BARCODE_AUDIT));
+	}
+
+	@Test
+	void thePickupPatronCarriesTheBorrowersNames() {
+		// What the pickup library's hold slip and patron search show for the patron
+		final var identity = homeIdentity("[2100045]");
+		identity.setLocalNames("[Ada, Lovelace]");
+		final var patronRequest = requestFor(identity);
+		final var created = ArgumentCaptor.forClass(org.olf.dcb.core.interaction.Patron.class);
+
+		transition.createPatronAtPickupAgency(patronRequest, pickupClient, identity, PICKUP).block();
+
+		verify(pickupClient).createPatron(created.capture());
+		assertThat(created.getValue().getLocalNames(), contains("Ada", "Lovelace"));
 	}
 
 	private static PatronIdentity homeIdentity(String localBarcode) {
