@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -35,6 +36,7 @@ public class DataChangeUndoService {
 	public static final Duration WINDOW = Duration.ofDays(30);
 	public static final int MAX_ENTRIES = 2_500;
 	private static final String REFUSED = "undo refused: ";
+	private static final Set<String> UNDOABLE_ACTIONS = Set.of("INSERT", "UPDATE", "DELETE");
 
 	/** How a record type may be undone: which actions, how a new one is removed, and which columns never. */
 	record Rule(Set<String> actions, String removal, Set<String> protectedColumns) {
@@ -166,6 +168,10 @@ public class DataChangeUndoService {
 					return Mono.error(new Refused(Refusal.RECORDED_BEFORE_UNDO,
 						"This change was recorded before changes could be undone."));
 				}
+				if (!UNDOABLE_ACTIONS.contains(entry.action())) {
+					return Mono.error(new Refused(Refusal.ACTION_NOT_UNDOABLE,
+						"%s cannot be undone.".formatted(withArticle(entry.action().toLowerCase(Locale.ROOT)))));
+				}
 				if (entry.logged().plus(WINDOW).isBefore(Instant.now(clock))) {
 					return Mono.error(new Refused(Refusal.OUTSIDE_WINDOW,
 						"Changes can be undone for %d days, and this one is older.".formatted(WINDOW.toDays())));
@@ -258,7 +264,7 @@ public class DataChangeUndoService {
 	private Mono<List<Entry>> operationEntries(UUID operation) {
 		return entries("""
 			select id, entity_type, action_info, timestamp_logged, operation_id, changes::text
-			from data_change_log where operation_id = $1 and action_info in ('INSERT', 'UPDATE', 'DELETE')
+			from data_change_log where operation_id = $1
 			order by sequence desc limit %d""".formatted(MAX_ENTRIES + 1), operation).collectList();
 	}
 

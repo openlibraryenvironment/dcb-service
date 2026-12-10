@@ -396,6 +396,18 @@ class DataChangeUndoTests implements TestPropertyProvider {
 	}
 
 	@Test
+	void aPurgeIsNotOffered() {
+		final var entry = UUID.randomUUID();
+		sql.run(Map.of(), """
+			insert into data_change_log (id, entity_type, action_info, changes, timestamp_logged, operation_id)
+			values ('%s', 'data_change_log', 'PURGE', '{}', current_timestamp, gen_random_uuid())""".formatted(entry));
+
+		final var check = check(entry);
+		assertThat(check.get("possible"), is(false));
+		assertThat(check.get("reasonCode"), is("ACTION_NOT_UNDOABLE"));
+	}
+
+	@Test
 	void libraryStaffMayNotUndo() {
 		final var person = newPerson();
 		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));
