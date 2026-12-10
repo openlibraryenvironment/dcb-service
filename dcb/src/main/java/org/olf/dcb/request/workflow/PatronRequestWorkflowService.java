@@ -10,12 +10,14 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.olf.dcb.core.svc.AlarmsService;
 import org.olf.dcb.core.model.PatronRequest;
+import org.olf.dcb.core.model.PatronRequest.Status;
 import org.olf.dcb.core.model.Alarm;
 import org.olf.dcb.request.fulfilment.PatronRequestAuditService;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
@@ -248,16 +250,26 @@ public class PatronRequestWorkflowService {
 	Function<Publisher<RequestWorkflowContext>, Publisher<RequestWorkflowContext>> getErrorTransformerFor(
 		RequestWorkflowContext context) {
 
+		final var patronRequest = context.getPatronRequest();
+
+		// Not the status now: a step can move the request on in memory before the call that fails
+		final var stateOnEntry = Objects.requireNonNullElse(context.getPatronRequestStateOnEntry(),
+			patronRequest.getStatus());
+
 		return publisher -> Mono.from(publisher)
 			.map(RequestWorkflowContext::getPatronRequest)
-			.transform(getErrorTransformerFor(context.getPatronRequest()))
+			.transform(errorTransformerFrom(patronRequest, stateOnEntry))
 			.thenReturn(context);
 	}
 
 	public Function<Publisher<PatronRequest>, Flux<PatronRequest>> getErrorTransformerFor(
 		PatronRequest patronRequest) {
 
-		final var fromState = patronRequest.getStatus();
+		return errorTransformerFrom(patronRequest, patronRequest.getStatus());
+	}
+
+	private Function<Publisher<PatronRequest>, Flux<PatronRequest>> errorTransformerFrom(
+		PatronRequest patronRequest, Status fromState) {
 
 		return pub -> Flux.from(pub)
 			.onErrorResume(throwable -> Mono.defer(() -> {
@@ -265,8 +277,9 @@ public class PatronRequestWorkflowService {
 					return Mono.error(throwable);
 				}
 
-				// If we don't do this, then a subsequent save of the patron request can overwrite the status we explicitly set
-				patronRequest.moveIntoError();
+				// If we don't do this, then a subsequent save of the patron request can overwrite the status we explicitly set.
+				// From fromState, not the status a failed step left in memory: rollback returns to the previous status
+				patronRequest.setStatus(fromState).moveIntoError();
 
 				final var prId = patronRequest.getId();
 
