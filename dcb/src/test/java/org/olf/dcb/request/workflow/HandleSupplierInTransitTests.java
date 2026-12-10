@@ -2,6 +2,8 @@ package org.olf.dcb.request.workflow;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -26,10 +28,47 @@ import org.olf.dcb.request.fulfilment.PatronRequestAuditService;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
 import org.olf.dcb.storage.PatronRequestRepository;
 import org.olf.dcb.storage.SupplierRequestRepository;
+import org.olf.dcb.test.DcbTest;
+import org.olf.dcb.test.PatronRequestsFixture;
+
+import jakarta.inject.Inject;
 
 import reactor.core.publisher.Mono;
 
+@DcbTest
 class HandleSupplierInTransitTests {
+	@Inject
+	private PatronRequestAuditService patronRequestAuditService;
+
+	@Inject
+	private PatronRequestsFixture patronRequestsFixture;
+
+	@Test
+	void aFailedTransitUpdateIsRecordedWithoutAChangeIntoError() {
+		patronRequestsFixture.deleteAll();
+		final var hostLmsService = mock(HostLmsService.class);
+		final var transition = new HandleSupplierInTransit(mock(SupplierRequestRepository.class),
+			mock(PatronRequestRepository.class), hostLmsService, patronRequestAuditService);
+		final var patronRequest = patronRequestsFixture.savePatronRequest(new PatronRequest()
+			.setId(UUID.randomUUID())
+			.setStatus(REQUEST_PLACED_AT_BORROWING_AGENCY)
+			.setLocalItemId("borrower-item"));
+		final var context = new RequestWorkflowContext()
+			.setPatronSystemCode("borrower-host")
+			.setPatronRequest(patronRequest)
+			.setPatronRequestStateOnEntry(REQUEST_PLACED_AT_BORROWING_AGENCY)
+			.setSupplierRequest(new SupplierRequest().setLocalItemStatus(ITEM_TRANSIT));
+		when(hostLmsService.getClientFor("borrower-host"))
+			.thenReturn(Mono.error(new IllegalStateException("borrower system unreachable")));
+
+		assertThrows(IllegalStateException.class, () -> transition.attempt(context).block());
+
+		final var audit = patronRequestsFixture.findOnlyAuditEntry(patronRequest);
+		assertThat(audit.getBriefDescription(), startsWith("Error attempting to set inTransit state"));
+		assertThat(audit.getFromStatus(), is(REQUEST_PLACED_AT_BORROWING_AGENCY));
+		assertThat(audit.getToStatus(), is(REQUEST_PLACED_AT_BORROWING_AGENCY));
+	}
+
 	@Test
 	void appliesWhenSupplierItemIsInTransit() {
 		final var transition = transitionWithMocks();
