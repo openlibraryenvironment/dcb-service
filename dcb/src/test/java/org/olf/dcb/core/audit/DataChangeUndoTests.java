@@ -1,5 +1,7 @@
 package org.olf.dcb.core.audit;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
@@ -12,6 +14,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.Test;
 import org.olf.dcb.graphql.GraphQLAudit;
@@ -22,14 +25,18 @@ import graphql.ExecutionInput;
 import graphql.ExecutionResult;
 import graphql.GraphQL;
 import io.micronaut.data.r2dbc.operations.R2dbcOperations;
+import io.micronaut.test.support.TestPropertyProvider;
 import jakarta.inject.Inject;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 
 /**
  * Undo, through the real schema: one action is reversed whole, a field changed since stops it,
  * only the allowed record types and actions are offered, and it is itself recorded.
  */
 @DcbTest
-class DataChangeUndoTests {
+class DataChangeUndoTests implements TestPropertyProvider {
 	private static final Map<String, String> EDITOR = Map.of(
 		"dcb.actor_name", "the-editor", "dcb.actor_subject", "editor-subject");
 
@@ -41,6 +48,12 @@ class DataChangeUndoTests {
 	R2dbcOperations operations;
 	@Inject
 	AuditedWrites auditedWrites;
+
+	// A test of two transactions meeting holds one connection for each, and one more to watch them
+	@Override
+	public Map<String, String> getProperties() {
+		return Map.of("r2dbc.datasources.default.options.maxSize", "4");
+	}
 
 	@Test
 	void anEditIsUndoneAndTheUndoIsRecorded() {
@@ -101,6 +114,28 @@ class DataChangeUndoTests {
 		sql.run(EDITOR, "update person set first_name = 'Later' where id = '%s'".formatted(person));
 
 		assertThat(undo(change, List.of("ADMIN")).getErrors().toString(), containsString("The first name has changed since"));
+		assertThat(firstName(person), is("Later"));
+	}
+
+	@Test
+	void anEditLandingDuringTheUndoStopsItRatherThanBeingOverwritten() throws Exception {
+		final var person = newPerson();
+		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));
+		final var change = entry(person, "UPDATE");
+
+		final var release = Sinks.<Boolean>one();
+		final var editor = holdingRow("update person set first_name = 'Later' where id = $1", person, release);
+
+		final CompletableFuture<ExecutionResult> undone;
+		try {
+			undone = CompletableFuture.supplyAsync(() -> undo(change, List.of("ADMIN")));
+			await().atMost(20, SECONDS).until(this::undoIsWaitingForALock);
+		} finally {
+			release.tryEmitValue(true);
+		}
+		editor.get(20, SECONDS);
+
+		assertThat(undone.get(20, SECONDS).getErrors().toString(), containsString("The first name has changed since"));
 		assertThat(firstName(person), is("Later"));
 	}
 
@@ -350,6 +385,31 @@ class DataChangeUndoTests {
 			insert into person (id, first_name, last_name, email, is_primary_contact)
 			values ('%s', 'First', 'Last', 'person@example.org', false)""".formatted(person));
 		return person;
+	}
+
+	/**
+	 * Runs the statement in a transaction of its own and holds that transaction open, with the
+	 * row it locked, until released. Returns once the statement has run.
+	 */
+	private CompletableFuture<Void> holdingRow(String statement, UUID id, Sinks.One<Boolean> release) {
+		final var ran = Sinks.<Boolean>one();
+
+		final var transaction = Flux.from(operations.withTransaction(status ->
+				Mono.from(status.getConnection().createStatement(statement).bind("$1", id).execute())
+					.flatMap(result -> Mono.from(result.getRowsUpdated()))
+					.doOnSuccess(rows -> ran.tryEmitValue(true))
+					.then(release.asMono())))
+			.then()
+			.toFuture();
+
+		ran.asMono().block(Duration.ofSeconds(20));
+		return transaction;
+	}
+
+	private boolean undoIsWaitingForALock() {
+		return sql.column("""
+			select count(*) from pg_stat_activity
+			where wait_event_type = 'Lock' and query like '%data_change_undo_apply%'""", Long.class).get(0) > 0;
 	}
 
 	private UUID newAgency() {

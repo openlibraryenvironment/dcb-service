@@ -250,7 +250,8 @@ begin
 		raise exception 'undo refused: % no longer exists', entry.entity_type;
 	end if;
 
-	execute format('select to_jsonb(t) from %s t where id = $1', audited) into current_row using entry.entity_id;
+	-- Locked until the undo ends: an edit landing between this read and the write below would be overwritten unseen
+	execute format('select to_jsonb(t) from %s t where id = $1 for update', audited) into current_row using entry.entity_id;
 
 	-- The record as the undo would leave it. None of the references below is a foreign key, so
 	-- nothing else refuses a restore that would point at a record since deleted.
