@@ -35,6 +35,7 @@ import org.olf.dcb.request.fulfilment.WalkUpRequestCommand;
 import org.olf.dcb.request.workflow.ConfirmItemReturnedService;
 import org.olf.dcb.request.workflow.LenderCheckoutRetryRefused;
 import org.olf.dcb.request.workflow.RetryLenderCheckoutService;
+import org.olf.dcb.request.workflow.CleanupResult;
 import org.olf.dcb.request.workflow.ManualCleanupService;
 import org.olf.dcb.security.PatronRequestAccessGuard;
 import org.olf.dcb.storage.PatronRequestRepository;
@@ -57,6 +58,12 @@ import static org.olf.dcb.security.RoleNames.CONSORTIUM_ADMIN;
 import static org.olf.dcb.security.RoleNames.LIBRARY_ADMIN;
 import static org.olf.dcb.security.RoleNames.LIBRARY_READ_ONLY;
 
+import org.olf.dcb.request.workflow.StopRenewalsService;
+import org.olf.dcb.request.bulk.BulkAction;
+import org.olf.dcb.request.bulk.BulkActionService;
+import org.olf.dcb.request.bulk.BulkResults;
+import org.olf.dcb.request.review.FailedRequestReview;
+import org.olf.dcb.request.review.FailedRequestReviewService;
 import org.olf.dcb.security.RoleNames;
 import org.olf.dcb.security.StaffClients;
 
@@ -90,6 +97,10 @@ public class PatronRequestController {
 	private final PatronRequestRepository patronRequestRepository;
 	private final PatronRequestAccessGuard patronRequestAccessGuard;
 	private final ManualCleanupService manualCleanupService;
+	private final FailedRequestReviewService failedRequestReviewService;
+	private final BulkActionService bulkActionService;
+	private final StopRenewalsService stopRenewalsService;
+	private final StaffActionRateLimiter staffActionRateLimiter;
 
 	private final TrackingService trackingService;
 	private final StaffClients staffClients;
@@ -100,7 +111,11 @@ public class PatronRequestController {
 			PatronRequestRepository patronRequestRepository,
 			PatronRequestAccessGuard patronRequestAccessGuard,
 			ManualCleanupService manualCleanupService,
-			TrackingService trackingService, StaffClients staffClients) {
+			TrackingService trackingService, StaffClients staffClients,
+			FailedRequestReviewService failedRequestReviewService,
+			BulkActionService bulkActionService,
+			StopRenewalsService stopRenewalsService,
+			StaffActionRateLimiter staffActionRateLimiter) {
 
 		this.patronRequestService = patronRequestService;
 		this.confirmItemReturnedService = confirmItemReturnedService;
@@ -110,6 +125,10 @@ public class PatronRequestController {
 		this.manualCleanupService = manualCleanupService;
 		this.trackingService = trackingService;
 		this.staffClients = staffClients;
+		this.failedRequestReviewService = failedRequestReviewService;
+		this.bulkActionService = bulkActionService;
+		this.stopRenewalsService = stopRenewalsService;
+		this.staffActionRateLimiter = staffActionRateLimiter;
 	}
 	
 	/**
@@ -122,7 +141,18 @@ public class PatronRequestController {
 	@Secured({CONSORTIUM_ADMIN, ADMINISTRATOR, LIBRARY_ADMIN})
 	@SingleResult
 	@Post(value = "/{patronRequestId}/transition/cleanup", consumes = APPLICATION_JSON)
-	public Mono<UUID> cleanupPatronRequest(@NotNull final UUID patronRequestId,
+	@Operation(
+		summary = "Clean up a request",
+		description = "Finishes the request and deletes what DCB placed for it in the libraries' systems. Answers "
+			+ "once cleanup has run, with the request's status, whether anything may be left to delete "
+			+ "(complete is false when a delete failed or was skipped without knowing the record is gone), "
+			+ "and what each delete did: every hold DCB placed at a lending library, including lenders the "
+			+ "request moved away from, then the hold, item and bib at the borrowing and pickup libraries, "
+			+ "each with an outcome and a reason. lenderHolds gives the count of those lender holds and, for "
+			+ "each, its Host LMS code, local id, outcome and reason, including holds skipped because DCB "
+			+ "last found them cancelled."
+	)
+	public Mono<CleanupResult> cleanupPatronRequest(@NotNull final UUID patronRequestId,
 		@Parameter(in = ParameterIn.QUERY,
 			description = "Clean up even though the item is still out. Deletes the borrowing library's "
 				+ "virtual records while the physical item is unaccounted for - only use when the item's "
@@ -136,7 +166,8 @@ public class PatronRequestController {
 		// would let automatic progression move the request underneath the guard.
 		return patronRequestAccessGuard.requireOwnership(patronRequestId, authentication)
 			.flatMap(id -> manualCleanupService.cleanup(id, force))
-			.doOnSuccess(id -> log.info("Successful cleanup for patron request {}", patronRequestId))
+			.doOnSuccess(result -> log.info("Cleanup of patron request {} finished; complete: {}", patronRequestId,
+				result != null && result.complete()))
 			.doOnError(error -> log.warn("Cleanup of patron request {} refused or failed: {}",
 				patronRequestId, error.getMessage()));
 	}
@@ -161,6 +192,48 @@ public class PatronRequestController {
 	}
 
 	@Operation(
+		summary = "Copies out on loan while their lending library has holds waiting",
+		description = "The lending library's copies on loan through DCB that have holds waiting at that library, with "
+			+ "the hold count DCB last read and when, most holds first, a page at a time (size 100 by default, at most "
+			+ "200). Reads only what DCB has stored; asks no library system. A library caller sees its own library's "
+			+ "copies; consortium staff may name agencies, or see all."
+	)
+	@Secured({CONSORTIUM_ADMIN, ADMINISTRATOR, LIBRARY_ADMIN})
+	@SingleResult
+	@Get("/lent-with-holds{?page,size,agencyCodes}")
+	public Mono<Page<LentWithHoldsRow>> lentWithHoldsWaiting(@Nullable @QueryValue Integer page,
+		@Nullable @QueryValue Integer size, @Nullable @QueryValue String agencyCodes, Authentication authentication) {
+
+		final var caller = CallerScope.from(authentication.getRoles(), authentication.getAttributes());
+
+		if (caller.requiresNarrowing() && caller.isIncoherent()) {
+			return Mono.error(new HttpStatusException(HttpStatus.FORBIDDEN, "Access denied: no library on this account."));
+		}
+
+		final var agencies = caller.requiresNarrowing() ? String.join(",", caller.agencyCodes()) : agencyCodes;
+		final var pageSize = size == null ? 100 : Math.max(1, Math.min(size, 200));
+
+		return Mono.from(patronRequestRepository.findLentWithHoldsWaiting(agencies,
+			Pageable.from(page == null ? 0 : Math.max(0, page), pageSize)));
+	}
+
+	@Operation(
+		summary = "Stop the patron renewing a lent copy",
+		description = "For a request on loan: applies at the borrowing library the renewal block DCB applies when the "
+			+ "lender's copy has holds waiting, and records who asked. Pressing it again changes nothing. A library "
+			+ "caller must be the lending library. Lifting the block again is done in the borrowing library's system."
+	)
+	@Secured({CONSORTIUM_ADMIN, ADMINISTRATOR, LIBRARY_ADMIN})
+	@SingleResult
+	@Post(value = "/{patronRequestId}/transition/stop-renewals", consumes = APPLICATION_JSON)
+	public Mono<String> stopRenewals(@NotNull final UUID patronRequestId, Authentication authentication) {
+		return staffActionRateLimiter.limit(authentication, () ->
+			patronRequestAccessGuard.requireOwnership(patronRequestId, authentication)
+				.flatMap(id -> stopRenewalsService.stop(id,
+					CallerScope.from(authentication.getRoles(), authentication.getAttributes()), authentication.getName())));
+	}
+
+	@Operation(
 		summary = "Retry the checkout of the lender's copy to the virtual patron",
 		description = "For a request on loan whose checkout at the lending library failed, so the lender's copy "
 			+ "still shows as in transit or transferred. Reads the lender's copy first and does nothing if it is "
@@ -178,6 +251,48 @@ public class PatronRequestController {
 				patronRequestId, error.getMessage()));
 	}
 
+	@Operation(
+		summary = "Review a request in Error",
+		description = "Reads the lending library's hold and copy and the patron's library's temporary record and hold, "
+			+ "changes nothing at either, and answers with what failed (the step, the cause and its patron-facing code), "
+			+ "where things stand now, and one recommended action (RETRY, CLEANUP or WAIT) with each call it would make "
+			+ "at each library and what it keeps. Writes one line to the request's history and flags it as needing "
+			+ "attention. Only for a request in Error (409 otherwise). A library caller must own the request."
+	)
+	@Secured({CONSORTIUM_ADMIN, ADMINISTRATOR, LIBRARY_ADMIN})
+	@SingleResult
+	@Post(value = "/{patronRequestId}/review", consumes = APPLICATION_JSON)
+	public Mono<FailedRequestReview> reviewPatronRequest(@NotNull final UUID patronRequestId,
+		Authentication authentication) {
+
+		return staffActionRateLimiter.limit(authentication, () ->
+			patronRequestAccessGuard.requireOwnership(patronRequestId, authentication)
+				.flatMap(id -> failedRequestReviewService.review(id, authentication.getName())));
+	}
+
+	@Serdeable
+	public record BulkActionCommand(@NotNull BulkAction action, @NotNull List<UUID> requestIds) { }
+
+	@Operation(
+		summary = "Run one action on up to 10 requests",
+		description = "Runs REVIEW, RECOMMENDED (review, then clean up where recommended; a recommended retry is reported, not "
+			+ "run, and is taken from the request), CLEANUP (never "
+			+ "forced), CHECK_FOR_UPDATES, RETRY_LENDER_CHECKOUT, CONFIRM_RETURNED, STOP_RENEWALS (as the lending library) "
+			+ "or MARK_REVIEWED on each request, through the same checks as the action on one request; a library caller "
+			+ "acts only on its own library's requests. Answers when all are done, with one result per request in the "
+			+ "order given: DONE, REFUSED (not allowed, nothing changed) or FAILED, with a short detail. Nothing is "
+			+ "kept: send a larger selection as several calls, one after another. On each DCB instance: 4 requests at "
+			+ "a time per call, one running call per caller, and 2 requests at a time touching any one library system, "
+			+ "counting every system a clean up reaches."
+	)
+	@Secured({CONSORTIUM_ADMIN, ADMINISTRATOR, LIBRARY_ADMIN})
+	@SingleResult
+	@Post(value = "/bulk", consumes = APPLICATION_JSON)
+	public Mono<BulkResults> runBulkAction(@Body @Valid BulkActionCommand command, Authentication authentication) {
+		return staffActionRateLimiter.limit(authentication, () ->
+			bulkActionService.run(command.action(), command.requestIds(), authentication));
+	}
+
 	/**
 	 * Explicitly attempts to progress this request by polling downstream systems and then 
 	 * looking for applicable transitions.
@@ -191,14 +306,19 @@ public class PatronRequestController {
 			.flatMap(trackingService::forceUpdate);
 	}
 
-	/**
-	 * Explicitly attempts to roll back this request by setting the previous status
-	 */
-	@Secured({CONSORTIUM_ADMIN, ADMINISTRATOR})
+	@Operation(
+		summary = "Retry a request in Error from the step that failed",
+		description = "Rolls the request back to the status it had before Error and checks it at once. Consortium "
+			+ "staff may retry any request; library staff only their own library's, through the ownership check. "
+			+ "Review the request first (POST /{id}/review) to see exactly what the retry will do."
+	)
+	@Secured({CONSORTIUM_ADMIN, ADMINISTRATOR, LIBRARY_ADMIN})
 	@SingleResult
 	@Post(value = "/{patronRequestId}/rollback", consumes = APPLICATION_JSON)
-	public Mono<UUID> rollbackPatronRequest(@NotNull final UUID patronRequestId) {
-		return patronRequestService.initialiseRollback(patronRequestId);
+	public Mono<UUID> rollbackPatronRequest(@NotNull final UUID patronRequestId, Authentication authentication) {
+		return staffActionRateLimiter.limit(authentication, () ->
+			patronRequestAccessGuard.requireOwnership(patronRequestId, authentication)
+				.flatMap(id -> patronRequestService.initialiseRollback(id, authentication.getName())));
 	}
 
 	/**
@@ -301,14 +421,12 @@ public class PatronRequestController {
 	 * live integration; the rename was cosmetic, the security work was the role set.
 	 *
 	 * A SEPARATE METHOD rather than a second uri on the one above, because @Secured is
-	 * per-method: the exception is for an ADMIN service credential, so this alias admits
-	 * ADMINISTRATOR and nothing else. CONSORTIUM_ADMIN reached the old path historically
-	 * and has no caller that needs it -- it uses the current path like everyone else.
+	 * per-method: this alias keeps 8.71.0's roles, CONSORTIUM_ADMIN and ADMINISTRATOR.
 	 *
 	 * Delete when EBSCO confirms it has moved. See
 	 * docs/discovery-service-approach.md section 8.
 	 */
-	@Secured(ADMINISTRATOR)
+	@Secured({CONSORTIUM_ADMIN, ADMINISTRATOR})
 	@Operation(
 		summary = "List Requests by Patron Barcode (legacy path)",
 		description = "Deprecated alias of GET /patrons/requests/{hostLmsCode}, retained for an "

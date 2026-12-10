@@ -21,10 +21,12 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.Function;
 
 import static org.olf.dcb.core.interaction.HostLmsRequest.HOLD_MISSING;
-import static org.olf.dcb.request.fulfilment.PatronRequestAuditService.auditThrowable;
+import static org.olf.dcb.request.fulfilment.CleanupStep.Agency.BORROWING;
+import static org.olf.dcb.request.fulfilment.CleanupStep.Step.BIB;
+import static org.olf.dcb.request.fulfilment.CleanupStep.Step.HOLD;
+import static org.olf.dcb.request.fulfilment.CleanupStep.Step.ITEM;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValue;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 import static reactor.function.TupleUtils.function;
@@ -112,11 +114,15 @@ public class BorrowingAgencyService {
 		log.info("WORKFLOW cleanUp {}", patronRequest);
 
 		if (hostLmsCode != null && patronRequest != null) {
-			return Mono.from(hostLmsService.getClientFor(hostLmsCode))
-				// note: order of requests are important
-				.flatMap(client -> deleteRequestIfPresent(client, patronRequest) )
-				.flatMap(client -> deleteItemIfPresent(client, patronRequest) )
-				.flatMap(client -> deleteBibIfPresent(client, patronRequest) )
+			final var steps = new CleanupStepAudit(patronRequestAuditService, patronRequest);
+
+			// Each step records a client that cannot be found as its own outcome, so the cleanup still finishes
+			final var client = Mono.from(hostLmsService.getClientFor(hostLmsCode)).cache();
+
+			// The hold goes first; the item and bib deletes go ahead whatever happened to it
+			return deleteHoldIfPresent(steps, client, hostLmsCode, patronRequest)
+				.flatMap(hold -> deleteItemIfPresent(steps, client, hostLmsCode, patronRequest, hold)
+					.then(Mono.defer(() -> deleteBibIfPresent(steps, client, hostLmsCode, patronRequest, hold))))
 				.thenReturn(requestWorkflowContext);
 		}
 
@@ -128,203 +134,96 @@ public class BorrowingAgencyService {
 			.flatMap(audit -> Mono.just(requestWorkflowContext));
 	}
 
-	private Mono<HostLmsClient> deleteRequestIfPresent(HostLmsClient client, PatronRequest patronRequest) {
+	private Mono<CleanupStep> deleteHoldIfPresent(CleanupStepAudit steps, Mono<HostLmsClient> client,
+		String hostLmsCode, PatronRequest patronRequest) {
 
 		final var localRequestId = getValueOrNull(patronRequest, PatronRequest::getLocalRequestId);
 		final var localRequestStatus = getValueOrNull(patronRequest, PatronRequest::getLocalRequestStatus);
+		final var hold = CleanupStep.of(BORROWING, HOLD, hostLmsCode, localRequestId);
 
-		if (localRequestStatus != null && !HOLD_MISSING.equals(localRequestStatus)) {
+		final var data = new HashMap<String, Object>();
+		data.put("localRequestId", getValue(localRequestId, "No value present"));
+		data.put("localRequestStatus", getValue(localRequestStatus, "No value present"));
 
-			final var patronId = getValueOrNull(patronRequest, PatronRequest::getRequestingIdentity, PatronIdentity::getLocalId);
-
-			final var deleteCommand = DeleteCommand.builder()
-				.requestId(localRequestId)
-				.patronId(patronId)
-				.build();
-
-			return checkHoldExists(client, localRequestId, patronRequest)
-				.flatMap(_client -> _client.deleteHold(deleteCommand))
-				.flatMap(deleteResult -> {
-					// There are different success variations that we need to handle for some LMS
-					// i.e. if we've not been able to delete the hold but we successfully cancelled it instead, that's worth noting
-					// Polaris is the primary example: it doesn't always let us delete the hold and then it stops us deleting the item
-					final String message;
-					if ("OK_CANCELLED".equals(deleteResult)) {
-						message = "Delete borrower request : Success (Fallback Cancel)";
-					} else if ("OK_DELETED".equals(deleteResult)) {
-						message = "Delete borrower request : Success (Deleted)";
-					}
-					else if ("OK_CLOSED".equals(deleteResult)) {
-						message = "Delete supplier hold request: mod-dcb transaction also closed";
-					}
-					else {
-						// For the standard "OK" for systems where we don't need to have the fallback.
-						// This is the most common outcome.
-						message = "Delete borrower request : Success";
-					}
-					// Trying to make sure we make an audit entry if we have actually succeeded
-					// So we have something to point to
-					final var auditData = new HashMap<String, Object>();
-					auditData.put("localRequestId", localRequestId);
-					auditData.put("deleteResult", deleteResult);
-					return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
-						.thenReturn(deleteResult);
-				})
-				// Catch any skipped deletions
-				.switchIfEmpty(Mono.defer(() -> Mono.just("OK")))
-
-				// Genuine error we didn't account for
-				.onErrorResume(logAndReturnErrorString("Delete borrower request : Failed", patronRequest))
-				.thenReturn(client);
+		if (localRequestId == null) {
+			return steps.record(hold.noRecord(), data);
 		}
-		else {
-			final var message = "Delete borrower request : Skipped";
-			final var auditData = new HashMap<String, Object>();
-			auditData.put("localRequestId", patronRequest.getLocalRequestId() != null ? patronRequest.getLocalRequestId() : "No value present");
-			auditData.put("localRequestStatus", getValue(localRequestStatus, "No value present"));
-			return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
-				.flatMap(audit -> Mono.just(client));
+
+		if (localRequestStatus == null) {
+			return steps.record(hold.statusUnknown(), data);
 		}
+
+		if (HOLD_MISSING.equals(localRequestStatus)) {
+			return steps.record(hold.lastFoundMissing(), data);
+		}
+
+		final var patronId = getValueOrNull(patronRequest, PatronRequest::getRequestingIdentity, PatronIdentity::getLocalId);
+
+		final var existing = HostLmsRequest.builder().localId(localRequestId).localPatronId(patronId).build();
+
+		final var deleteCommand = DeleteCommand.builder()
+			.requestId(localRequestId)
+			.patronId(patronId)
+			.build();
+
+		return steps.withClient(hold, client, found -> steps.deleteIfExists(hold,
+			Mono.defer(() -> found.getRequest(existing)).map(request -> request.getLocalId() != null),
+			() -> found.deleteHold(deleteCommand), data, null), data);
 	}
 
-	private Mono<HostLmsClient> checkHoldExists(HostLmsClient client, String localRequestId, PatronRequest patronRequest) {
-
-		final var localPatronId = getValueOrNull(patronRequest, PatronRequest::getRequestingIdentity, PatronIdentity::getLocalId);
-		final var hostlmsRequest = HostLmsRequest.builder().localId(localRequestId).localPatronId(localPatronId).build();
-
-		return client.getRequest(hostlmsRequest)
-			.flatMap(hostLmsRequest -> {
-
-				// if the hold exists a local id will be present
-				if (hostLmsRequest != null && hostLmsRequest.getLocalId() != null) {
-
-					// return the client to proceed with deletion
-					return Mono.just(client);
-				}
-
-				// no local id to delete, skip delete by passing back an empty
-				final var message = "Delete borrower hold : Skipped";
-				final var auditData = new HashMap<String, Object>();
-				auditData.put("hold", hostLmsRequest);
-				return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData).then(Mono.<HostLmsClient>empty());
-			})
-			.onErrorResume(error -> {
-
-				// we encountered an error when confirming the hold exists
-				final var message = "Delete borrower hold : Skipped";
-				final var auditData = new HashMap<String, Object>();
-				auditThrowable(auditData, "Throwable", error);
-				return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData).then(Mono.empty());
-			});
-	}
-	public Mono<HostLmsClient> deleteItemIfPresent(HostLmsClient client, PatronRequest patronRequest) {
+	private Mono<CleanupStep> deleteItemIfPresent(CleanupStepAudit steps, Mono<HostLmsClient> client,
+		String hostLmsCode, PatronRequest patronRequest, CleanupStep hold) {
 
 		final var localItemId = getValueOrNull(patronRequest, PatronRequest::getLocalItemId);
 		final var localItemStatus = getValueOrNull(patronRequest, PatronRequest::getLocalItemStatus);
+		final var item = CleanupStep.of(BORROWING, ITEM, hostLmsCode, localItemId);
 
-		if (localItemId != null && !"MISSING".equals(localItemStatus)) {
+		final var data = new HashMap<String, Object>();
+		data.put("localItemId", getValue(localItemId, "No value present"));
+		data.put("localItemStatus", getValue(localItemStatus, "No value present"));
 
-			final var bibId = getValueOrNull(patronRequest, PatronRequest::getLocalBibId);
-			final var holdingsId = getValueOrNull(patronRequest, PatronRequest::getLocalHoldingId);
-			final var deleteCommand = DeleteCommand.builder()
-				.itemId(localItemId)
-				.bibId(bibId)
-				.holdingsId(holdingsId)
-				.build();
-
-			return checkItemExists(client, localItemId, patronRequest)
-				.flatMap(_client -> _client.deleteItem(deleteCommand))
-				// Catch a successful deletion of a virtual item
-				.flatMap(deleteResult -> {
-					// Trying to provide more useful feedback
-					final var message = "Delete virtual item : Success - Result "+ deleteResult;
-					final var auditData = new HashMap<String, Object>();
-					auditData.put("localItemId", localItemId);
-					auditData.put("deleteResult", deleteResult);
-					return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
-						.thenReturn(deleteResult);
-				})
-				// Catch any skipped deletions
-				.switchIfEmpty(Mono.defer(() -> Mono.just("OK")))
-				// Genuine error we didn't account for
-				.onErrorResume(logAndReturnErrorString("Delete virtual item : Failed", patronRequest))
-				.thenReturn(client);
+		if (localItemId == null) {
+			return steps.record(item.noRecord(), data);
 		}
-		else {
-			final var message = "Delete virtual item : Skipped";
-			final var auditData = new HashMap<String, Object>();
-			auditData.put("localItemId", patronRequest.getLocalItemId() != null ? patronRequest.getLocalItemId() : "No value present");
-			auditData.put("localItemStatus", getValue(localItemStatus, "No value present"));
-			return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
-				.flatMap(audit -> Mono.just(client));
+
+		if ("MISSING".equals(localItemStatus)) {
+			return steps.record(item.lastFoundMissing(), data);
 		}
-	}
 
-	private Function<Throwable, Mono<String>> logAndReturnErrorString(String message, PatronRequest patronRequest) {
-
-		return error -> {
-			final var auditData = new HashMap<String, Object>();
-			auditThrowable(auditData, "Throwable", error);
-
-			return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
-				.flatMap(audit -> Mono.just("Error"));
-		};
-	}
-
-	private Mono<HostLmsClient> checkItemExists(HostLmsClient client, String localItemId, PatronRequest patronRequest) {
-
-		final var localRequestId = getValueOrNull(patronRequest, PatronRequest::getLocalRequestId);
-
-		final var hostLmsItem = HostLmsItem.builder()
+		final var existing = HostLmsItem.builder()
 			.localId(localItemId)
-			.localRequestId(localRequestId)
+			.localRequestId(getValueOrNull(patronRequest, PatronRequest::getLocalRequestId))
 			.holdingId(getValueOrNull(patronRequest, PatronRequest::getLocalHoldingId))
 			.bibId(getValueOrNull(patronRequest, PatronRequest::getLocalBibId))
 			.build();
 
-		return client.getItem(hostLmsItem)
-			.flatMap(item -> {
+		final var deleteCommand = DeleteCommand.builder()
+			.itemId(localItemId)
+			.bibId(getValueOrNull(patronRequest, PatronRequest::getLocalBibId))
+			.holdingsId(getValueOrNull(patronRequest, PatronRequest::getLocalHoldingId))
+			.build();
 
-				// if the item exists a local id will be present
-				if (item != null && item.getLocalId() != null) {
-
-					// return the client to proceed with deletion
-					return Mono.just(client);
-				}
-
-				// no local id to delete, skip delete by passing back an empty
-				final var message = "Delete virtual item : Skipped";
-				final var auditData = new HashMap<String, Object>();
-				auditData.put("item", item);
-				return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData).then(Mono.<HostLmsClient>empty());
-			})
-			.onErrorResume(error -> {
-				// we encountered an error when confirming the item exists
-				final var message = "Delete virtual item : Skipped";
-				final var auditData = new HashMap<String, Object>();
-				auditThrowable(auditData, "Throwable", error);
-				return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData).then(Mono.empty());
-			});
+		return steps.withClient(item, client, found -> steps.deleteIfExists(item,
+			Mono.defer(() -> found.getItem(existing)).map(record -> record.getLocalId() != null),
+			() -> found.deleteItem(deleteCommand), data, hold), data);
 	}
 
-	public Mono<HostLmsClient> deleteBibIfPresent(HostLmsClient client, PatronRequest patronRequest) {
-		if (patronRequest.getLocalBibId() != null) {
+	private Mono<CleanupStep> deleteBibIfPresent(CleanupStepAudit steps, Mono<HostLmsClient> client,
+		String hostLmsCode, PatronRequest patronRequest, CleanupStep hold) {
 
-			final var localBibId = patronRequest.getLocalBibId();
+		final var localBibId = getValueOrNull(patronRequest, PatronRequest::getLocalBibId);
+		final var bib = CleanupStep.of(BORROWING, BIB, hostLmsCode, localBibId);
 
-			return client.deleteBib(localBibId)
-				// Genuine error we didn't account for
-				.onErrorResume(logAndReturnErrorString("Delete virtual bib : Failed", patronRequest))
-				.thenReturn(client);
+		final var data = new HashMap<String, Object>();
+		data.put("localBibId", getValue(localBibId, "No value present"));
+
+		if (localBibId == null) {
+			return steps.record(bib.noRecord(), data);
 		}
-    else {
-			final var message = "Delete virtual bib : Skipped";
-			final var auditData = new HashMap<String, Object>();
-			auditData.put("localBibId", patronRequest.getLocalBibId() != null ? patronRequest.getLocalBibId() : "No value present");
-			return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
-				.flatMap(audit -> Mono.just(client));
-    }
-  }
+
+		return steps.withClient(bib, client,
+			found -> steps.delete(bib, Mono.defer(() -> found.deleteBib(localBibId)), data, hold), data);
+	}
 
 	private Mono<Tuple2<PatronRequest, String>> createVirtualBib(PatronRequest patronRequest,
 		HostLmsClient hostLmsClient) {

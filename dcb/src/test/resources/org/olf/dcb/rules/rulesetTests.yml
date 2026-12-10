@@ -34,6 +34,41 @@ dcb:
           property: "fixedFields.31.value"
           values: ["z", "s", "f", "n"]
           negated: true
+
+    # Neither name may be a prefix of another ruleset's: config binding merges the longer one's conditions into it
+    sierra-bib-disjunctive-field-3:
+      type: DISJUNCTIVE
+      conditions:
+        - operation: propertyPresent
+          property: "fixedFields.3.value"
+          negated: true
+
+        - operation: propertyValueAnyOf
+          property: "fixedFields.3.value"
+          values: ["d", "n", "j", "c", "x", "b"]
+          negated: true
+
+    sierra-bib-disjunctive-fields-3-and-31:
+      type: DISJUNCTIVE
+      conditions:
+        - operation: propertyPresent
+          property: "fixedFields.3.value"
+          negated: true
+
+        - operation: propertyValueAnyOf
+          property: "fixedFields.3.value"
+          values: ["d", "n", "j", "c", "x", "b"]
+          negated: true
+
+        - operation: propertyPresent
+          property: "fixedFields.31.value"
+          negated: true
+
+        - operation: propertyValueAnyOf
+          property: "fixedFields.31.value"
+          values: ["d", "n", "j", "c", "x", "b"]
+          negated: true
+
 #    - name: SOME_FILTERSET_NAME,
 #      type: "DISJUNCTIVE"
 #      conditions:

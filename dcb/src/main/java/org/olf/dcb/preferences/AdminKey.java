@@ -7,19 +7,22 @@ import java.util.Base64;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.olf.dcb.security.StaffIdentity;
+
 import io.micronaut.security.authentication.Authentication;
 import jakarta.inject.Singleton;
 
 /**
  * The opaque key a member of staff's preferences are filed under:
- * {@code base64url(HMAC-SHA256(secret, "u:" + sub))}. Never the username, never the subject itself.
+ * {@code base64url(HMAC-SHA256(secret, "u:" + iss + "
+" + sub))}, the caller's {@link StaffIdentity}.
+ * Never the username, never the subject itself.
  * Changing the secret orphans every stored record.
  */
 @Singleton
 public class AdminKey {
 	private static final String ALGORITHM = "HmacSHA256";
 	private static final String USER_SCHEME = "u:";
-	private static final String SUBJECT_CLAIM = "sub";
 
 	/** Null when preferences are off; there is no fallback derivation. */
 	private final SecretKeySpec key;
@@ -39,17 +42,13 @@ public class AdminKey {
 			throw PreferenceException.unavailable();
 		}
 
-		final var subject = authentication == null ? null : authentication.getAttributes().get(SUBJECT_CLAIM);
-
-		if (!(subject instanceof String sub) || sub.isBlank()) {
-			throw PreferenceException.noSubject(
-				"This token carries no 'sub' claim, so no preference key can be derived for it.");
-		}
-
-		return derive(sub);
+		return derive(StaffIdentity.of(authentication)
+			.orElseThrow(() -> PreferenceException.noSubject(
+				"This token carries no 'iss' or no 'sub' claim, so no preference key can be derived for it."))
+			.canonical());
 	}
 
-	String derive(String subject) {
+	String derive(String identity) {
 		if (key == null) {
 			throw PreferenceException.unavailable();
 		}
@@ -59,7 +58,7 @@ public class AdminKey {
 			mac.init(key);
 
 			return Base64.getUrlEncoder().withoutPadding()
-				.encodeToString(mac.doFinal((USER_SCHEME + subject).getBytes(StandardCharsets.UTF_8)));
+				.encodeToString(mac.doFinal((USER_SCHEME + identity).getBytes(StandardCharsets.UTF_8)));
 		}
 		catch (GeneralSecurityException e) {
 			throw new IllegalStateException("Cannot derive admin preference key", e);

@@ -47,7 +47,7 @@ class SupplierHoldDeletionTests {
 			.thenReturn(Mono.just(PatronRequestAudit.builder().build()));
 
 		service = new SupplyingAgencyService(hostLmsService, null, null, null, null, null,
-			auditService, null);
+			auditService, null, null, null);
 	}
 
 	@Test
@@ -62,7 +62,7 @@ class SupplierHoldDeletionTests {
 		singleValueFrom(service.cleanUp(context));
 
 		verify(auditService).addAuditEntry(eq(context.getPatronRequest()),
-			eq("Delete supplier hold : Already deleted"), anyMap());
+			eq("Delete supplier hold : Skipped - SUPPLIER has no hold hold-1 to delete"), anyMap());
 	}
 
 	@Test
@@ -75,7 +75,7 @@ class SupplierHoldDeletionTests {
 
 		verify(client).deleteHold(any(DeleteCommand.class));
 		verify(auditService).addAuditEntry(eq(context.getPatronRequest()),
-			eq("Delete supplier hold request : Success (Deleted)"), anyMap());
+			eq("Delete supplier hold : Success - Deleted hold hold-1 at SUPPLIER"), anyMap());
 	}
 
 	@Test
@@ -88,7 +88,7 @@ class SupplierHoldDeletionTests {
 		singleValueFrom(service.cleanUp(context));
 
 		verify(auditService).addAuditEntry(eq(context.getPatronRequest()),
-			eq("Delete supplier hold : Failed"), anyMap());
+			eq("Delete supplier hold : Failed - SUPPLIER answered that it did not delete hold hold-1"), anyMap());
 	}
 
 	private static RequestWorkflowContext context() {

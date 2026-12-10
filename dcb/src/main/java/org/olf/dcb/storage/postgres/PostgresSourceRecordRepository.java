@@ -1,5 +1,6 @@
 package org.olf.dcb.storage.postgres;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import org.olf.dcb.core.model.HostLmsProcessingStateCount;
@@ -7,6 +8,8 @@ import org.olf.dcb.dataimport.job.model.SourceRecord;
 import org.olf.dcb.storage.SourceRecordRepository;
 import org.reactivestreams.Publisher;
 
+import io.micronaut.core.annotation.Nullable;
+import io.micronaut.core.async.annotation.SingleResult;
 import io.micronaut.data.annotation.Query;
 import io.micronaut.data.model.query.builder.sql.Dialect;
 import io.micronaut.data.r2dbc.annotation.R2dbcRepository;
@@ -28,6 +31,18 @@ public interface PostgresSourceRecordRepository extends ReactiveStreamsPageableR
 
 	@Query(value = "select remote_id from source_record where host_lms_id = :hostLmsId", nativeQuery = true)
 	public Publisher<String> findRemoteIdsByHostLmsId(UUID hostLmsId);
+
+	@SingleResult
+	@Query(value = """
+		update source_record set last_processed = :lastProcessed, processing_state = :processingState,
+			processing_information = :processingInformation
+		where id = :id and last_fetched = :lastFetched""", nativeQuery = true)
+	public Publisher<Integer> updateProcessingIfNotRefetched(UUID id, Instant lastFetched, Instant lastProcessed,
+		String processingState, @Nullable String processingInformation);
+
+	@SingleResult
+	@Query(value = "select last_fetched from source_record where id = :id for update", nativeQuery = true)
+	public Publisher<Instant> lockLastFetched(UUID id);
 
 //	@NonNull
 //	@SingleResult

@@ -5,6 +5,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasProperty;
 
 import java.util.UUID;
@@ -111,6 +112,10 @@ public class AvailabilityResponseMatchers {
 
 	public static Matcher<AvailabilityResponse.Item> hasStatus(String expectedStatus) {
 		return hasProperty("status", hasProperty("code", is(expectedStatus)));
+	}
+
+	public static Matcher<AvailabilityResponse.Item> hasDecisionLogEntry(String expectedEntry) {
+		return hasProperty("decisionLogEntries", hasItem(expectedEntry));
 	}
 
 	public static Matcher<? super AvailabilityResponse.Item> hasAvailabilityDate() {

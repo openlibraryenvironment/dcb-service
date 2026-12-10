@@ -13,6 +13,7 @@ import org.olf.dcb.core.model.DataAgency;
 import org.olf.dcb.security.RoleNames;
 import org.olf.dcb.storage.AgencyRepository;
 import org.olf.dcb.storage.HostLmsRepository;
+import io.micronaut.core.util.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -54,15 +55,18 @@ public class PatronAuthV2Controller {
 	private final AgencyRepository agencyRepository;
 	private final HostLmsService hostLmsService;
 	private final HostLmsRepository hostLmsRepository;
+	private final PatronSignInAttempts signInAttempts;
 
 	public PatronAuthV2Controller(
 		AgencyRepository agencyRepository,
 		HostLmsService hostLmsService,
-		HostLmsRepository hostLmsRepository)
+		HostLmsRepository hostLmsRepository,
+		PatronSignInAttempts signInAttempts)
 	{
 		this.agencyRepository = agencyRepository;
 		this.hostLmsService = hostLmsService;
 		this.hostLmsRepository = hostLmsRepository;
+		this.signInAttempts = signInAttempts;
 	}
 
 	@Post(consumes = APPLICATION_JSON, produces = APPLICATION_JSON)
@@ -83,7 +87,8 @@ public class PatronAuthV2Controller {
 		if ( ( request.getPrincipal() == null ) || ( request.getPrincipal().length() < 1 ) || ( request.getPrincipal().indexOf('/') == -1 ) )
 			return Mono.empty();
 
-		String[] principalComponents = request.getPrincipal().split("/");
+		// -1 keeps an empty username, which is then refused as a wrong credential rather than failing here
+		String[] principalComponents = request.getPrincipal().split("/", -1);
 		String agencyCode = principalComponents[0];
 		String username = principalComponents[1];
 
@@ -117,8 +122,14 @@ public class PatronAuthV2Controller {
 	private Mono<LocalPatronDetails> patronAuth(V2PatronCredentials creds, DataAgency agency, String username) {
 		log.info("patronAuth({},{}) {}",creds,agency,agency.getAuthProfile());
 
+		if (!StringUtils.hasText(username) || !StringUtils.hasText(creds.getCredentials())
+			|| signInAttempts.isLockedOut(agency.getCode(), username)) {
+			return Mono.empty();
+		}
+
 		return hostLmsService.getClientFor(agency.getHostLms().code)
 			.flatMap(hostLmsClient -> hostLmsClient.patronAuth( agency.getAuthProfile(), username, creds.getCredentials()))
+			.switchIfEmpty(Mono.fromRunnable(() -> signInAttempts.refused(agency.getCode(), username)))
 			.map(patron -> LocalPatronDetails.builder()
 				.status(VALID)
 				.id(patron.getLocalId().get(0))

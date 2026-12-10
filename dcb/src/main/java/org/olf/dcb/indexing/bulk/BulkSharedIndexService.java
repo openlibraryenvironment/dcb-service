@@ -173,19 +173,22 @@ public abstract class BulkSharedIndexService implements SharedIndexService {
 			.filter( Predicates.not( List::isEmpty ) )
 			.flatMap(ops -> this.offloadToImplementation(ops)
 				.flatMap( completedOps -> updateLastIndexedStamp(completedOps, now) )
-				.onErrorResume(e -> {
-				
-					if (CircuitOpenException.class.isAssignableFrom(e.getClass())) {
-						// Ensure the global flag to prevent scheduled backup job is set.
-						flagCircuitOpen();
-	
-						// Log in trace to prevent noise.
-						log.atInfo().log("Index service circuit broken temporarily to prevent IO flooding.");
-						log.atTrace().log("Circuit open cause: ", e.getCause() );
-					}
-				
-					return Mono.empty();
-			}));
+				.onErrorResume(e -> afterFailedBatch(e, ops.size(), this::flagCircuitOpen)));
+	}
+
+	static <T> Mono<T> afterFailedBatch(Throwable e, int clusterCount, Runnable openCircuit) {
+		if (CircuitOpenException.class.isAssignableFrom(e.getClass())) {
+			// Ensure the global flag to prevent scheduled backup job is set.
+			openCircuit.run();
+
+			// Log in trace to prevent noise.
+			log.atInfo().log("Index service circuit broken temporarily to prevent IO flooding.");
+			log.atTrace().log("Circuit open cause: ", e.getCause() );
+		} else {
+			log.warn("Index batch of {} cluster(s) failed; they stay unindexed until the next sweep", clusterCount, e);
+		}
+
+		return Mono.empty();
 	}
 	
 	@Transactional(propagation = Propagation.REQUIRES_NEW)

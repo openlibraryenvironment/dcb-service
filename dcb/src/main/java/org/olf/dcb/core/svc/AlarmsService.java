@@ -15,12 +15,14 @@ import java.util.UUID;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.net.URI;
 import java.net.URL;
 
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.client.HttpClient;
 import io.micronaut.http.client.HttpClientConfiguration;
+import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.http.client.exceptions.NoHostException;
 
 import org.olf.dcb.storage.HostLmsRepository;
@@ -260,7 +262,7 @@ public class AlarmsService {
     }
 
 		try {
-			log.info("Announce alarm on webhook : {}",url);
+			log.info("Announce alarm on webhook at {}", hostOf(url));
 
 			HttpRequest<Map<String, Object>> request = HttpRequest
 				.POST(url, payload)
@@ -272,14 +274,14 @@ public class AlarmsService {
 					AlarmsService::closeQuietly)
 				.onErrorResume( e -> {
 					// Handle the error gracefully, log or return fallback
-					log.error("Unable to post to webhook: {} {} {}", e.getMessage(), url.toString(), payload);
+					log.error("Unable to post to webhook at {}: {}", hostOf(url), describe(e));
 					return Mono.empty(); // or a fallback Mono.just(...)
 				})
         .doOnNext(next -> log.debug("Webhook called {}", next) )
 				.then();
 		}
 		catch ( Exception e ) {
-      log.warn("Problem trying to announce alarm on {} with payload {}",url, payload, e);
+      log.warn("Problem trying to announce alarm on webhook at {}: {}", hostOf(url), describe(e));
 			return Mono.empty();
 		}
 	}
@@ -291,6 +293,25 @@ public class AlarmsService {
 		catch (Exception e) {
 			log.warn("Problem closing webhook client", e);
 		}
+	}
+
+	// The host only: the rest of a webhook URL is its secret
+	static String hostOf(String url) {
+		try {
+			final var host = URI.create(url).getHost();
+
+			return host != null ? host : "an unreadable address";
+		}
+		catch (IllegalArgumentException unreadable) {
+			return "an unreadable address";
+		}
+	}
+
+	// Not the message: a malformed URL's message repeats the URL
+	private static String describe(Throwable error) {
+		return error instanceof HttpClientResponseException response
+			? "HTTP " + response.getStatus().getCode()
+			: error.getClass().getSimpleName();
 	}
 
   public void debugConfig() {

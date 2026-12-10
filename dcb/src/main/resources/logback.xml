@@ -77,9 +77,10 @@
 	<logger name="io.micronaut.data.query" level="DEBUG"/>
 	-->
 
-	<logger name="org.flywaydb" level="WARN"/>
-	<logger name="org.flyway" level="WARN"/>
-	<logger name="io.micronaut.flyway" level="WARN"/>
+	<!-- INFO, so an upgrade shows each migration it applies rather than nothing until it ends -->
+	<logger name="org.flywaydb" level="INFO"/>
+	<logger name="org.flyway" level="INFO"/>
+	<logger name="io.micronaut.flyway" level="INFO"/>
 	<logger name="org.olf.dcb" level="INFO"/>
 
 	<logger name="org.olf.dcb.core.svc" level="INFO"/>

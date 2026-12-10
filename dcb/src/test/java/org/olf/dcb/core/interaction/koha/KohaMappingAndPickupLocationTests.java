@@ -70,6 +70,7 @@ class KohaMappingAndPickupLocationTests {
 		hostLmsFixture.createKohaHostLms(KOHA_HOST_LMS_CODE, "https://" + KOHA_HOST);
 
 		mockKohaFixture = new MockKohaFixture(mockServerClient, KOHA_HOST);
+		mockKohaFixture.mockNoHoldsUnlessMocked();
 
 		client = hostLmsFixture.createClient(KOHA_HOST_LMS_CODE);
 	}

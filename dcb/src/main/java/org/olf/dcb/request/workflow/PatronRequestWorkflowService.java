@@ -1,6 +1,7 @@
 package org.olf.dcb.request.workflow;
 
 import static io.micronaut.core.util.StringUtils.isNotEmpty;
+import static org.olf.dcb.core.interaction.UnexpectedHttpResponseProblem.hasUnknownOutcome;
 import static org.olf.dcb.core.model.PatronRequest.Status.ERROR;
 
 import java.time.Duration;
@@ -27,6 +28,7 @@ import org.slf4j.MDC;
 import org.zalando.problem.Problem;
 import org.zalando.problem.ThrowableProblem;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micronaut.context.annotation.Value;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
@@ -48,6 +50,11 @@ public class PatronRequestWorkflowService {
 	private final TrackingHelpers trackingHelpers;
 	private final RequestTrackingPolicy requestTrackingPolicy;
 	private final AlarmsService alarmsService;
+	private final LenderHoldOnError lenderHoldOnError;
+	private final RepeatableSteps repeatableSteps;
+	private final MeterRegistry meterRegistry;
+
+	static final String ERROR_METRIC = "dcb.requests.error";
 
 	public PatronRequestWorkflowService(List<PatronRequestStateTransition> allTransitions,
 		PatronRequestRepository patronRequestRepository,
@@ -55,7 +62,10 @@ public class PatronRequestWorkflowService {
 		RequestWorkflowContextHelper requestWorkflowContextHelper,
 		TrackingHelpers trackingHelpers,
 		RequestTrackingPolicy requestTrackingPolicy,
-		AlarmsService alarmsService) {
+		AlarmsService alarmsService,
+		LenderHoldOnError lenderHoldOnError,
+		RepeatableSteps repeatableSteps,
+		MeterRegistry meterRegistry) {
 
 		this.patronRequestAuditService = patronRequestAuditService;
 		// By loading the list of all transitions, we can declare new transitions
@@ -67,6 +77,9 @@ public class PatronRequestWorkflowService {
 		this.trackingHelpers = trackingHelpers;
 		this.requestTrackingPolicy = requestTrackingPolicy;
 		this.alarmsService = alarmsService;
+		this.lenderHoldOnError = lenderHoldOnError;
+		this.repeatableSteps = repeatableSteps;
+		this.meterRegistry = meterRegistry;
 
 		log.info("Initialising workflow engine with available transitions");
 		for (PatronRequestStateTransition t : allTransitions) {
@@ -188,7 +201,10 @@ public class PatronRequestWorkflowService {
 			.flatMap(request -> {
 				// Recursively call progress all in case there are subsequent steps we can apply
 				return this.progressAll(ctx.getPatronRequest());
-			});
+			})
+			// Not progressed again now: the same step would be tried at once. It waits for the next check
+			.onErrorResume(RepeatableStepDeferred.class, deferred -> scheduleNextCheck(ctx)
+				.map(RequestWorkflowContext::getPatronRequest));
 	}
 
 	private Mono<PatronRequest> executeStateTransitionWithAuditing(PatronRequestStateTransition action,
@@ -198,14 +214,23 @@ public class PatronRequestWorkflowService {
 			.flatMap(attemptTransitionWithErrorTransformer(action, ctx))
 			.flatMap(incrementStateTransitionMetrics(ctx))
 			.flatMap(patronRequestAuditService.auditActionCompleted(action, auditData))
-			.onErrorResume(error -> patronRequestAuditService.auditActionError(action, ctx, auditData, error))
+			.onErrorResume(error -> error instanceof RepeatableStepDeferred
+				? Mono.error(error)
+				: patronRequestAuditService.auditActionError(action, ctx, auditData, error))
 			.switchIfEmpty(Mono.defer(() -> patronRequestAuditService.auditActionEmpty(action, ctx, auditData)));
 	}
 
 	public Function<PatronRequest, Mono<RequestWorkflowContext>> attemptTransitionWithErrorTransformer(
 		PatronRequestStateTransition action, RequestWorkflowContext ctx) {
 
-		return pr -> action.attempt(ctx).transform(getErrorTransformerFor(ctx));
+		return pr -> {
+			final var fromStatus = ctx.getPatronRequest().getStatus();
+
+			return action.attempt(ctx)
+				.onErrorResume(error -> action.isRepeatable() && hasUnknownOutcome(error),
+					error -> repeatableSteps.<RequestWorkflowContext>deferOrGiveUp(action, ctx, fromStatus, error))
+				.transform(getErrorTransformerFor(ctx));
+		};
 	}
 
 	private Function<RequestWorkflowContext, Mono<RequestWorkflowContext>> incrementStateTransitionMetrics(
@@ -235,6 +260,10 @@ public class PatronRequestWorkflowService {
 
 		return pub -> Flux.from(pub)
 			.onErrorResume(throwable -> Mono.defer(() -> {
+				if (throwable instanceof RepeatableStepDeferred) {
+					return Mono.error(throwable);
+				}
+
 				// If we don't do this, then a subsequent save of the patron request can overwrite the status we explicitly set
 				patronRequest.setStatus(ERROR);
 
@@ -259,12 +288,16 @@ public class PatronRequestWorkflowService {
 
 				// When we encounter an error we should set the status in the DB only to avoid,
 				// partial state saves.
-				log.error("WORKFLOW update patron request {} to error state ({}) - {}",
-					prId, message, throwable.getClass().getName());
+				log.error("WORKFLOW update patron request {} to error state from {} ({}) - {}",
+					prId, fromState, message, throwable.getClass().getName());
+
+				// The status is the only tag: a fixed vocabulary, never an id or a message
+				meterRegistry.counter(ERROR_METRIC, "from", String.valueOf(fromState)).increment();
 
 				return Mono.from(patronRequestRepository.updateStatusWithError(prId, message))
 					.then(patronRequestAuditService.addErrorAuditEntry(
 						patronRequest, fromState, message, auditData))
+					.then(lenderHoldOnError.settle(patronRequest, fromState, throwable))
 					.onErrorResume(saveError -> {
 						log.error("WORKFLOW Could not update PatronRequest with error state", saveError);
 						return Mono.empty();

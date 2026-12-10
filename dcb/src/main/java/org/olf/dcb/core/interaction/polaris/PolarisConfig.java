@@ -34,6 +34,15 @@ public class PolarisConfig {
 	// never read and would only invite someone to use the unguarded one.
 	@JsonProperty("roles")
 	private List<String> roles;
+	// RenewalBlockingHolds: item (the default), title, title-unfilled or title-per-copy
+	@JsonProperty("renewal-blocking-holds")
+	private String renewalBlockingHolds;
+	// A whole number or its text: read through RenewalBlockingHolds.titleHoldsPerCopyFrom
+	@JsonProperty("renewal-blocking-title-holds-per-copy")
+	private Object renewalBlockingTitleHoldsPerCopy;
+	// A list of status names: read through RenewalBlockingHolds.copyStatusesFrom
+	@JsonProperty("renewal-blocking-copy-statuses")
+	private Object renewalBlockingCopyStatuses;
 	@JsonProperty("ingest")
 	private Boolean ingest;
 	@JsonProperty("base-url")
@@ -104,8 +113,10 @@ public class PolarisConfig {
 	 * if present, this list is used to provide inferences from shelving location to requestability.
 	 * Some shelves are "Reference only" some can be "Local Patron Only" etc.
 	 */
-	@JsonProperty("shelfLocationPolicyMap")
+	@JsonProperty(SHELF_LOCATION_POLICY_MAP)
 	private Map<String,String> shelfLocationPolicyMap;
+
+	public static final String SHELF_LOCATION_POLICY_MAP = "shelfLocationPolicyMap";
 
 	/**
 	 * Minutes to rewind the harvest watermark by when the delta window rolls forward.

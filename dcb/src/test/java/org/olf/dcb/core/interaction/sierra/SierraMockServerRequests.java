@@ -31,6 +31,10 @@ public class SierraMockServerRequests {
 		return post(subPath).withBody(json(body));
 	}
 
+	HttpRequest post(String subPath, String body, MatchType matchType) {
+		return post(subPath).withBody(json(body, matchType));
+	}
+
 	HttpRequest get() {
 		return get("");
 	}

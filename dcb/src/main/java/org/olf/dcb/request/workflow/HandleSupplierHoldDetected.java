@@ -2,13 +2,18 @@ package org.olf.dcb.request.workflow;
 
 import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_MISSING;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.interaction.HostLmsItem;
-import org.olf.dcb.core.interaction.PreventRenewalCommand;
+import org.olf.dcb.core.interaction.RenewalBlockingHolds;
+import org.olf.dcb.core.model.HostLms;
 import org.olf.dcb.core.model.PatronRequest;
+import org.olf.dcb.core.model.PatronRequestAudit;
 import org.olf.dcb.core.model.PatronRequest.Status;
 import org.olf.dcb.core.model.SupplierRequest;
 import org.olf.dcb.request.fulfilment.PatronRequestAuditService;
@@ -17,6 +22,7 @@ import org.olf.dcb.statemodel.DCBGuardCondition;
 import org.olf.dcb.statemodel.DCBTransitionResult;
 import org.olf.dcb.storage.PatronRequestRepository;
 
+import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
@@ -36,16 +42,18 @@ public class HandleSupplierHoldDetected implements PatronRequestStateTransition 
 	private final SupplierRequestRepository supplierRequestRepository;
 	private final PatronRequestAuditService auditService;
 	private final HostLmsService hostLmsService;
+	private final BorrowerRenewalBlock borrowerRenewalBlock;
 
 	private static final List<Status> possibleSourceStatus = List.of(Status.LOANED);
 	
 	public HandleSupplierHoldDetected(PatronRequestRepository patronRequestRepository, SupplierRequestRepository supplierRequestRepository,
-		PatronRequestAuditService auditService, HostLmsService hostLmsService) {
+		PatronRequestAuditService auditService, HostLmsService hostLmsService, BorrowerRenewalBlock borrowerRenewalBlock) {
 
 		this.patronRequestRepository = patronRequestRepository;
 		this.auditService = auditService;
 		this.hostLmsService = hostLmsService;
 		this.supplierRequestRepository = supplierRequestRepository;
+		this.borrowerRenewalBlock = borrowerRenewalBlock;
 	}
 
 	@Override
@@ -88,7 +96,8 @@ public class HandleSupplierHoldDetected implements PatronRequestStateTransition 
 			// Alma and Koha answer a vanished item with nothing, Sierra and Polaris with MISSING
 			.switchIfEmpty(Mono.error(() -> supplierItemGone(supplierRequest)))
 			.flatMap(freshItem -> {
-				log.info("Item coming back {}", freshItem);
+				log.info("Lender item {} at {}: {} hold(s), {} title-level", freshItem.getLocalId(), supplierSystemCode,
+					freshItem.getHoldCount(), freshItem.getTitleHoldCount());
 				// Unknown is not zero: saving 0 would erase the hold tracking saw, and skip prevention
 				if (freshItem.getHoldCount() == null) {
 					return Mono.error(ITEM_MISSING.equals(freshItem.getStatus())
@@ -104,14 +113,15 @@ public class HandleSupplierHoldDetected implements PatronRequestStateTransition 
 				supplierRequest.setLocalHoldCount(freshHoldCount);
 				return Mono.from(supplierRequestRepository.saveOrUpdate(supplierRequest))
 					.doOnSuccess(sr -> log.debug("Updated local hold count cache for PR {} to {}", ctx.getPatronRequest().getId(), freshHoldCount))
-					.thenReturn(freshHoldCount);
+					.thenReturn(freshItem);
 			})
-			.flatMap(freshHoldCount -> {
+			.flatMap(freshItem -> {
 				// Now we know that we have got the up-to-date hold value
-				if (freshHoldCount > 0) {
-					log.debug("Holds confirmed ({}). Preventing renewals at borrowing library.", freshHoldCount);
-					return executePreventRenewal(ctx,
-						"Hold confirmed at owning Library. Borrowing Library told to prevent renewals");
+				if (freshItem.getHoldCount() > 0) {
+					log.debug("Holds confirmed ({}). Preventing renewals at borrowing library.", freshItem.getHoldCount());
+					return executePreventRenewal(ctx, patronRequest -> auditService.addAuditEntry(patronRequest,
+						"Hold confirmed at owning Library. Borrowing Library told to prevent renewals",
+						holdCounts(freshItem, ctx.getLenderSystem())));
 				} else {
 					log.info("False positive detected (Count is 0). DB updated. Skipping renewal prevention.");
 					return auditService.addAuditEntry(ctx.getPatronRequest(),
@@ -122,7 +132,8 @@ public class HandleSupplierHoldDetected implements PatronRequestStateTransition 
 				log.error("Error verifying supplier hold count for PR {}. Defaulting to proceeding with caution.", ctx.getPatronRequest().getId(), error);
 				return auditService.addAuditEntry(ctx.getPatronRequest(),
 						"Error verifying supplier hold count (" + error.getMessage() + "). Defaulting to preventing renewals.") //
-					.then(executePreventRenewal(ctx, "Borrowing Library told to prevent renewals"));
+					.then(executePreventRenewal(ctx, patronRequest -> auditService.addAuditEntry(patronRequest,
+						"Borrowing Library told to prevent renewals")));
 			});
 	}
 
@@ -131,26 +142,36 @@ public class HandleSupplierHoldDetected implements PatronRequestStateTransition 
 			+ supplierRequest.getLocalItemId() + ", so it cannot say whether anyone is waiting for it");
 	}
 
-	private Mono<RequestWorkflowContext> executePreventRenewal(RequestWorkflowContext ctx, String outcome) {
-		return hostLmsService.getClientFor(ctx.getPatronSystemCode())
-			.flatMap(hostLmsClient -> hostLmsClient.preventRenewalOnLoan(
-				PreventRenewalCommand.builder()
-					.requestId(ctx.getPatronRequest().getLocalRequestId())
-					.itemBarcode(ctx.getPatronRequest().getPickupItemBarcode())
-					.itemId(ctx.getPatronRequest().getLocalItemId())
-					.localBibId(ctx.getPatronRequest().getLocalBibId())
-					.localHoldingId(ctx.getPatronRequest().getLocalHoldingId())
-					.build()))
-			.then(markPatronRequestNotRenewable(ctx))
-			.flatMap(updatedCtx -> auditService.addAuditEntry(updatedCtx.getPatronRequest(), outcome)
-				.thenReturn(updatedCtx)
-			)
-			.onErrorResume(error -> {
-			log.warn("Failed to prevent renewal for PR {}: {}", ctx.getPatronRequest().getId(), error.getMessage());
-			return auditService.addAuditEntry(ctx.getPatronRequest(),
-					"Failed to prevent renewal at borrowing library: " + error.getMessage()) //
-				.then(markPatronRequestRenewalUnsupported(ctx));
-		});
+	// Which kind of hold caused a block, and the lending library's rule that counted it
+	private static Map<String, Object> holdCounts(HostLmsItem supplierItem, @Nullable HostLms lender) {
+		final var counts = new HashMap<String, Object>();
+		counts.put("holdCount", supplierItem.getHoldCount());
+
+		if (supplierItem.getTitleHoldCount() != null) {
+			counts.put("titleHoldCount", supplierItem.getTitleHoldCount());
+		}
+
+		final Map<String, Object> config = lender == null || lender.getClientConfig() == null
+			? Map.of() : lender.getClientConfig();
+
+		if (config.get(RenewalBlockingHolds.KEY) != null) {
+			counts.put(RenewalBlockingHolds.KEY, config.get(RenewalBlockingHolds.KEY));
+		}
+
+		RenewalBlockingHolds.titleHoldsPerCopy(config)
+			.ifPresent(perCopy -> counts.put(RenewalBlockingHolds.PER_COPY_KEY, perCopy));
+
+		if (config.get(RenewalBlockingHolds.COPY_STATUSES_KEY) != null) {
+			counts.put(RenewalBlockingHolds.COPY_STATUSES_KEY, config.get(RenewalBlockingHolds.COPY_STATUSES_KEY));
+		}
+
+		return counts;
+	}
+
+	private Mono<RequestWorkflowContext> executePreventRenewal(RequestWorkflowContext ctx,
+		Function<PatronRequest, Mono<PatronRequestAudit>> auditOutcome) {
+
+		return borrowerRenewalBlock.prevent(ctx, auditOutcome);
 	}
 
 	/** Return true if there is still a hold on the supplier after checkout.
@@ -176,22 +197,6 @@ public class HandleSupplierHoldDetected implements PatronRequestStateTransition 
 			return false;
 		}
 	};
-
-	private Mono<RequestWorkflowContext> markPatronRequestNotRenewable(RequestWorkflowContext ctx) {
-		// Rely upon outer framework to same 
-		ctx.getPatronRequest().setRenewalStatus(PatronRequest.RenewalStatus.DISALLOWED);
-		return Mono.from(patronRequestRepository.saveOrUpdate(ctx.getPatronRequest()))
-			.thenReturn(ctx);
-	}
-
-	// This is used if renewal prevention fails.
-	// It should ensure we don't get an infinite loop, and the request can continue
-	// But it makes it clear that something is not right.
-	private Mono<RequestWorkflowContext> markPatronRequestRenewalUnsupported(RequestWorkflowContext ctx) {
-		ctx.getPatronRequest().setRenewalStatus(PatronRequest.RenewalStatus.UNSUPPORTED);
-		return Mono.from(patronRequestRepository.saveOrUpdate(ctx.getPatronRequest()))
-			.thenReturn(ctx);
-	}
 
 	@Override
 	public List<Status> getPossibleSourceStatus() {

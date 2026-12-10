@@ -30,6 +30,7 @@ import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.dataimport.SourceImportProperties;
 import org.olf.dcb.dataimport.job.SourceRecordService;
+import org.olf.dcb.core.svc.AlarmsService;
 import org.olf.dcb.dataimport.job.model.SourceRecord;
 import org.olf.dcb.dataimport.job.model.SourceRecord.ProcessingStatus;
 import org.olf.dcb.ingest.model.IngestRecord;
@@ -65,6 +66,8 @@ class PolarisOaiSweepTests {
 	private HostLmsService hostLmsService;
 
 	private SourceRecordService sourceRecordService;
+	@Inject
+	private AlarmsService alarmsService;
 
 	@BeforeEach
 	void beforeEach() {
@@ -80,7 +83,7 @@ class PolarisOaiSweepTests {
 		properties.setVanishedMaxShare(vanishedMaxShare);
 
 		return new SourceRecordService(hostLmsService, sourceRecordRepository,
-			null, null, null, bibRepository, properties);
+			null, null, null, bibRepository, properties, alarmsService);
 	}
 
 	@AfterEach

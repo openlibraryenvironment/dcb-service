@@ -20,6 +20,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.olf.dcb.core.interaction.AbstractHttpResponseProblem;
+import org.olf.dcb.core.interaction.UnansweredCalls;
 import org.olf.dcb.core.interaction.HttpResponsePredicates;
 import org.olf.dcb.core.interaction.PatronRecordProblem;
 import org.olf.dcb.core.interaction.RecordIsNotAvailableProblem;
@@ -57,6 +58,7 @@ import io.micronaut.json.tree.JsonNode;
 import io.micronaut.retry.annotation.Retryable;
 import jakarta.validation.constraints.NotNull;
 import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
 import services.k_int.interaction.auth.AuthToken;
 import services.k_int.interaction.sierra.*;
 import services.k_int.interaction.sierra.bibs.*;
@@ -81,10 +83,10 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 	private final URI rootUri;
 	private final HostLms lms;
 	private final HttpClient client;
-	private final SierraResponseErrorMatcher sierraResponseErrorMatcher = new SierraResponseErrorMatcher();
+	private final SierraResponseErrorMatcher sierraResponseErrorMatcher;
 	private final ConversionService conversionService;
-
-	private AuthToken currentToken;
+	private final SierraTokenCache tokenCache;
+	private final SierraTokenCache.Key tokenKey;
 
 	public HostLmsSierraApiClient() {
 		// No args constructor needed for Micronaut bean
@@ -96,15 +98,23 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 	}
 
 	@Creator
-	public HostLmsSierraApiClient(@Parameter("hostLms") HostLms hostLms, @Parameter("client") HttpClient client, ConversionService conversionService) {
+	public HostLmsSierraApiClient(@Parameter("hostLms") HostLms hostLms, @Parameter("client") HttpClient client,
+		@Parameter("tokenCache") SierraTokenCache tokenCache, ConversionService conversionService) {
 
 		log.debug("Creating Sierra HostLms client for HostLms {}", hostLms);
 
 		rootUri = rootUriFor(hostLms.getClientConfig());
 
 		lms = hostLms;
+		sierraResponseErrorMatcher = new SierraResponseErrorMatcher(
+			SierraRecognisedMessages.from(hostLms.getClientConfig()));
 		this.client = client;
 		this.conversionService = conversionService;
+		this.tokenCache = tokenCache;
+
+		final Map<String, Object> conf = hostLms.getClientConfig();
+		this.tokenKey = SierraTokenCache.Key.of(hostLms.getCode(), rootUri,
+			(String) conf.get(CLIENT_KEY), (String) conf.get(CLIENT_SECRET));
 	}
 
 	// Identifies the server: the default version's root whatever api-version a record sets, so two
@@ -114,6 +124,24 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 		withoutVersion.remove(API_VERSION);
 
 		return rootUriFor(withoutVersion);
+	}
+
+	/**
+	 * Whether a Sierra base-url is https. Over http the API key and secret, the token and patrons'
+	 * PINs cross the network unencrypted. Checked when a Host LMS is saved and in its configuration
+	 * report, never by a running client, so a record already saved with http keeps working.
+	 */
+	public static boolean hasHttpsBaseUrl(Map<String, Object> clientConfig) {
+		return "https".equalsIgnoreCase(baseUrlScheme(clientConfig));
+	}
+
+	/** The scheme of a Sierra base-url, or null when it is not a URL. */
+	public static String baseUrlScheme(Map<String, Object> clientConfig) {
+		try {
+			return URI.create(Objects.toString(clientConfig.get(CLIENT_BASE_URL), "")).getScheme();
+		} catch (IllegalArgumentException notAUrl) {
+			return null;
+		}
 	}
 
 	static URI rootUriFor(Map<String, Object> clientConfig) {
@@ -131,7 +159,7 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 	@SingleResult
 	public Publisher<BibResultSet> bibs(Integer limit, Integer offset, String createdDate, String updatedDate,
 			Iterable<String> fields, Boolean deleted, String deletedDate, Boolean suppressed, Iterable<String> locations) {
-		return Mono.from(bibsRawResponse(limit, offset, createdDate, updatedDate, fields, deleted, deletedDate, suppressed, locations))
+		return Mono.from(bibsRawResponse(limit, offset, null, createdDate, updatedDate, fields, deleted, deletedDate, suppressed, locations))
 			.map( rawJson -> conversionService.convertRequired(rawJson, Argument.of(BibResultSet.class)));
 	}
 
@@ -139,12 +167,13 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 	@SingleResult
 	@Retryable
 	public Publisher<JsonNode> bibsRawResponse(@Nullable Integer limit, @Nullable Integer offset,
-			@Nullable String createdDate, @Nullable String updatedDate, @Nullable Iterable<String> fields,
+			@Nullable String id, @Nullable String createdDate, @Nullable String updatedDate, @Nullable Iterable<String> fields,
 			@Nullable Boolean deleted, @Nullable String deletedDate, @Nullable Boolean suppressed,
 			@Nullable Iterable<String> locations) {
 		
 		return get("bibs", Argument.of(JsonNode.class),
-				uri -> uri.queryParam("limit", limit).queryParam("offset", offset).queryParam("createdDate", createdDate)
+				uri -> uri.queryParam("limit", limit).queryParam("offset", offset).queryParam("id", id)
+						.queryParam("createdDate", createdDate)
 						.queryParam("updatedDate", updatedDate).queryParam("fields", toCsv(fields)).queryParam("deleted", deleted)
 						.queryParam("deletedDate", deletedDate).queryParam("suppressed", suppressed)
 						.queryParam("locations", CollectionUtils.iterableToArray(locations)));
@@ -198,14 +227,14 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 	@Override
 	@SingleResult
 	public Publisher<LinkResult> createItem(ItemPatch itemPatch) {
-		return postRequest("items").map(request -> request.body(itemPatch)).flatMap(this::ensureToken)
+		return postRequest("items").map(request -> request.body(itemPatch))
 				.flatMap(request -> doRetrieve(request, Argument.of(LinkResult.class)));
 	}
 
 	@Override
 	@SingleResult
 	public Mono<Void> updateItem(final String itemId, final ItemPatch body) {
-		return putRequest("items/" + itemId).map(req -> req.body(body)).flatMap(this::ensureToken)
+		return putRequest("items/" + itemId).map(req -> req.body(body))
 				.flatMap(req -> doExchange(req, Object.class)).then();
 	}
 
@@ -236,25 +265,38 @@ public class HostLmsSierraApiClient implements SierraApiClient {
     return get("items/"+itemId, Argument.of(SierraItem.class), uri -> {});
 	}
 
+	@Override
+	@SingleResult
+	public Publisher<BibHoldCount> getBibHoldCount(final String bibId) {
+		return get("bibs/" + bibId, Argument.of(BibHoldCount.class), uri -> uri.queryParam("fields", "holdCount"));
+	}
+
+	@Override
+	@SingleResult
+	public Publisher<BibResult> getBib(final String bibId) {
+		return get("bibs/" + bibId, Argument.of(BibResult.class),
+			uri -> uri.queryParam("fields", "id,createdDate,fixedFields"));
+	}
+
 	@SingleResult
 	public Publisher<LinkResult> patrons(PatronPatch body) {
 		// See
 		// https://sandbox.iii.com/iii/sierra-api/swagger/index.html#!/patrons/Create_a_patron_record_post_0
-		return postRequest("patrons").map(req -> req.body(body)).flatMap(this::ensureToken)
+		return postRequest("patrons").map(req -> req.body(body))
 				.flatMap(req -> doRetrieve(req, Argument.of(LinkResult.class)));
 	}
 
 	@SingleResult
 	public Publisher<LinkResult> bibs(BibPatch body) {
 		// https://sandbox.iii.com/iii/sierra-api/swagger/index.html#!/bibs/Create_a_Bib_record_post_0
-		return postRequest("bibs").map(req -> req.body(body)).flatMap(this::ensureToken)
+		return postRequest("bibs").map(req -> req.body(body))
 				.flatMap(req -> doRetrieve(req, Argument.of(LinkResult.class)));
 	}
 
 	@SingleResult
 	public Mono<Void> updateBib(final String bibId, final BibPatch body) {
 		// https://sandbox.iii.com/iii/sierra-api/swagger/index.html#!/bibs/Create_a_Bib_record_post_0
-		return putRequest("bibs/" + bibId).map(req -> req.body(body)).flatMap(this::ensureToken)
+		return putRequest("bibs/" + bibId).map(req -> req.body(body))
 				.flatMap(req -> doExchange(req, Object.class)).then();
 	}
 
@@ -282,20 +324,19 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 		return postRequest("patrons/query")
 			.map(req -> req.uri(uriBuilderConsumer))
 			.map(req -> req.body(queryEntry))
-			.flatMap(this::ensureToken)
 			.flatMap(req -> doRetrieve(req, Argument.of(QueryResultSet.class)));
 	}
 
 	@SingleResult
 	public Publisher<String> validatePatronCredentials(InternalPatronValidation body) {
 		// https://sandbox.iii.com/iii/sierra-api/swagger/index.html#!/patrons/validate_patron_credentials_post_2
-		return postRequest("patrons/auth").map(req -> req.body(body)).flatMap(this::ensureToken)
+		return postRequest("patrons/auth").map(req -> req.body(body))
 				.flatMap(req -> doRetrieve(req, Argument.of(String.class)));
 	}
 
 	@SingleResult
 	public Publisher<Boolean> validatePatron(final PatronValidation body) {
-		return postRequest("patrons/validate").map(req -> req.body(body)).flatMap(this::ensureToken)
+		return postRequest("patrons/validate").map(req -> req.body(body))
 				.flatMap(req -> doExchange(req, Object.class))
 				.doOnNext(res -> log.debug("Result of validate {} {}", res, res.getStatus())).flatMap(res -> {
 					return Mono.just(Boolean.TRUE);
@@ -308,7 +349,7 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 
 		// https://sandbox.iii.com/iii/sierra-api/swagger/index.html#!/patrons/Get_the_holds_data_for_a_single_patron_record_get_30
 		return get("patrons/" + patronId + "/holds", Argument.of(SierraPatronHoldResultSet.class),
-				uri -> uri.queryParam("fields", "id,placed,location,pickupLocation,status,note,recordType,notNeededAfterDate"));
+				uri -> uri.queryParam("fields", "id,record,frozen,placed,location,pickupLocation,status,note,recordType,notNeededAfterDate"));
 	}
 
 	@Override
@@ -317,13 +358,14 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 		return postRequest("token")
 				.map(req -> req.basicAuth(creds.getUsername(), creds.getPassword())
 						.contentType(MediaType.MULTIPART_FORM_DATA_TYPE).body(body))
-				.flatMap(req -> doRetrieve(req, Argument.of(AuthToken.class)));
+				.flatMap(req -> withErrorHandling(req,
+					Mono.from(client.retrieve(req, Argument.of(AuthToken.class), ERROR_TYPE)), noExtraErrorHandling()));
 	}
 
 	@SingleResult
 	public Mono<Void> placeHoldRequest(String id, PatronHoldPost body) {
 		return createRequest(POST, "patrons/" + id + "/holds/requests")
-			.map(req -> req.body(body)).flatMap(this::ensureToken)
+			.map(req -> req.body(body))
 			.flatMap(req -> doExchange(req, Object.class, handleHoldRequestError(body, req, id)))
 			.then();
 	}
@@ -354,15 +396,26 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 	private Mono<HttpResponse<Object>> createRecordIsNotAvailableProblem(
 		PatronHoldPost body, MutableHttpRequest<PatronHoldPost> req, HttpClientResponseException ex) {
 
-		return fetchItemState(String.valueOf(body.getRecordNumber()))
-			.flatMap(additionalData -> raiseError(new RecordIsNotAvailableProblem(lms.getCode(), req, ex, additionalData)));
+		return fetchHeldRecordState(body)
+			.flatMap(additionalData -> raiseError(new RecordIsNotAvailableProblem(lms.getCode(),
+				SierraErrorRecord.request(req), SierraErrorRecord.response(ex), additionalData)));
+	}
+
+	// A bib-level hold's record number is a bib, which reading as an item would misreport
+	private Mono<Map<String, Object>> fetchHeldRecordState(PatronHoldPost body) {
+		final var recordNumber = String.valueOf(body.getRecordNumber());
+
+		return "b".equals(body.getRecordType())
+			? Mono.just(Map.of("bib", Map.of("id", recordNumber)))
+			: fetchItemState(recordNumber);
 	}
 
 	private Mono<HttpResponse<Object>> createPatronRecordProblem(
 		String patronId, MutableHttpRequest<PatronHoldPost> req, HttpClientResponseException ex) {
 
 		return fetchPatronState(patronId)
-			.flatMap(additionalData -> raiseError(new PatronRecordProblem(lms.getCode(), req, ex, additionalData)));
+			.flatMap(additionalData -> raiseError(new PatronRecordProblem(lms.getCode(),
+				SierraErrorRecord.request(req), SierraErrorRecord.response(ex), additionalData)));
 	}
 
 	private Mono<Map<String, Object>> fetchItemState(String recordNumber) {
@@ -370,6 +423,8 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 			.map(SierraItem::toMap)
 			// if the item request fails we create a map with the exception response
 			.onErrorResume(error -> Mono.just(Map.of("Failed to retrieve item information", error.toString())))
+			// A record Sierra does not have reads as no item; without one the refusal would not be raised
+			.defaultIfEmpty(Map.of("lookup", "record not found"))
 			.map(itemMap -> Map.of("item", itemMap));
 	}
 
@@ -378,6 +433,8 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 			.zipWith(countHoldsFor(patronId), HostLmsSierraApiClient::toPatronDiagnostics)
 			// if the patron request fails we create a map with the exception response
 			.onErrorResume(error -> Mono.just(Map.of("Failed to retrieve patron information", error.toString())))
+			// A record Sierra does not have reads as no patron; without one the refusal would not be raised
+			.defaultIfEmpty(Map.of("lookup", "record not found"))
 			.map(patronMap -> Map.of("patron", patronMap));
 	}
 
@@ -440,7 +497,7 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 
 		// https://sandbox.iii.com/iii/sierra-api/swagger/index.html#!/patrons/Update_the_Patron_record_put_19
 		return putRequest("patrons/" + patronId).map(request -> request.body(patronPatch))
-				.flatMap(this::ensureToken).flatMap(req -> doExchange(req, Object.class)).then();
+				.flatMap(req -> doExchange(req, Object.class)).then();
 	}
 
 	@SingleResult
@@ -456,18 +513,13 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 
 	private <T> Mono<T> get(String path, Argument<T> argumentType, Consumer<UriBuilder> uriBuilderConsumer) {
 
-		return createRequest(GET, path).map(req -> req.uri(uriBuilderConsumer)).flatMap(this::ensureToken)
+		return createRequest(GET, path).map(req -> req.uri(uriBuilderConsumer))
 				.flatMap(req -> doRetrieve(req, argumentType,
 						response -> response.onErrorResume(sierraResponseErrorMatcher::isNoRecordsError, _t -> empty())));
 	}
 
 	private URI resolve(URI relativeURI) {
 		return RelativeUriResolver.resolve(rootUri, relativeURI);
-	}
-
-	private void clearToken() {
-		log.debug("Clearing token to trigger re-authentication");
-		this.currentToken = null;
 	}
 
 	private <T> Mono<MutableHttpRequest<T>> postRequest(String path) {
@@ -494,19 +546,24 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 	private <T> Mono<HttpResponse<T>> doExchange(MutableHttpRequest<?> request, Class<T> type,
 		Function<Mono<HttpResponse<T>>, Mono<HttpResponse<T>>> errorHandlingTransformer) {
 
-		return Mono.from(client.exchange(request, Argument.of(type), ERROR_TYPE))
+		return sendWithToken(request, authorised -> client.exchange(authorised, Argument.of(type), ERROR_TYPE))
 			.doOnError(error -> logRequestFailure(request, error))
-			.doOnError(HttpResponsePredicates::isUnauthorised, _t -> clearToken())
 			.transform(errorHandlingTransformer)
-			// This has to happen after other error handlers related to
-			// HttpClientResponseException
-			.onErrorMap(HttpClientResponseException.class,
-					responseException -> unexpectedResponseProblem(responseException, request, null))
-			.onErrorResume(error -> {
-				if (error instanceof AbstractHttpResponseProblem) {
-					return Mono.error(error);
-				}
-				return raiseError(requestFailureProblem(error, request, lms.getCode()));
+			.transformDeferredContextual((response, context) -> {
+				final var call = UnansweredCalls.attemptsIn(context).orElse(null);
+
+				return response
+					// This has to happen after other error handlers related to
+					// HttpClientResponseException
+					.onErrorMap(HttpClientResponseException.class,
+						responseException -> unexpectedResponseProblem(SierraErrorRecord.response(responseException),
+							SierraErrorRecord.request(request), null, call))
+					.onErrorResume(error -> {
+						if (error instanceof AbstractHttpResponseProblem) {
+							return Mono.error(error);
+						}
+						return raiseError(requestFailureProblem(error, request, lms.getCode(), call));
+					});
 			});
 	}
 
@@ -524,29 +581,45 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 	private <T> Mono<T> doRetrieve(MutableHttpRequest<?> request, Argument<T> responseBodyType,
 			Function<Mono<T>, Mono<T>> errorHandlingTransformer) {
 
-		return Mono.from(client.retrieve(request, responseBodyType, ERROR_TYPE))
+		return withErrorHandling(request,
+			sendWithToken(request, authorised -> client.retrieve(authorised, responseBodyType, ERROR_TYPE)),
+			errorHandlingTransformer);
+	}
+
+	private <T> Mono<T> withErrorHandling(MutableHttpRequest<?> request, Mono<T> response,
+			Function<Mono<T>, Mono<T>> errorHandlingTransformer) {
+
+		return response
 			.doOnError(error -> logRequestFailure(request, error))
-			.doOnError(HttpResponsePredicates::isUnauthorised, _t -> clearToken()).transform(errorHandlingTransformer)
-			// This has to go after more specific error handling
-			// as will convert any client response exception to a problem
-			.onErrorMap(HttpClientResponseException.class,
-					responseException -> unexpectedResponseProblem(responseException, request, null))
-			.onErrorResume(error -> {
-				if (error instanceof Problem) {
-					return Mono.error(error);
-				}
-				return raiseError(requestFailureProblem(error, request, lms.getCode()));
+			.transform(errorHandlingTransformer)
+			.transformDeferredContextual((sent, context) -> {
+				final var call = UnansweredCalls.attemptsIn(context).orElse(null);
+
+				return sent
+					// This has to go after more specific error handling
+					// as will convert any client response exception to a problem
+					.onErrorMap(HttpClientResponseException.class,
+						responseException -> unexpectedResponseProblem(SierraErrorRecord.response(responseException),
+							SierraErrorRecord.request(request), null, call))
+					.onErrorResume(error -> {
+						if (error instanceof Problem) {
+							return Mono.error(error);
+						}
+						return raiseError(requestFailureProblem(error, request, lms.getCode(), call));
+					});
 			});
 	}
 
 	static Throwable requestFailureProblem(Throwable error, MutableHttpRequest<?> request,
-		String hostLmsCode) {
+		String hostLmsCode, @Nullable UnansweredCalls.Attempts call) {
+
+		final var recorded = SierraErrorRecord.request(request);
 
 		if (error instanceof ReadTimeoutException timeout) {
-			return new SierraReadTimeoutProblem(timeout, request, hostLmsCode);
+			return new SierraReadTimeoutProblem(timeout, recorded, hostLmsCode, call);
 		}
 
-		return unexpectedResponseProblem(error, request, hostLmsCode);
+		return unexpectedResponseProblem(error, recorded, hostLmsCode, call);
 	}
 
 	private static void logRequestFailure(MutableHttpRequest<?> request, Throwable error) {
@@ -560,8 +633,7 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 					Path: {}
 					Method: {}
 					Response: {}""",
-				// The path alone: a patron lookup carries the barcode in its query string
-				request.getPath(),
+				SierraErrorRecord.path(request),
 				request.getMethod(),
 				error.toString());
 		} catch (Exception e) {
@@ -596,11 +668,29 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 		return Function.identity();
 	}
 
+	// Resent whatever the method: Sierra refuses a token before acting on the request. Only once,
+	// so a second 401 is returned as the error. Each call builds its own request, so a retry may reuse it
+	private <R> Mono<R> sendWithToken(MutableHttpRequest<?> request,
+			Function<MutableHttpRequest<?>, Publisher<R>> send) {
+
+		return Mono.just(request)
+			.flatMap(this::ensureToken)
+			.flatMap(authorised -> Mono.from(send.apply(authorised)))
+			.retryWhen(Retry.max(1)
+				.filter(HttpResponsePredicates::isUnauthorised)
+				.doBeforeRetry(signal -> {
+					log.info("Sierra refused the token for {}, logging in again and retrying once", lms.getCode());
+					tokenCache.invalidate(tokenKey);
+				})
+				// The original 401, so the error handling after this still recognises it
+				.onRetryExhaustedThrow((spec, signal) -> signal.failure()));
+	}
+
+	// Sets rather than adds the header: a retry sends the same request with a new token
 	private <T> Mono<MutableHttpRequest<T>> ensureToken(MutableHttpRequest<T> request) {
-		return Mono.justOrEmpty(currentToken).filter(token -> !token.isExpired()).switchIfEmpty(acquireAccessToken())
-				.map(validToken -> {
-					return request.header(HttpHeaders.AUTHORIZATION, validToken.toString());
-				}).defaultIfEmpty(request);
+		return tokenCache.get(tokenKey, this::acquireAccessToken)
+			.map(token -> request.headers(headers -> headers.set(HttpHeaders.AUTHORIZATION, token.toString())))
+			.defaultIfEmpty(request);
 	}
 
 	private Mono<AuthToken> acquireAccessToken() {
@@ -608,10 +698,7 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 		final String key = (String) conf.get(CLIENT_KEY);
 		final String secret = (String) conf.get(CLIENT_SECRET);
 
-		return Mono.from(login(key, secret)).map(newToken -> {
-			currentToken = newToken;
-			return newToken;
-		});
+		return Mono.from(login(key, secret));
 	}
 
 	@SingleResult
@@ -620,33 +707,41 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 		final var checkoutPatch = CheckoutPatch.builder().itemBarcode(itemBarcode).patronBarcode(patronBarcode);
 		final var patchWithPin = pin != null ? checkoutPatch.patronPin(pin).build() : checkoutPatch.build();
 
-		return postRequest("patrons/checkout").map(request -> request.body(patchWithPin)).flatMap(this::ensureToken)
+		return postRequest("patrons/checkout").map(request -> request.body(patchWithPin))
 				.flatMap(request -> doRetrieve(request, Argument.of(LinkResult.class)));
 	}
 
 	public Publisher<HttpStatus> deleteItem(@NonNull @NotNull String id) {
-		
-		return deleteRequest("items/" + id)
-			.flatMap(this::ensureToken)
-			.flatMap(request -> doRetrieve(request, Argument.of(HttpStatus.class)));
+		return deleteUnlessAlreadyGone("item", "items/", id);
 	}
 
 	public Publisher<HttpStatus> deleteBib(@NonNull @NotNull String id) {
-		return deleteRequest("bibs/" + id)
-			.flatMap(this::ensureToken)
-			.flatMap(request -> doRetrieve(request, Argument.of(HttpStatus.class)));
+		return deleteUnlessAlreadyGone("bib", "bibs/", id);
 	}
 
 	public Publisher<HttpStatus> deleteHold(@NonNull @NotNull String id) {
-		return deleteRequest("patrons/holds/" + id)
-			.flatMap(this::ensureToken)
-			.flatMap(request -> doRetrieve(request, Argument.of(HttpStatus.class)));
+		return deleteUnlessAlreadyGone("hold", "patrons/holds/", id);
+	}
+
+	// A record that is already gone is what the delete was for: a cleanup retried after a partial failure,
+	// a hold Sierra removed when it was filled, or a record staff deleted by hand
+	private Mono<HttpStatus> deleteUnlessAlreadyGone(String recordType, String collection, String id) {
+		return deleteRequest(collection + id)
+			.flatMap(request -> doRetrieve(request, Argument.of(HttpStatus.class),
+				response -> response
+					.onErrorResume(this::isAlreadyGone, alreadyGone -> Mono.just(HttpStatus.NO_CONTENT))
+					.onErrorMap(sierraResponseErrorMatcher::isRecordOnHold, onHold -> new SierraRecordOnHoldProblem(
+						recordType, id, lms.getCode(), SierraErrorRecord.response((HttpClientResponseException) onHold),
+						SierraErrorRecord.request(request)))));
+	}
+
+	private boolean isAlreadyGone(Throwable error) {
+		return HttpResponsePredicates.isNotFound(error) || sierraResponseErrorMatcher.isNoRecordsError(error);
 	}
 
 
   public Publisher<HttpStatus> deletePatron(@NonNull @NotNull String id) {
     return deleteRequest("patrons/" + id)
-      .flatMap(this::ensureToken)
       .flatMap(request -> doRetrieve(request, Argument.of(HttpStatus.class)));
   }
 
@@ -656,21 +751,24 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 
 		final var path = String.format("items/%s/checkouts", patronId);
 
-		return createRequest(GET, path).flatMap(this::ensureToken)
+		return createRequest(GET, path)
 			.flatMap(req -> doRetrieve(req, Argument.of(CheckoutResultSet.class)));
 	}
 
 	@Override
 	public Publisher<CheckoutEntry> renewal(String checkoutId) {
 		return postRequest(String.format("patrons/checkouts/%s/renewal", checkoutId))
-			.flatMap(this::ensureToken)
-			.flatMap(request -> doRetrieve(request, Argument.of(CheckoutEntry.class)));
+			.flatMap(request -> doRetrieve(request, Argument.of(CheckoutEntry.class),
+				response -> response.onErrorMap(sierraResponseErrorMatcher::isRenewalRefused,
+					denied -> new SierraRenewalRefusedProblem(checkoutId, lms.getCode(),
+						SierraErrorRecord.response((HttpClientResponseException) denied),
+						SierraErrorRecord.request(request),
+						sierraResponseErrorMatcher.unrecognisedRenewalRefusal(denied).orElse(null)))));
 	}
 
   @SingleResult
   public Publisher<TokenInfo> getTokenInfo() {
 		return createRequest(GET,"info/token")
-			.flatMap(this::ensureToken)
 			.flatMap(req -> doRetrieve(req, Argument.of(TokenInfo.class)));
 	}
 
@@ -681,17 +779,16 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 		// 204 IS SUCCESS. Don't map it
 		final var path = String.format("items/checkouts/%s", barcode);
 
-		return createRequest(DELETE, path).flatMap(this::ensureToken)
+		return createRequest(DELETE, path)
 			.flatMap(request -> doRetrieve(request, Argument.of(HttpStatus.class))
 				.flatMap(response -> {
 					// Check for 204 No Content
 					if (response == HttpStatus.NO_CONTENT) {
-						log.info("Successfully completed item check in for {}", barcode);
+						log.debug("Item check in completed at {}", lms.getCode());
 						return Mono.just(response);
 					} else {
 						// Any other status code means it didn't work for whatever reason
-						log.warn("Unexpected status {} for item {} check in.",
-							response, barcode);
+						log.warn("Unexpected status {} for item check in at {}", response, lms.getCode());
 						return Mono.just(response);
 					}
 				}));
@@ -709,7 +806,6 @@ public class HostLmsSierraApiClient implements SierraApiClient {
 		return postRequest("items/query")
 			.map(req -> req.uri(uriBuilderConsumer))
 			.map(req -> req.body(queryEntry))
-			.flatMap(this::ensureToken)
 			.flatMap(req -> doRetrieve(req, Argument.of(QueryResultSet.class)));
 	}
 

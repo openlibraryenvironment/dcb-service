@@ -35,17 +35,20 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 	private final PatronRequestRepository patronRequestRepository;
 	private final HostLmsService hostLmsService;
 	private final PatronRequestAuditService patronRequestAuditService;
+	private final BorrowerCheckoutRefusedAlarm borrowerCheckoutRefusedAlarm;
 
 	private static final List<Status> possibleSourceStatus = List.of(Status.READY_FOR_PICKUP);
 	private static final List<String> triggeringItemStates = List.of(HostLmsItem.ITEM_LOANED);
-	
+
 	public HandleBorrowerItemLoaned(PatronRequestRepository patronRequestRepository,
 		HostLmsService hostLmsService,
-		PatronRequestAuditService patronRequestAuditService) {
+		PatronRequestAuditService patronRequestAuditService,
+		BorrowerCheckoutRefusedAlarm borrowerCheckoutRefusedAlarm) {
 
 		this.patronRequestRepository = patronRequestRepository;
 		this.hostLmsService = hostLmsService;
 		this.patronRequestAuditService = patronRequestAuditService;
+		this.borrowerCheckoutRefusedAlarm = borrowerCheckoutRefusedAlarm;
 	}
 
 	@Override
@@ -208,6 +211,7 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 			.patronBarcode(virtualPatronBarcode)
 			.localRequestId(supplierRequest.getLocalId())
 			.libraryCode(supplierRequest.getLocalItemLocationCode())
+			.virtualPatron(true)
 			.build();
 	}
 
@@ -310,6 +314,8 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 
 		return patronRequestAuditService
 			.addAuditEntry(rwc.getPatronRequest(), "Patron checkout failed : " + error.getMessage(), auditData)
+			.then(Mono.defer(() -> borrowerCheckoutRefusedAlarm.raise(rwc.getPatronSystemCode(),
+				rwc.getPatronRequest().getId())))
 			.thenReturn(rwc);
 	}
 

@@ -1,0 +1,1212 @@
+{
+ "audit": [
+  {
+   "key": "problem-with-your-library-card",
+   "label": "Problem with your library card",
+   "code": "OTHER",
+   "ticket": "DCB-1428",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "description"
+     ],
+     "op": "=",
+     "value": "There is a problem with your library record.  Please see a librarian."
+    }
+   ]
+  },
+  {
+   "key": "problem-with-your-library-record",
+   "label": "Problem with your library record",
+   "code": "OTHER",
+   "ticket": "DCB-1446",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "description"
+     ],
+     "op": "=",
+     "value": "XCirc error : There is a problem with your library record.  Please see a librarian."
+    }
+   ]
+  },
+  {
+   "key": "patron-exceeded-hold-limit-for-material-type",
+   "label": "Patron exceeded hold limit for material type",
+   "code": "LIBRARY_LIMIT_REACHED",
+   "ticket": "DCB-1431",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "detail"
+     ],
+     "op": "like",
+     "value": "%Patron has exceeded the holds limit on this material type.%"
+    }
+   ]
+  },
+  {
+   "key": "page-requests-are-not-allowed",
+   "label": "Page requests are not allowed",
+   "code": "LENDER_UNABLE_TO_SUPPLY",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "%Page requests are not allowed for this patron and item combination%"
+    }
+   ]
+  },
+  {
+   "key": "other-copies-available",
+   "label": "Other copies available",
+   "code": "LENDER_UNABLE_TO_SUPPLY",
+   "ticket": "DCB-1276",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "Message"
+     ],
+     "op": "=",
+     "value": "Other copies of this item may be available. Do you want this specific item or the first available copy?"
+    }
+   ]
+  },
+  {
+   "key": "null-reference-exception",
+   "label": "Null reference exception",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": "DCB-1444",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody"
+     ],
+     "op": "like",
+     "value": "System.NullReferenceException: Object reference not set to an instance of an object.%"
+    }
+   ]
+  },
+  {
+   "key": "not-belong-to-responder-branch",
+   "label": "Not belong to responder branch",
+   "code": "LENDER_UNABLE_TO_SUPPLY",
+   "ticket": "DCB-1475",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "Message"
+     ],
+     "op": "like",
+     "value": "%This item will not fill this request because it does not belong to a responder branch for this pickup location."
+    }
+   ]
+  },
+  {
+   "key": "no-item-with-barcode",
+   "label": "No Item with barcode",
+   "code": "LENDER_UNABLE_TO_SUPPLY",
+   "ticket": "DCB-1457",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "%No item with barcode % exists%"
+    }
+   ]
+  },
+  {
+   "key": "new-status-same-as-existing",
+   "label": "New status same as existing",
+   "code": "OTHER",
+   "ticket": "DCB-1455",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "Current transaction status equal to new transaction status: dcbTransactionId: %, status: %"
+    }
+   ]
+  },
+  {
+   "key": "max-overdue-items",
+   "label": "Max overdue items",
+   "code": "OTHER",
+   "ticket": "DCB-1480",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "%Patron has reached the maximum number of overdue checked out items.%"
+    }
+   ]
+  },
+  {
+   "key": "maximum-overdues",
+   "label": "Maximum overdues",
+   "code": "OTHER",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "%Maximum number of overdues%"
+    }
+   ]
+  },
+  {
+   "key": "item-with-barcode-already-exists",
+   "label": "Item with barcode already exists",
+   "code": "OTHER",
+   "ticket": "DCB-1275",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "detail"
+     ],
+     "op": "like",
+     "value": "Item with barcode: % already exists in host%"
+    }
+   ]
+  },
+  {
+   "key": "item-record-links-breakable",
+   "label": "Item record links breakable",
+   "code": "OTHER",
+   "ticket": "DCB-1374",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "Message"
+     ],
+     "op": "like",
+     "value": "The following links will be broken if you continue deleting item record%"
+    }
+   ]
+  },
+  {
+   "key": "item-not-holdable",
+   "label": "Item not holdable",
+   "code": "LENDER_UNABLE_TO_SUPPLY",
+   "ticket": "DCB-1504",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "Message"
+     ],
+     "op": "like",
+     "value": "Title: %This item is not holdable."
+    }
+   ]
+  },
+  {
+   "key": "item-has-dcb-transaction",
+   "label": "Item has DCB transaction",
+   "code": "OTHER",
+   "ticket": "DCB-1449",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "Item with id % already has an open DCB transaction%"
+    }
+   ]
+  },
+  {
+   "key": "incorrect-syntax",
+   "label": "Incorrect syntax",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": "DCB-1432",
+   "any": [
+    {
+     "path": [
+      "briefDescription"
+     ],
+     "op": "like",
+     "value": "PAPIService returned [-4], with message: Incorrect syntax near %"
+    }
+   ]
+  },
+  {
+   "key": "folio-user-is-retrieved",
+   "label": "Folio user is retrieved",
+   "code": "OTHER",
+   "ticket": "DCB-1463",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "=",
+     "value": "User with type patron is retrieved. so unable to create transaction"
+    }
+   ]
+  },
+  {
+   "key": "file-or-directory-does-not-exist",
+   "label": "File or directory does not exist",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": "DCB-1445",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody"
+     ],
+     "op": "like",
+     "value": "%404 - File or directory not found.%"
+    },
+    {
+     "path": [
+      "auditData",
+      "responseBody"
+     ],
+     "op": "like",
+     "value": "%Error 404. The requested resource is not found.%"
+    }
+   ]
+  },
+  {
+   "key": "failed-to-cancel-hold-request",
+   "label": "Failed to cancel hold request",
+   "code": "OTHER",
+   "ticket": "DCB-1433",
+   "any": [
+    {
+     "path": [
+      "briefDescription"
+     ],
+     "op": "=",
+     "value": "Failed to cancel hold request"
+    }
+   ]
+  },
+  {
+   "key": "duplicate-hold-exist",
+   "label": "Duplicate hold exist",
+   "code": "OTHER",
+   "ticket": "DCB-1429",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "detail"
+     ],
+     "op": "=",
+     "value": "Duplicate hold requests exist"
+    }
+   ]
+  },
+  {
+   "key": "duplicate-holds-exist",
+   "label": "Duplicate holds exist",
+   "code": "OTHER",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "Full response",
+      "Prompt",
+      "Title"
+     ],
+     "op": "=",
+     "value": "Duplicate hold requests exist"
+    }
+   ]
+  },
+  {
+   "key": "connection-timeout",
+   "label": "Connection timeout",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": "DCB-1451",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "Connect Error: connection timed out after%"
+    }
+   ]
+  },
+  {
+   "key": "connection-closed",
+   "label": "Connection closed",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": "DCB-1484",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "errorMessage"
+     ],
+     "op": "=",
+     "value": "Connection closed before response was received"
+    },
+    {
+     "path": [
+      "auditData",
+      "Error"
+     ],
+     "op": "like",
+     "value": "%Connection closed before response was received%"
+    },
+    {
+     "path": [
+      "briefDescription"
+     ],
+     "op": "=",
+     "value": "Connection closed before response was received"
+    }
+   ]
+  },
+  {
+   "key": "connection-refused",
+   "label": "Connection refused",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": "DCB-1484",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "Connect Error: Connection refused: %"
+    }
+   ]
+  },
+  {
+   "key": "cannot-place-request",
+   "label": "Cannot place request",
+   "code": "LENDER_UNABLE_TO_SUPPLY",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "Unable to find existing item with id % and barcode %"
+    }
+   ]
+  },
+  {
+   "key": "barcode-ends-with-slash",
+   "label": "Barcode ends with slash",
+   "code": "OTHER",
+   "ticket": "DCB-1470",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "%CQLParseException: expected boolean, got '/': barcode==%"
+    }
+   ]
+  },
+  {
+   "key": "already-on-hold",
+   "label": "Already on hold",
+   "code": "OTHER",
+   "ticket": "DCB-1452",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "description"
+     ],
+     "op": "=",
+     "value": "Request denied - already on hold for or checked out to you."
+    }
+   ]
+  },
+  {
+   "key": "already-has-request-for-item",
+   "label": "Already has request for item",
+   "code": "OTHER",
+   "ticket": "DCB-1430",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "%This requester already has an open request for this item%"
+    }
+   ]
+  },
+  {
+   "key": "unauthorised",
+   "label": "Unauthorised",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": "DCB-1453",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseStatusCode"
+     ],
+     "op": "=",
+     "value": "401"
+    }
+   ]
+  },
+  {
+   "key": "unable-to-find-existing-user",
+   "label": "Unable to find existing user",
+   "code": "OTHER",
+   "ticket": "DCB-1434",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "detail"
+     ],
+     "op": "like",
+     "value": "Unable to find existing user with barcode %"
+    }
+   ]
+  },
+  {
+   "key": "unable-to-cancel-patron",
+   "label": "Unable to cancel patron",
+   "code": "OTHER",
+   "ticket": "DCB-1458",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "Cannot cancel transaction dcbTransactionId: %"
+    }
+   ]
+  },
+  {
+   "key": "status-transition-not-possible",
+   "label": "Status transition not possible",
+   "code": "OTHER",
+   "ticket": "DCB-1399",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "Status transition will not be possible from %"
+    }
+   ]
+  },
+  {
+   "key": "duplicate-barcode-detected",
+   "label": "Duplicate barcode detected",
+   "code": "OTHER",
+   "ticket": "DCB-2076",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "detail"
+     ],
+     "op": "=",
+     "value": "Duplicate barcode detected"
+    },
+    {
+     "path": [
+      "auditData",
+      "detail"
+     ],
+     "op": "like",
+     "value": "%This barcode has already been taken%"
+    }
+   ]
+  },
+  {
+   "key": "item-is-blocked",
+   "label": "Item is blocked",
+   "code": "LENDER_UNABLE_TO_SUPPLY",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "detail"
+     ],
+     "op": "like",
+     "value": "%Item is blocked"
+    }
+   ]
+  },
+  {
+   "key": "record-not-available",
+   "label": "Record not available",
+   "code": "LENDER_UNABLE_TO_SUPPLY",
+   "ticket": "DCB-1273",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "description"
+     ],
+     "op": "=",
+     "value": "This record is not available"
+    },
+    {
+     "path": [
+      "auditData",
+      "detail"
+     ],
+     "op": "like",
+     "value": "%XCirc Error: This record is not available"
+    }
+   ]
+  },
+  {
+   "key": "read-timeout",
+   "label": "Read timeout",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": "DCB-1450",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "errorMessage"
+     ],
+     "op": "=",
+     "value": "Read Timeout"
+    },
+    {
+     "path": [
+      "auditData",
+      "Error"
+     ],
+     "op": "like",
+     "value": "%errorMessage=Read Timeout%"
+    }
+   ]
+  },
+  {
+   "key": "item-checkout-to-close-not-implemented",
+   "label": "Item checkout to close not implemented",
+   "code": "OTHER",
+   "ticket": "DCB-1520",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "=",
+     "value": "updateTransactionStatus:: status update from ITEM_CHECKED_OUT to CLOSED is not implemented"
+    }
+   ]
+  },
+  {
+   "key": "unable-to-create-item-with-barcode-as-already-exists",
+   "label": "Unable to create item with barcode as already exists",
+   "code": "OTHER",
+   "ticket": "DCB-1576",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "Unable to create item with barcode % as it exists in inventory%"
+    }
+   ]
+  },
+  {
+   "key": "item-record-not-found",
+   "label": "Item record not found",
+   "code": "LENDER_UNABLE_TO_SUPPLY",
+   "ticket": "DCB-1579",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "Message"
+     ],
+     "op": "like",
+     "value": "Item Record with ID % not found."
+    }
+   ]
+  },
+  {
+   "key": "hold-requests-not-allowed-for-this-patron-and-item-combination",
+   "label": "Hold requests not allowed for this patron and item combination",
+   "code": "LENDER_UNABLE_TO_SUPPLY",
+   "ticket": "DCB-1597",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "%Hold requests are not allowed for this patron and item combination%"
+    }
+   ]
+  },
+  {
+   "key": "folio-internal-server-error",
+   "label": "FOLIO internal server error: if it persists, report it to your FOLIO service provider",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": "DCB-1613",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody"
+     ],
+     "op": "like",
+     "value": "HTTP 500 Internal Server Error.%If the issue persists, please report it to%"
+    }
+   ]
+  },
+  {
+   "key": "no-holds-to-process-for-local-patron",
+   "label": "No holds to process for local patron",
+   "code": "OTHER",
+   "ticket": "DCB-1615",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "detail"
+     ],
+     "op": "like",
+     "value": "No holds to process for local patron id:%"
+    }
+   ]
+  },
+  {
+   "key": "multiple-virtual-patrons-found",
+   "label": "Multiple virtual patrons found",
+   "code": "OTHER",
+   "ticket": "DCB-1653",
+   "any": [
+    {
+     "path": [
+      "briefDescription"
+     ],
+     "op": "=",
+     "value": "Multiple Virtual Patrons Found"
+    }
+   ]
+  },
+  {
+   "key": "pickup-locations-no-longer-available",
+   "label": "Pickup locations no longer available",
+   "code": "OTHER",
+   "ticket": "DCB-1654",
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "%One or more Pickup locations are no longer available%"
+    }
+   ]
+  },
+  {
+   "key": "staff-authentication-failed",
+   "label": "Staff authentication failed",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "briefDescription"
+     ],
+     "op": "=",
+     "value": "Staff Auth Failed"
+    }
+   ]
+  },
+  {
+   "key": "requester-already-has-this-item-on-loan",
+   "label": "Requester already has this item on loan",
+   "code": "OTHER",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "responseBody",
+      "errors",
+      "0",
+      "message"
+     ],
+     "op": "like",
+     "value": "%This requester already has this item on loan%"
+    }
+   ]
+  },
+  {
+   "key": "no-error-message-was-determined",
+   "label": "No error message was determined",
+   "code": "OTHER",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "briefDescription"
+     ],
+     "op": "=",
+     "value": "Fallback(0): no error message was determined"
+    }
+   ]
+  },
+  {
+   "key": "inactive-users-cannot-make-requests",
+   "label": "Inactive users cannot make requests",
+   "code": "OTHER",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "detail"
+     ],
+     "op": "like",
+     "value": "%Inactive users cannot make requests%"
+    }
+   ]
+  },
+  {
+   "key": "koha-hold-limit-reached",
+   "label": "Koha hold limit reached",
+   "code": "LIBRARY_LIMIT_REACHED",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "hold_limit"
+    }
+   ]
+  },
+  {
+   "key": "koha-circulation-rules-refuse-the-hold",
+   "label": "Koha circulation rules refuse the hold",
+   "code": "OTHER",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "tooManyReserves"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "notReservable"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "noReservesAllowed"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "cannotReserveFromOtherBranches"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "ageRestricted"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "pickupNotInHoldGroup"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "branchNotInHoldGroup"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "libraryNotPickupLocation"
+    }
+   ]
+  },
+  {
+   "key": "koha-patron-blocked",
+   "label": "Koha patron account blocked",
+   "code": "OTHER",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "debt_limit"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "expired"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "restricted"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "card_lost"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "bad_address"
+    }
+   ]
+  },
+  {
+   "key": "koha-patron-already-holds-or-has-the-item",
+   "label": "Koha patron already holds or has the item",
+   "code": "OTHER",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "itemAlreadyOnHold"
+    },
+    {
+     "path": [
+      "auditData",
+      "reason"
+     ],
+     "op": "=",
+     "value": "alreadypossession"
+    }
+   ]
+  }
+ ],
+ "request": [
+  {
+   "key": "polaris-request-limit",
+   "label": "Request limit at the patron's library",
+   "code": "LIBRARY_LIMIT_REACHED",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "Polaris refused the hold: the patron has reached its request limit%"
+    }
+   ]
+  },
+  {
+   "key": "folio-calendar-absent",
+   "label": "No opening hours set for the pickup service point",
+   "code": "OTHER",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "%Calendar timetable is absent%"
+    }
+   ]
+  },
+  {
+   "key": "read-timeout-message",
+   "label": "Read timeout",
+   "code": "LIBRARY_SYSTEM_UNAVAILABLE",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "%Read Timeout%"
+    },
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "%Connect Error%"
+    },
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "%Execution Timeout Expired%"
+    }
+   ]
+  },
+  {
+   "key": "patron-unexpected-block",
+   "label": "Patron unexpected block",
+   "code": "OTHER",
+   "ticket": "DCB-1459",
+   "any": [
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "=",
+     "value": "Patron has unexpected blocks"
+    }
+   ]
+  },
+  {
+   "key": "could-not-update-item-status",
+   "label": "Could not update item status",
+   "code": "OTHER",
+   "ticket": "DCB-1398",
+   "any": [
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "Could not update item % status for hostlms: %"
+    }
+   ]
+  },
+  {
+   "key": "unable-to-create-virtual-patron",
+   "label": "Unable to create virtual patron",
+   "code": "OTHER",
+   "ticket": "DCB-1401",
+   "any": [
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "=",
+     "value": "Unable to create virtual patron at polaris - error code: -3529"
+    },
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "=",
+     "value": "Unable to create virtual patron at polaris - error code: -3612"
+    }
+   ]
+  },
+  {
+   "key": "property-cause-reserved",
+   "label": "Property cause reserved",
+   "code": "OTHER",
+   "ticket": "DCB-1428",
+   "any": [
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "=",
+     "value": "Property cause is reserved"
+    }
+   ]
+  },
+  {
+   "key": "unable-to-map-canonical-patron-type",
+   "label": "Unable to map canonical patron type",
+   "code": "OTHER",
+   "ticket": null,
+   "any": [
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "Unable to map canonical patron type \"YOUNG ADULT\" to a patron type on Host LMS:%"
+    },
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "No mapping found from ptype%"
+    }
+   ]
+  },
+  {
+   "key": "unable-to-map-canonical-item-type",
+   "label": "Unable to map canonical item type",
+   "code": "OTHER",
+   "ticket": "DCB-1454",
+   "any": [
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "Unable to map canonical item type \"UNKNOWN\" to a item type on Host LMS: %"
+    }
+   ]
+  },
+  {
+   "key": "failed-to-resolve-shelving-location",
+   "label": "Failed to resolve shelving location",
+   "code": "OTHER",
+   "ticket": "DCB-1669",
+   "any": [
+    {
+     "path": [
+      "errorMessage"
+     ],
+     "op": "like",
+     "value": "Failed to resolve shelving loc % to agency"
+    }
+   ]
+  }
+ ]
+}

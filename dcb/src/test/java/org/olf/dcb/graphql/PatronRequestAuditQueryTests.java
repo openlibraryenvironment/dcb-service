@@ -36,13 +36,13 @@ import jakarta.inject.Inject;
 
 /**
  * A library's audit events across its requests (S-18): only requests it is party to, a page
- * of at most 200, and pages that continue without overlap.
+ * of at most 1,000, and pages that continue without overlap.
  */
 @DcbTest
 @TestInstance(PER_CLASS)
 class PatronRequestAuditQueryTests {
 	private static final List<String> LIBRARY_ADMIN = List.of("LIBRARY_ADMIN");
-	private static final int OWN_EVENTS = 230;
+	private static final int OWN_EVENTS = 1030;
 
 	private static final String AUDITS = """
 		query($q: String, $page: Int, $size: Int) {
@@ -106,11 +106,18 @@ class PatronRequestAuditQueryTests {
 	}
 
 	@Test
-	void aPageHoldsAtMost200WhateverIsAskedFor() {
-		final var page = page(null, 0, 5000);
+	void aPageOf1000IsHonoured() {
+		// DCB Admin's export asks for pages of 1,000 and counts its pages from that size
+		final var page = page(null, 0, 1000);
 
-		assertThat(contentOf(page), hasSize(200));
+		assertThat(contentOf(page), hasSize(1000));
 		assertThat(page.get("totalSize"), is(OWN_EVENTS));
+	}
+
+	@Test
+	void aPageHoldsAtMost1000WhateverIsAskedFor() {
+		assertThat(contentOf(page(null, 0, 1001)), hasSize(1000));
+		assertThat(contentOf(page(null, 0, 5000)), hasSize(1000));
 	}
 
 	@Test

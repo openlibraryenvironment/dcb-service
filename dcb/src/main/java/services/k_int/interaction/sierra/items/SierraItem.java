@@ -72,6 +72,8 @@ public class SierraItem {
 	@Nullable
 	List<VarField> varFields;
 
+	// Feeds the problem raised when Sierra refuses a hold, so neither the barcode nor the varFields
+	// that can repeat it are included
 	public Map<String, Object> toMap() {
 		return new HashMap<String, Object>() {{
 			put("id", id);
@@ -84,14 +86,12 @@ public class SierraItem {
 			put("location", location);
 			put("status", status);
 			put("volumes", volumes);
-			put("barcode", barcode);
 			put("callNumber", callNumber);
 			put("itemType", itemType);
 			put("transitInfo", transitInfo);
 			put("copyNo", copyNo);
 			put("holdCount", holdCount);
 			put("fixedFields", fixedFields);
-			put("varFields", varFields);
 		}};
 	}
 }

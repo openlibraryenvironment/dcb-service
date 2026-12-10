@@ -181,6 +181,20 @@ class ORSApplianceHostLMSTests {
 	}
 
 	@Test
+	void aSignInTheApplianceAnswersWithUnknownUserFindsNoPatron() {
+		final var httpClient = mock(HttpClient.class);
+		final var client = clientWith(
+			new CapturingTransport(response("remote-request")),
+			httpClient);
+		when(httpClient.exchange(any(HttpRequest.class), eq(Argument.of(String.class))))
+			.thenReturn(Mono.just(HttpResponse.ok(unknownUserLookupUserResponse())));
+
+		final var patron = client.patronAuth("BASIC/BARCODE+PIN", "rincewind", "wrong-pin").blockOptional();
+
+		assertThat(patron.isPresent(), is(false));
+	}
+
+	@Test
 	void mapsTheAppliancePatronTypeToTheCanonicalOne() {
 		final var mappings = mock(ReferenceValueMappingService.class);
 		when(mappings.findMapping("patronType", "ors-host", "Patron", "patronType", "DCB"))

@@ -47,6 +47,8 @@ import org.olf.dcb.request.workflow.CleanupService;
 import org.olf.dcb.request.workflow.FinaliseRequestTransition;
 import org.olf.dcb.request.workflow.HandleSupplierItemAvailable;
 import org.olf.dcb.request.workflow.PatronRequestWorkflowService;
+import org.olf.dcb.request.workflow.LenderHoldOnError;
+import org.olf.dcb.request.workflow.RepeatableSteps;
 import org.olf.dcb.storage.PatronRequestAuditRepository;
 import org.olf.dcb.storage.PatronRequestRepository;
 import org.olf.dcb.storage.SupplierRequestRepository;
@@ -54,6 +56,7 @@ import org.olf.dcb.test.DcbTest;
 import org.olf.dcb.test.PatronRequestsFixture;
 import org.olf.dcb.test.SupplierRequestsFixture;
 import org.olf.dcb.tracking.TrackingHelpers;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import reactor.core.publisher.Mono;
 
 @DcbTest
@@ -145,6 +148,8 @@ class NcipSupplierReturnFinalisationComponentTests {
 			cleanupService);
 		final var trackingPolicy = mock(DefaultRequestTrackingPolicy.class);
 		when(trackingPolicy.schedulesAutomaticPolls(any())).thenReturn(false);
+		final var lenderHoldOnError = mock(LenderHoldOnError.class);
+		when(lenderHoldOnError.settle(any(), any(), any())).thenReturn(Mono.empty());
 		final var workflowService = new PatronRequestWorkflowService(
 			List.of(supplierReceivedTransition, finaliseTransition),
 			patronRequestRepository,
@@ -152,7 +157,10 @@ class NcipSupplierReturnFinalisationComponentTests {
 			contextHelper,
 			mock(TrackingHelpers.class),
 			trackingPolicy,
-			mock(AlarmsService.class));
+			mock(AlarmsService.class),
+			lenderHoldOnError,
+			mock(RepeatableSteps.class),
+			new SimpleMeterRegistry());
 		final var projector = new DefaultLifecycleEvidenceProjector(
 			patronRequestRepository,
 			supplierRequestRepository,

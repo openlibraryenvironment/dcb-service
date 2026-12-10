@@ -163,6 +163,14 @@ class AlarmsServiceTests {
 		assertThat(posted, is(empty()));
 	}
 
+	@Test
+	void shouldNameOnlyTheHostOfAWebhook() {
+		assertThat(AlarmsService.hostOf("https://hooks.example.org/services/T000/B000/secret-part"),
+			is("hooks.example.org"));
+		assertThat(AlarmsService.hostOf("hooks.example.org/services/T000/B000/secret-part"),
+			is("an unreadable address"));
+	}
+
 	private static final String PING_FAILURE = "ILS.EXAMPLE.PING_FAILURE";
 
 	private Alarm pingFailure() {

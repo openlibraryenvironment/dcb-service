@@ -127,7 +127,8 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 	
 	protected Mono<IngestOperation> createOperation( SourceRecord source ) {
 		IngestOperationBuilder op = IngestOperation.builder()
-			.sourceId( source.getId() );
+			.sourceId( source.getId() )
+			.sourceLastFetched( source.getLastFetched() );
 		
 		
 		return Mono.from( tryConvertToIngestRecord(source) )
@@ -364,14 +365,16 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 		// if (log.isDebugEnabled()) {
 		// 	log.debug("Success: {}", info);
 		// }
-		return sourceRecordService.updateProcessingInformation(op.getSourceId(), time, ProcessingStatus.SUCCESS, info).then(Mono.empty());
+		return sourceRecordService.updateProcessingInformationUnlessRefetched(op.getSourceId(), op.getSourceLastFetched(),
+			time, ProcessingStatus.SUCCESS, info).then(Mono.empty());
 	}
 	
 	@Transactional(propagation = Propagation.MANDATORY)
 	protected <T> Mono<T> opFail (IngestOperation op, Instant time, String info) {
 		// Update the details of the SourceRecord
 		log.warn("opFail: {}", info);
-		return sourceRecordService.updateProcessingInformation(op.getSourceId(), time, ProcessingStatus.FAILURE, info).then(Mono.empty());
+		return sourceRecordService.updateProcessingInformationUnlessRefetched(op.getSourceId(), op.getSourceLastFetched(),
+			time, ProcessingStatus.FAILURE, info).then(Mono.empty());
 	}
 	
 

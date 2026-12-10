@@ -3,11 +3,6 @@ package org.olf.dcb.core.interaction.sierra;
 import static io.micrometer.common.util.StringUtils.isNotEmpty;
 import static java.lang.Boolean.FALSE;
 import static java.util.Collections.emptyList;
-import static org.olf.dcb.core.model.DerivedLoanPolicy.GENERAL;
-import static org.olf.dcb.core.model.ItemStatusCode.AVAILABLE;
-import static org.olf.dcb.core.model.ItemStatusCode.CHECKED_OUT;
-import static org.olf.dcb.core.model.ItemStatusCode.UNAVAILABLE;
-import static org.olf.dcb.core.model.ItemStatusCode.UNKNOWN;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValue;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 
@@ -20,7 +15,6 @@ import java.util.Optional;
 import org.olf.dcb.core.interaction.shared.NumericItemTypeMapper;
 import org.olf.dcb.core.model.Item;
 import org.olf.dcb.core.model.ItemStatus;
-import org.olf.dcb.core.model.ItemStatusCode;
 import org.olf.dcb.core.model.Location;
 import org.olf.dcb.core.model.VolumeDesignation;
 import org.olf.dcb.core.svc.LocationToAgencyMappingService;
@@ -68,18 +62,23 @@ public class SierraItemMapper {
 	}
 
 	public Mono<Item> mapResultToItem(SierraItem sierraItem, String hostLmsCode,
-		String localBibId, @NonNull Optional<ObjectRuleset> itemSuppressionRules) {
+		String localBibId, @NonNull Optional<ObjectRuleset> itemSuppressionRules,
+		@NonNull SierraLocationLoanPolicy.ForHostLms loanPolicies) {
 
-		log.debug("mapResultToItem({}, {}, {})", sierraItem, hostLmsCode, localBibId);
+		log.debug("mapResultToItem({}, {}, {})", getValueOrNull(sierraItem, SierraItem::getId), hostLmsCode, localBibId);
 
-		return Mono.just(mapItem(sierraItem, localBibId, hostLmsCode, itemSuppressionRules))
+		final var loanPolicy = loanPolicies.policyFor(mapLocation(sierraItem).getCode());
+
+		return Mono.just(mapItem(sierraItem, localBibId, hostLmsCode, itemSuppressionRules, loanPolicy))
+			.flatMap(item -> loanPolicy.alarm().thenReturn(item))
 			.flatMap(item -> locationToAgencyMappingService.enrichItemAgencyFromLocation(item, hostLmsCode))
 			.flatMap(itemTypeMapper::enrichItemWithMappedItemType)
-			.doOnSuccess(item -> log.debug("Mapped Sierra item {} to item: {}", sierraItem, item));
+			.doOnSuccess(item -> log.debug("Mapped Sierra item {}", getValueOrNull(sierraItem, SierraItem::getId)));
 	}
 
 	private Item mapItem(SierraItem item, String localBibId,
-		String sourceHostLmsCode, Optional<ObjectRuleset> itemSuppressionRules) {
+		String sourceHostLmsCode, Optional<ObjectRuleset> itemSuppressionRules,
+		SierraLocationLoanPolicy.Decision loanPolicy) {
 
 		// Sierra item type comes from fixed field 61 - see https://documentation.iii.com/sierrahelp/Content/sril/sril_records_fixed_field_types_item.html
 		// We need to be looking at getLocalItemTypeCode - getLocalItemType is giving us a human-readable string at the moment
@@ -89,13 +88,14 @@ public class SierraItemMapper {
 
 		final var parsedVolumeStatement = VolumeDesignation.normalise(rawVolumeStatement);
 		final var parsedDueDate = parsedDueDate(item);
+		final var location = mapLocation(item);
 
 		return Item.builder()
 			.localId(getValueOrNull(item, SierraItem::getId))
 			.sourceHostLmsCode(sourceHostLmsCode)
 			.status(mapStatus(item))
 			.dueDate(parsedDueDate)
-			.location(mapLocation(item))
+			.location(location)
 			.barcode(getValueOrNull(item, SierraItem::getBarcode))
 			.callNumber(getValueOrNull(item, SierraItem::getCallNumber))
 			.holdCount(getValueOrNull(item, SierraItem::getHoldCount))
@@ -107,7 +107,8 @@ public class SierraItemMapper {
 			.suppressed(deriveItemSuppressedFlag(item, itemSuppressionRules))
 			.rawVolumeStatement(rawVolumeStatement)
 			.parsedVolumeStatement(parsedVolumeStatement)
-			.derivedLoanPolicy(GENERAL)
+			.derivedLoanPolicy(loanPolicy.policy())
+			.decisionLogEntries(loanPolicy.decisionLogEntries())
 			.build();
 	}
 
@@ -174,7 +175,7 @@ public class SierraItemMapper {
 	}
 
 	private ItemStatus mapStatus(SierraItem item) {
-		log.debug("mapStatus(item: {})", item);
+		log.debug("mapStatus(item: {})", getValueOrNull(item, SierraItem::getId));
 
 		final var status = getValueOrNull(item, SierraItem::getStatus);
 		final var statusCode = getValueOrNull(status, Status::getCode);
@@ -186,26 +187,6 @@ public class SierraItemMapper {
 	public ItemStatus mapStatus(String statusCode, String dueDate) {
 		log.debug("mapStatus(statusCode: {}, dueDate: {})", statusCode, dueDate);
 
-		if (statusCode == null || (statusCode.isEmpty())) {
-			return new ItemStatus(UNKNOWN);
-		}
-
-		final var mappedStatus = mapStatusCode(statusCode);
-		final var finalStatus = adjustStatusBasedOnDueDate(mappedStatus, dueDate);
-
-		return new ItemStatus(finalStatus);
-	}
-
-	/**
-	 Status is interpreted based upon
-	 <a href="https://documentation.iii.com/sierrahelp/Content/sril/sril_records_fixed_field_types_item.html#item%20STATUS">
-	 this documentation</a>
-	 */
-	private ItemStatusCode mapStatusCode(String statusCode) {
-		return "-".equals(statusCode) ? AVAILABLE : UNAVAILABLE;
-	}
-
-	private ItemStatusCode adjustStatusBasedOnDueDate(ItemStatusCode initialStatus, String dueDate) {
-		return initialStatus == AVAILABLE && isNotEmpty(dueDate) ? CHECKED_OUT : initialStatus;
+		return new ItemStatus(SierraItemStatus.availability(statusCode, dueDate));
 	}
 }

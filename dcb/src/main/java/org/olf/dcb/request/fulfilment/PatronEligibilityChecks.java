@@ -148,7 +148,7 @@ public class PatronEligibilityChecks {
 		if (blocked) {
 			eligibilityCheckResults.add(failedUm("PATRON_BLOCKED",
 				"Patron from \"%s\" has a local account block".formatted(hostLmsCode),
-					intMessageService.getMessage("PATRON_INELIGIBLE")
+					intMessageService.getMessage("PATRON_BLOCKED")
 				));
 		}
 

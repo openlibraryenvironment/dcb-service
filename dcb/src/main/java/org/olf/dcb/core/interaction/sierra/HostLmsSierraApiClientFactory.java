@@ -12,13 +12,17 @@ public class HostLmsSierraApiClientFactory {
 
 	private final HttpClient client;
 	private final BeanContext context;
+	private final SierraTokenCache tokenCache;
 
-	public HostLmsSierraApiClientFactory(HttpClient client, BeanContext context) {
+	public HostLmsSierraApiClientFactory(HttpClient client, BeanContext context,
+		SierraTokenCache tokenCache) {
+
 		this.client = client;
 		this.context = context;
+		this.tokenCache = tokenCache;
 	}
 
 	public SierraApiClient createClientFor(final HostLms hostLms) {
-		return context.createBean(HostLmsSierraApiClient.class, hostLms, client);
+		return context.createBean(HostLmsSierraApiClient.class, hostLms, client, tokenCache);
 	}
 }

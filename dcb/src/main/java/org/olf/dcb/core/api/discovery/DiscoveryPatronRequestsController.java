@@ -90,13 +90,15 @@ public class DiscoveryPatronRequestsController {
 	private final TrackingService trackingService;
 	private final PatronRequestAuditService patronRequestAuditService;
 	private final AgencyService agencyService;
+	private final PatronFailureEnricher patronFailureEnricher;
 
 	public DiscoveryPatronRequestsController(PatronRequestRepository patronRequestRepository,
 		PatronRequestService patronRequestService,
 		PatronRequestCancellationService cancellationService,
 		PatronAssertionVerifier assertionVerifier, TrackingService trackingService,
 		PatronRequestAuditService patronRequestAuditService,
-		AgencyService agencyService) {
+		AgencyService agencyService,
+		PatronFailureEnricher patronFailureEnricher) {
 
 		this.patronRequestRepository = patronRequestRepository;
 		this.patronRequestService = patronRequestService;
@@ -105,12 +107,16 @@ public class DiscoveryPatronRequestsController {
 		this.trackingService = trackingService;
 		this.patronRequestAuditService = patronRequestAuditService;
 		this.agencyService = agencyService;
+		this.patronFailureEnricher = patronFailureEnricher;
 	}
 
 	@Operation(summary = "The asserted patron's requests",
 		description = "Requests belonging to the patron named in the X-OpenRS-Patron-Assertion "
 			+ "header, in the patron-facing status vocabulary. Internal error detail is "
-			+ "deliberately omitted; use discoveryStatus and statusDescription.",
+			+ "deliberately omitted; use discoveryStatus and statusDescription. A request in "
+			+ "Error also carries failure: a code from a fixed set (LIBRARY_LIMIT_REACHED, "
+			+ "LIBRARY_SYSTEM_UNAVAILABLE, LENDER_UNABLE_TO_SUPPLY, NOT_AVAILABLE, OTHER), a "
+			+ "patron-safe message, when it failed and whether library staff have reviewed it since.",
 		parameters = {
 			@Parameter(in = ParameterIn.QUERY, name = "number", description = "The page number",
 				schema = @Schema(type = "integer", format = "int32"), example = "0"),
@@ -128,7 +134,8 @@ public class DiscoveryPatronRequestsController {
 
 		return Mono.from(patronRequestRepository.findSummariesForPatron(
 				patron.systemCode(), patron.patronId(), page))
-			.map(result -> result.map(PatronStatusMapper::enrichForPatron));
+			.flatMap(result -> patronFailureEnricher.forPatron(result.getContent())
+				.map(summaries -> Page.of(summaries, result.getPageable(), result.getTotalSize())));
 	}
 
 	/**

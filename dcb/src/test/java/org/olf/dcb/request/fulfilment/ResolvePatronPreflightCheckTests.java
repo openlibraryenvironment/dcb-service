@@ -4,6 +4,7 @@ import static java.lang.Integer.parseInt;
 import static java.util.Collections.emptyList;
 import static java.util.UUID.randomUUID;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.everyItem;
@@ -590,10 +591,12 @@ class ResolvePatronPreflightCheckTests extends AbstractPreflightCheckTests {
 		final var results = check(command);
 
 		// Assert
-		assertThat(results, containsInAnyOrder(
+		assertThat(results, containsInAnyOrder(allOf(
 			failedCheck("PATRON_BLOCKED",
-				"Patron from \"%s\" has a local account block".formatted(BORROWING_HOST_LMS_CODE))
-		));
+				"Patron from \"%s\" has a local account block".formatted(BORROWING_HOST_LMS_CODE)),
+			// The patron is told to contact their library, not that their account type cannot borrow
+			hasProperty("userMessage", containsString("Please contact your library"))
+		)));
 	}
 
 	@Test

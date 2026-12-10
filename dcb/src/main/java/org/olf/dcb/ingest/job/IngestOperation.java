@@ -1,5 +1,6 @@
 package org.olf.dcb.ingest.job;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import org.olf.dcb.core.error.DcbException;
@@ -25,6 +26,11 @@ public class IngestOperation {
 	@NonNull
 	@NotNull
 	private final UUID sourceId;
+
+	// The version of the source record this operation processes
+	@NonNull
+	@NotNull
+	private final Instant sourceLastFetched;
 	
 	@Nullable
 	private final IngestRecord ingest;

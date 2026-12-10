@@ -15,6 +15,7 @@ import static java.util.function.Function.identity;
 import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_AVAILABLE;
 import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_LOANED;
 import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_ON_HOLDSHELF;
+import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_REQUESTED;
 import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_TRANSIT;
 import static org.olf.dcb.core.interaction.HostLmsPropertyDefinition.booleanPropertyDefinition;
 import static org.olf.dcb.core.interaction.HostLmsPropertyDefinition.stringPropertyDefinition;
@@ -1229,6 +1230,8 @@ public class ConsortialFolioHostLmsClient implements HostLmsClient {
 			// When the item is returned back to the supplying agency, the transaction is closed
 			// The Host LMS reactions use the available local item status to represent the item becoming available again at the end
 			case CLOSED -> ITEM_AVAILABLE;
+			// mod-dcb keeps a transaction CREATED until the copy is checked in to be sent (OPEN), so it has not moved
+			case CREATED -> ITEM_REQUESTED;
 			case AWAITING_PICKUP -> ITEM_ON_HOLDSHELF;
 			case ITEM_CHECKED_OUT -> ITEM_LOANED;
 			// OPEN is considered a trigger for pickup transit
@@ -1263,6 +1266,10 @@ public class ConsortialFolioHostLmsClient implements HostLmsClient {
 				onErrorMap(HttpResponsePredicates::isNotFound, t -> new TransactionNotFoundException()));
 	}
 
+	// mod-dcb refuses a status the transaction already has. That is the state DCB asked for, so it is done:
+	// this is what lets a status update be repeated after a call that got no answer
+	static final String ALREADY_AT_STATUS = "Current transaction status equal to new transaction status";
+
 	private Mono<TransactionStatus> updateTransactionStatus(String localRequestId, String status) {
 		final var path = PATH_DCB_TRANSACTION_STATUS.formatted(localRequestId);
 
@@ -1270,7 +1277,27 @@ public class ConsortialFolioHostLmsClient implements HostLmsClient {
 				.body(TransactionStatus.builder()
 					.status(status)
 					.build()),
-			Argument.of(TransactionStatus.class));
+			Argument.of(TransactionStatus.class))
+			.onErrorResume(ConsortialFolioHostLmsClient::isAlreadyAtStatus, already -> {
+				log.info("FOLIO transaction {} on {} is already {}", localRequestId, getHostLmsCode(), status);
+				return Mono.just(TransactionStatus.builder().status(status).build());
+			});
+	}
+
+	static boolean isAlreadyAtStatus(Throwable error) {
+		for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+			if (cause instanceof HttpClientResponseException response
+				&& response.getResponse().getBody(String.class).map(body -> body.contains(ALREADY_AT_STATUS)).orElse(false)) {
+				return true;
+			}
+
+			if (cause instanceof ThrowableProblem problem && problem.getParameters() != null
+				&& String.valueOf(problem.getParameters().get("responseBody")).contains(ALREADY_AT_STATUS)) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	@Override
@@ -1453,6 +1480,8 @@ public class ConsortialFolioHostLmsClient implements HostLmsClient {
 
 		return Mono.from(httpClient.retrieve(request, responseBodyType))
 			.doOnSuccess(this::logResponse)
+			// A timeout is never wrapped in a problem here, so it is counted as it happens
+			.doOnError(error -> UnansweredCalls.reportIfUnanswered(getHostLmsCode(), request, error))
 			.doOnError(HttpClientResponseException.class, this::logErrorResponse)
 			.onErrorMap(HttpResponsePredicates::isUnauthorised, InvalidApiKeyException::new)
 			.doOnError(InvalidApiKeyException.class, error -> log.error("Invalid API key", error))
@@ -1476,6 +1505,7 @@ public class ConsortialFolioHostLmsClient implements HostLmsClient {
 	public <TRequest> Mono<Void> makeRequest(@NonNull MutableHttpRequest<TRequest> request) {
 		return Mono.from(httpClient.exchange(request))
 			.doOnSuccess(this::logResponse)
+			.doOnError(error -> UnansweredCalls.reportIfUnanswered(getHostLmsCode(), request, error))
 			.doOnError(HttpClientResponseException.class, this::logErrorResponse)
 			.onErrorMap(HttpResponsePredicates::isUnauthorised, InvalidApiKeyException::new)
 			.doOnError(InvalidApiKeyException.class, this::logInvalidApiKeyError)

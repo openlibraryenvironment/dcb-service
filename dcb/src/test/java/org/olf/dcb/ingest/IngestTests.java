@@ -1,7 +1,9 @@
 package org.olf.dcb.ingest;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.oneOf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
@@ -10,10 +12,17 @@ import static org.olf.dcb.test.PublisherUtils.manyValuesFrom;
 import static org.olf.dcb.test.PublisherUtils.singleValueFrom;
 import static services.k_int.interaction.sierra.SierraTestUtils.okJson;
 
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
 import org.junit.jupiter.api.*;
 import org.mockserver.client.MockServerClient;
 import org.olf.dcb.core.audit.ProcessAuditService;
+import org.olf.dcb.core.interaction.sierra.SierraLmsClient;
 import org.olf.dcb.core.model.BibRecord;
+import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.ingest.model.IngestRecord;
 import org.olf.dcb.storage.HostLmsRepository;
 import org.olf.dcb.test.ClusterRecordFixture;
@@ -35,12 +44,17 @@ import services.k_int.micronaut.PublisherTransformation;
 import services.k_int.test.mockserver.MockServerMicronautTest;
 
 @MockServerMicronautTest
-@MicronautTest(transactional = false, rebuildContext = true, contextBuilder = org.olf.dcb.test.DcbTestContainerContextBuilder.class)
+@MicronautTest(transactional = false, rebuildContext = true,
+	propertySources = "classpath:sierra-suppression-rulesets.yml",
+	contextBuilder = org.olf.dcb.test.DcbTestContainerContextBuilder.class)
 @TestInstance(PER_CLASS)
 @Slf4j
 class IngestTests {
 	private static final String HOST_LMS_CODE = "ingest-service-service-tests";
 	private static final String CP_RESOURCES = "classpath:mock-responses/sierra/";
+
+	private static final String SUPPRESSION_KEY = "suppression-key";
+	private static final String SUPPRESSION_SECRET = "suppression-secret";
 
 	@Inject
 	private ResourceLoader loader;
@@ -54,6 +68,8 @@ class IngestTests {
 	private HostLmsRepository hostLmsRepository;
 	@Inject
 	private ClusterRecordFixture clusterRecordFixture;
+
+	private MockServerClient mockServerClient;
 	
 	private Flux<BibRecord> getIngestStream() {
 		return ingestService.getBibRecordStream()
@@ -66,6 +82,8 @@ class IngestTests {
 		final String BASE_URL = "https://ingest-service-service-tests.com";
 		final String KEY = "ingest-service-key";
 		final String SECRET = "ingest-service-secret";
+
+		this.mockServerClient = mock;
 
 		hostLmsFixture.deleteAll();
 
@@ -110,6 +128,94 @@ class IngestTests {
 		// Should limit the returned items to 5 but because one of them has a null title, we drop it giving a count of 4
 		// Sometimes the null title record is not dropped, so there could be 5 records
 		assertThat(bibs, hasSize(oneOf(4, 5)));
+	}
+
+	@Test
+	void bibSierraSuppressesIsNotSharedWhenNoRulesetIsSet() {
+		assertThat(ingestedBibIds(withoutRuleset()), not(hasItem("1001")));
+	}
+
+	@Test
+	void bibSierraSuppressesIsNotSharedEvenWhenTheRulesetWouldShareIt() {
+		assertThat(ingestedBibIds(withRuleset()), not(hasItem("2001")));
+	}
+
+	@Test
+	void bibSierraDoesNotSuppressIsSharedWhenNoRulesetIsSet() {
+		assertThat(ingestedBibIds(withoutRuleset()), hasItem("1002"));
+	}
+
+	@Test
+	void bibWhoseBcode3IsASuppressionCodeIsNotSharedWhenTheHostLmsNamesTheRuleset() {
+		final var ingested = ingestedBibIds(withSuppressionCodes());
+
+		assertThat(ingested, not(hasItem("3001")));
+		assertThat(ingested, hasItem("3002"));
+	}
+
+	private SuppressionSierra withoutRuleset() {
+		return new SuppressionSierra("sierra-without-ruleset", "https://sierra-without-ruleset.com", null,
+			List.of(bib("1001", true, "n"), bib("1002", false, "-")));
+	}
+
+	private SuppressionSierra withRuleset() {
+		return new SuppressionSierra("sierra-with-ruleset", "https://sierra-with-ruleset.com",
+			"sierra-bib-shared-unless-bcode3-z", List.of(bib("2001", true, "n")));
+	}
+
+	private SuppressionSierra withSuppressionCodes() {
+		return new SuppressionSierra("sierra-suppression-codes", "https://sierra-suppression-codes.com",
+			"sierra-bib-suppression-codes", List.of(bib("3001", false, "x"), bib("3002", false, "-")));
+	}
+
+	private record SuppressionSierra(String code, String baseUrl, String bibSuppressionRuleset,
+		List<Map<String, Object>> bibs) {}
+
+	// Ingest reads every Host LMS, so this one is removed again before the other tests in this class count bibs
+	private List<String> ingestedBibIds(SuppressionSierra sierra) {
+		mockBibs(sierra.baseUrl(), sierra.bibs());
+
+		final var hostLms = hostLmsFixture.saveHostLms(DataHostLms.builder()
+			.id(UUID.randomUUID())
+			.code(sierra.code())
+			.name(sierra.code())
+			.lmsClientClass(SierraLmsClient.class.getCanonicalName())
+			.suppressionRulesetName(sierra.bibSuppressionRuleset())
+			.clientConfig(new HashMap<>(Map.of("key", SUPPRESSION_KEY, "secret", SUPPRESSION_SECRET,
+				"base-url", sierra.baseUrl())))
+			.build());
+
+		try {
+			return manyValuesFrom(getIngestStream())
+				.stream()
+				.filter(bib -> hostLms.getId().equals(bib.getSourceSystemId()))
+				.map(BibRecord::getSourceRecordId)
+				.toList();
+		}
+		finally {
+			hostLmsFixture.delete(hostLms);
+		}
+	}
+
+	private void mockBibs(String baseUrl, List<Map<String, Object>> bibs) {
+		SierraTestUtils.mockFor(mockServerClient, baseUrl)
+			.setValidCredentials(SUPPRESSION_KEY, SUPPRESSION_SECRET, "suppression-token", 3600)
+			.whenRequest(req -> req.withMethod("GET").withPath("/iii/sierra-api/v6/bibs/*"))
+			.respond(okJson(Map.of("total", bibs.size(), "start", 0, "entries", bibs)));
+	}
+
+	private static Map<String, Object> bib(String id, boolean suppressed, String bcode3) {
+		return Map.of(
+			"id", id,
+			"deleted", false,
+			"suppressed", suppressed,
+			"fixedFields", Map.of("31", Map.of("label", "BCODE3", "value", bcode3)),
+			"marc", Map.of(
+				"leader", "00000cam  2200000   4500",
+				"fields", List.of(
+					Map.of("001", id),
+					Map.of("245", Map.of("ind1", "1", "ind2", "0",
+						"subfields", List.of(Map.of("a", "Title of bib " + id)))))));
 	}
 
 	@MockBean

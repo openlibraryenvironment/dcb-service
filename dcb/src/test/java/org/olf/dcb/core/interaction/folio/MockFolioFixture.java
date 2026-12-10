@@ -10,6 +10,7 @@ import java.util.List;
 
 import org.mockserver.client.MockServerClient;
 import org.mockserver.matchers.MatchType;
+import org.mockserver.matchers.Times;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.olf.dcb.test.MockServer;
@@ -111,6 +112,16 @@ public class MockFolioFixture {
 		mockServer.verifyPost(createTransactionPath(), body);
 	}
 
+	void verifyCreateTransaction(String transactionId) {
+		mockServer.verify(commonRequests.post(updateTransactionPath(transactionId)));
+	}
+
+	/** Answers the next read of any transaction's status, whatever its id, and no later one. */
+	void mockGetAnyTransactionStatusOnce(String status) {
+		mockServer.mock(commonRequests.get("/dcbService/transactions/[^/]+/status"),
+			okJson(TransactionStatus.builder().status(status).build()), Times.once());
+	}
+
 	/** Any transaction's status, whatever the id: a ping asks about one that cannot exist. */
 	public void mockGetAnyTransactionStatus(HttpResponse response) {
 		mockServer.mock(commonRequests.get("/dcbService/transactions/[^/]+/status"), response);
@@ -122,6 +133,12 @@ public class MockFolioFixture {
 
 	public void mockGetTransactionStatus(String transactionId, HttpResponse response) {
 		mockServer.mockGet(getTransactionStatusPath(transactionId), response);
+	}
+
+	/** Answers the first {@code times} reads only; a later mock answers the reads after. */
+	public void mockGetTransactionStatus(String transactionId, String status, Times times) {
+		mockServer.mock(commonRequests.get(getTransactionStatusPath(transactionId)),
+			okJson(TransactionStatus.builder().status(status).build()), times);
 	}
 
 	public void mockUpdateTransaction(String transactionId) {
@@ -141,6 +158,11 @@ public class MockFolioFixture {
 
 	public void verifyUpdateTransaction(String transactionId, UpdateTransactionRequest expectedRequest) {
 		mockServer.verifyPut(updateTransactionPath(transactionId), expectedRequest);
+	}
+
+	public void verifyUpdateTransactionStatus(String transactionId, String status) {
+		mockServer.verify(commonRequests.put(getTransactionStatusPath(transactionId))
+			.withBody(json("{\"status\":\"" + status + "\"}", MatchType.ONLY_MATCHING_FIELDS)));
 	}
 
 	public void verifyNoUpdateTransaction(String transactionId) {

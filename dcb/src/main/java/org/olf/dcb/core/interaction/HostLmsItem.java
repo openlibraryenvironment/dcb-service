@@ -65,6 +65,10 @@ public class HostLmsItem {
 	@Nullable
 	Integer holdCount;
 
+	// The title-level holds already counted into holdCount; null where the adapter did not read them
+	@Nullable
+	Integer titleHoldCount;
+
 	@Nullable
 	String holdingId;
 

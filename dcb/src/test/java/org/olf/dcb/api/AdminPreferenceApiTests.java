@@ -59,7 +59,7 @@ class AdminPreferenceApiTests {
 		TestStaticTokenValidator.add(ALICE, "alice", List.of(ADMINISTRATOR), Map.of("sub", "alice-subject-0001"));
 		TestStaticTokenValidator.add(BOB, "bob", List.of(LIBRARY_READ_ONLY),
 			Map.of("sub", "bob-subject-0002", AgencyClaims.CODE, List.of("PREF_AG")));
-		TestStaticTokenValidator.add(NO_SUBJECT, "no-subject", List.of(ADMINISTRATOR), Map.of("preferred_username", "x"));
+		TestStaticTokenValidator.addWithoutSubject(NO_SUBJECT, "no-subject", List.of(ADMINISTRATOR));
 		TestStaticTokenValidator.add(DISCOVERY, "discovery", List.of(DISCOVERY_SERVICE), Map.of("sub", "discovery-0003"));
 		TestStaticTokenValidator.add(INTEROP, "interop", List.of(INTEROP_TESTER), Map.of("sub", "interop-0004"));
 	}

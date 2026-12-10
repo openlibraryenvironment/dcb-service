@@ -39,7 +39,7 @@ import org.olf.dcb.storage.PatronRequestRepository;
 import org.olf.dcb.storage.SupplierRequestRepository;
 import org.olf.dcb.tracking.model.StateChange;
 
-import io.micrometer.core.annotation.Timed;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micronaut.context.annotation.Value;
 import io.micronaut.runtime.context.scope.Refreshable;
 import jakarta.inject.Singleton;
@@ -72,6 +72,8 @@ public class TrackingServiceV3 implements TrackingService {
 
   private Duration lastTrackingRunDuration;
   private Long lastTrackingRunCount;
+	private volatile Instant lastTrackingRunAt;
+	private final MeterRegistry meterRegistry;
 
 	private final int MAX_TRACKING_CONCURRENCY = 10;
 
@@ -86,7 +88,8 @@ public class TrackingServiceV3 implements TrackingService {
 		PatronRequestAuditService patronRequestAuditService,
 		RequestTrackingPolicy requestTrackingPolicy,
 		TooLongPolicy tooLongPolicy,
-		SupplierHoldReadFailures supplierHoldReadFailures) {
+		SupplierHoldReadFailures supplierHoldReadFailures,
+		MeterRegistry meterRegistry) {
 
 		this.patronRequestRepository = patronRequestRepository;
 		this.supplierRequestRepository = supplierRequestRepository;
@@ -100,9 +103,10 @@ public class TrackingServiceV3 implements TrackingService {
 		this.requestTrackingPolicy = requestTrackingPolicy;
 		this.tooLongPolicy = tooLongPolicy;
 		this.supplierHoldReadFailures = supplierHoldReadFailures;
+		this.meterRegistry = meterRegistry;
 	}
 
-	@Timed("tracking.run")
+	// Timed when the run completes: an annotation on this method would time only the subscribe
 	@Override
 	public void run() {
 		log.debug("DCB Tracking Service run");
@@ -116,11 +120,15 @@ public class TrackingServiceV3 implements TrackingService {
       .doOnSuccess(total -> {
         this.lastTrackingRunDuration = Duration.between(start, Instant.now()); // Store duration
         this.lastTrackingRunCount = total;
+        this.lastTrackingRunAt = Instant.now();
+        meterRegistry.timer("tracking.run").record(lastTrackingRunDuration);
         log.info("TRACKING Tracking completed for {} total Requests in {}", total, lastTrackingRunDuration);
       })
       .doOnError(error -> {
         this.lastTrackingRunDuration = Duration.between(start, Instant.now()); // Even on error
         this.lastTrackingRunCount = Long.valueOf(0);
+        this.lastTrackingRunAt = Instant.now();
+        meterRegistry.timer("tracking.run").record(lastTrackingRunDuration);
         log.error("TRACKING Error {} when updating tracking information in {}", error.getMessage(), lastTrackingRunDuration, error);
       })
 			.subscribe(
@@ -546,13 +554,13 @@ public class TrackingServiceV3 implements TrackingService {
 					// *Ian: Surely the next else block here is better dealt with by a new || condition here?
 					// I can't see any behaviour different if the condition matches?*
           //
-					if (item.getHoldCount() != null) {
-						sr.setLocalHoldCount(item.getHoldCount());
-					}
-
 					if ( SupplierItemChanges.hasChanged(sr, item) ) {
 						log.debug("TRACKING Detected supplying system - supplier item status change {} to {}", sr.getLocalItemStatus(), item.getStatus());
 						StateChange sc = supplierItemStatusChanged(sr, item);
+						// Only after the comparison and the change are built, or a new hold count is never seen as a change
+						if (item.getHoldCount() != null) {
+							sr.setLocalHoldCount(item.getHoldCount());
+						}
 						log.info("TRACKING-EVENT supplier-item state change {}", sc);
 						return trackingEventSink.onTrackingEvent(sc)
 							.thenReturn(sr);
@@ -750,5 +758,10 @@ public class TrackingServiceV3 implements TrackingService {
   @Override
   public Long getLastTrackingRunCount() {
     return this.lastTrackingRunCount;
+  }
+
+  @Override
+  public Instant getLastTrackingRunAt() {
+    return this.lastTrackingRunAt;
   }
 }

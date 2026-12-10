@@ -25,4 +25,5 @@ public class SierraItem {
 	Boolean deleted;
 	Map<Integer, FixedField> fixedFields;
 	String volume;
+	String bibId;
 }

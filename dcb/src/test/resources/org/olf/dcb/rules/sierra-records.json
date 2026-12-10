@@ -2954,5 +2954,57 @@
 	    }
 	  },
 	  "updatedDate": "2009-11-10T22:16:07Z"
+	},
+	"ff3-listed": {
+		"id": "3101",
+		"deleted": false,
+		"suppressed": false,
+		"fixedFields": {
+			"3": {
+				"label": "Fixed field 3",
+				"value": "d"
+			}
+		}
+	},
+	"ff3-unlisted": {
+		"id": "3102",
+		"deleted": false,
+		"suppressed": false,
+		"fixedFields": {
+			"3": {
+				"label": "Fixed field 3",
+				"value": "-"
+			}
+		}
+	},
+	"ff3-listed-ff31-unlisted": {
+		"id": "3103",
+		"deleted": false,
+		"suppressed": false,
+		"fixedFields": {
+			"3": {
+				"label": "Fixed field 3",
+				"value": "c"
+			},
+			"31": {
+				"label": "BCODE3",
+				"value": "-"
+			}
+		}
+	},
+	"ff3-unlisted-ff31-listed": {
+		"id": "3104",
+		"deleted": false,
+		"suppressed": false,
+		"fixedFields": {
+			"3": {
+				"label": "Fixed field 3",
+				"value": "-"
+			},
+			"31": {
+				"label": "BCODE3",
+				"value": "x"
+			}
+		}
 	}
 }

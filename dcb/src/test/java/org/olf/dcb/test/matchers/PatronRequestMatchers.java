@@ -38,6 +38,10 @@ public class PatronRequestMatchers {
 		return hasProperty("renewalCount", is(expectedCount));
 	}
 
+	public static Matcher<PatronRequest> hasRenewalStatus(PatronRequest.RenewalStatus expectedStatus) {
+		return hasProperty("renewalStatus", is(expectedStatus));
+	}
+
 	public static Matcher<PatronRequest> hasLocalRenewalCount(Integer expectedCount) {
 		return hasProperty("localRenewalCount", is(expectedCount));
 	}

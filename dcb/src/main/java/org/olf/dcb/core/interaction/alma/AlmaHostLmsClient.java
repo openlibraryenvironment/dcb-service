@@ -1415,13 +1415,21 @@ public class AlmaHostLmsClient implements HostLmsClient {
 		final var itemId = getValueOrNull(hostLmsItem, HostLmsItem::getLocalId);
 
 		return client.retrieveItem(bibId, holdingsId, itemId)
-			.flatMap(before -> holdPickupLibrary(bibIdOf(before, bibId), holdingIdOf(before, holdingsId), itemId,
+			.flatMap(before -> "TRANSIT".equals(processTypeOf(getValueOrNull(before, AlmaItem::getItemData)))
+				? alreadyInTransit(itemId)
+				: holdPickupLibrary(bibIdOf(before, bibId), holdingIdOf(before, holdingsId), itemId,
 					getValueOrNull(hostLmsItem, HostLmsItem::getLocalRequestId))
 				.filter(pickup -> pickup.equals(libraryOf(before)))
 				.doOnNext(pickup -> log.info("Not scanning in Alma item {} on {}: its hold is for pickup at its own library {}",
 					itemId, getHostLmsCode(), pickup))
 				.map(pickup -> "OK")
 				.switchIfEmpty(Mono.defer(() -> scanIn(bibId, holdingsId, itemId, before))));
+	}
+
+	// Scanning in again would act on a copy already on its way; this is what lets the in-transit step be repeated
+	private Mono<String> alreadyInTransit(String itemId) {
+		log.info("Alma item {} on {} is already in transit; not scanning it in again", itemId, getHostLmsCode());
+		return Mono.just("OK");
 	}
 
 	// A failed read falls back to the scan-in, which is what happened before the read existed
@@ -1593,7 +1601,8 @@ public class AlmaHostLmsClient implements HostLmsClient {
 		final var mms_id = getValueOrNull(deleteCommand, DeleteCommand::getBibId);
 
 		return client.withdrawItem(mms_id, holdingsId, id)
-			.flatMap(result -> client.deleteHoldingsRecord(mms_id, holdingsId));
+			.flatMap(result -> client.deleteHoldingsRecord(mms_id, holdingsId))
+			.thenReturn("OK");
 	}
 
 	@Override
@@ -1603,10 +1612,11 @@ public class AlmaHostLmsClient implements HostLmsClient {
 
 		log.debug("deleteHold({},{})", userId, requestId);
 
+		// "OK" when the request is gone, as the other adapters answer
 		return client.cancelUserRequest(userId, requestId, config.getRequestCancellationReason())
+			.thenReturn("OK")
 			// A fulfilled request is HISTORY in Alma, and cancelling it answers 401694
-			.onErrorResume(AlmaHostLmsClient::isRequestNotFound,
-				error -> Mono.just("Request not found in Alma"));
+			.onErrorResume(AlmaHostLmsClient::isRequestNotFound, error -> Mono.just("OK"));
 	}
 
 	@Override

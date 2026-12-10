@@ -42,11 +42,13 @@ public class MockPolarisFixture {
 	private final MockServer mockServer;
 
 	private final Paths paths = new Paths();
+	private final MockServerClient mockServerClient;
 
 	public MockPolarisFixture(String host, MockServerClient mockServerClient,
 		TestResourceLoaderProvider testResourceLoaderProvider) {
 
 		this.commonRequests = new MockServerCommonRequests(host);
+		this.mockServerClient = mockServerClient;
 
 		this.mockServer = new MockServer(mockServerClient, commonRequests,
 			testResourceLoaderProvider.forBasePath("classpath:mock-responses/polaris/"));
@@ -431,6 +433,16 @@ public class MockPolarisFixture {
 			okText("\"%s\"".formatted(barcode)));
 	}
 
+	/**
+	 * No holds for any patron a test has not mocked: DCB looks for its own hold before placing one.
+	 * Below every other expectation, so a test's own list wins.
+	 */
+	public void mockNoLocalHoldsUnlessMocked() {
+		mockServerClient.when(commonRequests.get(paths.applicationServices("/patrons/[^/]+/requests/local")),
+				org.mockserver.matchers.Times.unlimited(), org.mockserver.matchers.TimeToLive.unlimited(), -10)
+			.respond(okJson(List.of()));
+	}
+
 	public void mockListPatronLocalHolds(Integer patronId, SysHoldRequest hold) {
 		mockListPatronLocalHolds(patronId, List.of(hold));
 	}
@@ -621,6 +633,10 @@ public class MockPolarisFixture {
 
 	private HttpRequest bibsByIdRequest() {
 		return commonRequests.get(paths.protectedPapiService("/string/synch/bibs/MARCXML"));
+	}
+
+	void verifyNoWorkflowStartedWithBodyContaining(String fragment) {
+		mockServer.verify(commonRequests.post(paths.workflow()).withBody(subString(fragment)), VerificationTimes.never());
 	}
 
 	void mockStartWorkflow(WorkflowResponse response) {

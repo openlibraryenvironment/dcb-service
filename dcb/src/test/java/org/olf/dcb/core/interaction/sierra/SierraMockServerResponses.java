@@ -5,6 +5,8 @@ import static org.olf.dcb.test.MockServerCommonResponses.notFound;
 import static org.olf.dcb.test.MockServerCommonResponses.okJson;
 
 import org.mockserver.model.HttpResponse;
+import org.mockserver.model.JsonBody;
+import org.mockserver.model.MediaType;
 import org.olf.dcb.test.MockServerCommonResponses;
 
 import io.micronaut.serde.annotation.Serdeable;
@@ -52,6 +54,19 @@ class SierraMockServerResponses {
 				.build()));
 	}
 
+	// The body production Sierras return when their loan rules refuse a renewal
+	static HttpResponse renewalDeniedByWebPac(String description) {
+		return HttpResponse.response()
+			.withStatusCode(403)
+			.withBody(JsonBody.json(Error.builder()
+				.code(134)
+				.specificCode(0)
+				.httpStatus(403)
+				.name("WebPAC Error")
+				.description(description)
+				.build(), MediaType.APPLICATION_JSON));
+	}
+
 	static HttpResponse badRequestError() {
 		return badRequest(Error.builder()
 			.code(130)
@@ -60,6 +75,19 @@ class SierraMockServerResponses {
 			.name("Bad JSON/XML Syntax")
 			.description("Please check that the JSON fields/values are of the expected JSON data types")
 			.build());
+	}
+
+	// The body a production Sierra returned for a force cleanup's item delete
+	static HttpResponse recordOnHold() {
+		return HttpResponse.response()
+			.withStatusCode(409)
+			.withBody(JsonBody.json(Error.builder()
+				.code(159)
+				.specificCode(0)
+				.httpStatus(409)
+				.name("Record delete error")
+				.description("Record cannot be deleted because it is on hold")
+				.build(), MediaType.APPLICATION_JSON));
 	}
 
 	static HttpResponse serverError() {

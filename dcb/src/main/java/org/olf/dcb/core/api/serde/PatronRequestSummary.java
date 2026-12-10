@@ -45,5 +45,13 @@ public record PatronRequestSummary(
 	// Lets a discovery UI link the request back to its catalogue record
 	@Nullable UUID bibClusterId,
 	@Nullable Instant dateCreated,
-	@Nullable Instant dateUpdated
-) {}
+	@Nullable Instant dateUpdated,
+	// Only on a request in Error, and only on the patron's own list
+	@Nullable PatronRequestFailure failure
+) {
+	public PatronRequestSummary withFailure(@Nullable PatronRequestFailure failure) {
+		return new PatronRequestSummary(id, status, discoveryStatus, statusDescription, outcome, nextExpectedStatus,
+			timeInState, errorMessage, title, pickupLocationCode, pickupLocationName, activeWorkflow, bibClusterId,
+			dateCreated, dateUpdated, failure);
+	}
+}

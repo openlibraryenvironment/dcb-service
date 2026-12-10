@@ -184,6 +184,12 @@ public class HandleSupplierInTransit implements PatronRequestStateTransition {
 			.thenReturn(ctx);
 	}
 
+	// Every call is a state-setting write at every system: see RepeatableStepsArchitectureTests
+	@Override
+	public boolean isRepeatable() {
+		return true;
+	}
+
 	@Override
 	public List<Status> getPossibleSourceStatus() {
 		return possibleSourceStatus;

@@ -135,6 +135,37 @@ class ConsortialFolioHostLmsClientRequestAtBorrowingAgencyTests {
 	}
 
 	@Test
+	void aPlacementAfterACancelledTransactionForTheSameRequestAndCopyOpensANewOne() {
+		final var parameters = PlaceHoldRequestParameters.builder()
+			.title("title")
+			.supplyingLocalItemBarcode("supplying-item-barcode")
+			.canonicalItemType("canonical")
+			.supplyingLocalItemId("supplying-item-id")
+			.supplyingAgencyCode("supplying-agency")
+			.localPatronId(randomUUID().toString())
+			.localPatronBarcode("[67129553]")
+			.pickupLocation(Location.builder().localId(randomUUID().toString()).build())
+			.patronRequestId(randomUUID().toString())
+			.build();
+
+		// The earlier transaction for this request and copy, whatever its id
+		mockFolioFixture.mockGetAnyTransactionStatusOnce("CANCELLED");
+		mockFolioFixture.mockCreateTransaction(CreateTransactionResponse.builder().status("CREATED").build());
+		referenceValueMappingFixture.defineMapping("DCB", "ItemType", "canonical", HOST_LMS_CODE, "ItemType", "book");
+		referenceValueMappingFixture.defineLocalToCanonicalItemTypeMapping(HOST_LMS_CODE, "book", "canonical");
+
+		final var client = hostLmsFixture.createClient(HOST_LMS_CODE);
+
+		final var placedRequest = singleValueFrom(client.placeHoldRequestAtBorrowingAgency(parameters));
+
+		assertThat(placedRequest, allOf(
+			hasLocalStatus(HOLD_PLACED),
+			not(hasRawLocalStatus("CANCELLED"))));
+
+		mockFolioFixture.verifyCreateTransaction(placedRequest.getLocalId());
+	}
+
+	@Test
 	void shouldNotCallABorrowingRequestPolicyRefusalASupplierRefusal() {
 		// Arrange: the borrowing tenant's own request policy refuses the virtual item's Hold
 		mockFolioFixture.mockCreateTransaction(response()

@@ -205,7 +205,8 @@ public class VirtualPatronRemovalService {
 			.onErrorResume(VirtualPatronNotFound.class, notFound -> Mono.just(Search.FINDS_NONE))
 			.onErrorMap(MultipleVirtualPatronsFound.class, multiple -> notConfirmed(
 				"The library's system has several records that could be DCB's virtual patron for this borrower. Resolve them there."))
-			.defaultIfEmpty(Search.FINDS_NONE);
+			// No answer is not an answer: reading it as gone would forget a record the library still holds
+			.switchIfEmpty(Mono.error(() -> notConfirmed("The library's system gave no answer for this record.")));
 	}
 
 	private Mono<Void> ensureVirtual(PatronIdentity identity) {

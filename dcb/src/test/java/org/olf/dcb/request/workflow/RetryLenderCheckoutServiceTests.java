@@ -93,7 +93,7 @@ class RetryLenderCheckoutServiceTests {
 		when(patronRequestRepository.updateNeedsAttention(any(), any())).thenReturn(Mono.empty());
 
 		final var handleBorrowerItemLoaned = new HandleBorrowerItemLoaned(patronRequestRepository,
-			hostLmsService, auditService);
+			hostLmsService, auditService, mock(BorrowerCheckoutRefusedAlarm.class));
 
 		service = new RetryLenderCheckoutService(patronRequestService, contextHelper, hostLmsService,
 			handleBorrowerItemLoaned, auditService, auditRepository, patronRequestRepository,

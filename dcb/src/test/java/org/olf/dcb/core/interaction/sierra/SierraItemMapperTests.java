@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.core.model.Item;
 import org.olf.dcb.test.DcbTest;
 
@@ -22,6 +23,8 @@ import services.k_int.interaction.sierra.items.SierraItem;
 class SierraItemMapperTests {
 	@Inject
 	private SierraItemMapper mapper;
+	@Inject
+	private SierraLocationLoanPolicy locationLoanPolicy;
 	@Inject
 	private ReferenceValueMappingFixture referenceValueMappingFixture;
 
@@ -41,6 +44,9 @@ class SierraItemMapperTests {
 
 	@Nullable
 	private Item mapItem(SierraItem item) {
-		return mapper.mapResultToItem(item, "sierra-host-lms", "134523", Optional.empty()).block();
+		final var loanPolicies = locationLoanPolicy.forHostLms(DataHostLms.builder()
+			.code("sierra-host-lms").clientConfig(Map.of()).build()).block();
+
+		return mapper.mapResultToItem(item, "sierra-host-lms", "134523", Optional.empty(), loanPolicies).block();
 	}
 }

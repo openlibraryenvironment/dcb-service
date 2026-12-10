@@ -7,6 +7,7 @@ import static java.util.UUID.randomUUID;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
@@ -18,11 +19,14 @@ import static org.olf.dcb.core.model.FunctionalSettingType.RE_RESOLVE_SUPPLIER_R
 import static org.olf.dcb.core.model.PatronRequest.Status.ERROR;
 import static org.olf.dcb.core.model.PatronRequest.Status.NOT_SUPPLIED_CURRENT_SUPPLIER;
 import static org.olf.dcb.core.model.PatronRequest.Status.NO_ITEMS_SELECTABLE_AT_ANY_AGENCY;
+import static org.olf.dcb.core.model.PatronRequest.Status.REQUEST_PLACED_AT_BORROWING_AGENCY;
 import static org.olf.dcb.request.fulfilment.PatronRequestService.ROLLBACK_ACTIONED;
 import static org.olf.dcb.request.fulfilment.SupplierPlacementGate.SUPPLIER_CANNOT_SUPPLY;
 import static org.olf.dcb.request.fulfilment.SupplierPlacementGate.SUPPLIER_REFUSED;
 import static org.olf.dcb.request.workflow.ResolveNextSupplierTransition.NO_OTHER_SUPPLIER;
 
+import java.io.IOException;
+import java.util.Comparator;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -57,6 +61,7 @@ import org.olf.dcb.test.PatronRequestsFixture;
 import org.olf.dcb.test.ReferenceValueMappingFixture;
 import org.olf.dcb.test.SupplierRequestsFixture;
 
+import io.micronaut.json.JsonMapper;
 import jakarta.inject.Inject;
 import services.k_int.interaction.sierra.FixedField;
 import services.k_int.interaction.sierra.SierraCodeTuple;
@@ -87,6 +92,13 @@ class SupplierRefusalApiTests {
 	private static final String PICKUP_LOCATION_CODE = "RF123";
 	private static final String PICKUP_LOCATION_ID = "5b3e1a0c-6a2d-4c55-9a43-0c4bd1e5f101";
 	private static final String VIRTUAL_PATRON_TYPE = "15";
+	private static final String SECOND_SUPPLYING_HOST_LMS_CODE = "refusal-api-second-supplier";
+	private static final String SECOND_SUPPLYING_BASE_URL = "https://second-supplier-refusal-api-tests.com";
+	private static final String SECOND_SUPPLYING_AGENCY_CODE = "refusal-second-supplying-agency";
+	private static final String SECOND_SUPPLYING_BIB_ID = "8820001";
+	private static final String SECOND_SUPPLYING_ITEM_ID = "8820002";
+	private static final String SECOND_SUPPLYING_ITEM_BARCODE = "8820003";
+	private static final String SECOND_SUPPLYING_LOCATION_CODE = "rf7";
 	// Locally the workflow's last save lands about 150ms after ERROR is visible
 	private static final Duration NO_FURTHER_SAVES_FOR = Duration.ofSeconds(2);
 
@@ -116,6 +128,8 @@ class SupplierRefusalApiTests {
 	private PatronRequestApiClient patronRequestApiClient;
 	@Inject
 	private AdminApiClient adminApiClient;
+	@Inject
+	private JsonMapper jsonMapper;
 
 	private SierraPatronsAPIFixture sierraPatronsAPIFixture;
 	private SierraItemsAPIFixture sierraItemsAPIFixture;
@@ -129,6 +143,7 @@ class SupplierRefusalApiTests {
 
 		SierraTestUtils.mockFor(mockServerClient, BORROWING_BASE_URL).setValidCredentials(KEY, SECRET, TOKEN, 3600);
 		SierraTestUtils.mockFor(mockServerClient, SUPPLYING_BASE_URL).setValidCredentials(KEY, SECRET, TOKEN, 3600);
+		SierraTestUtils.mockFor(mockServerClient, SECOND_SUPPLYING_BASE_URL).setValidCredentials(KEY, SECRET, TOKEN, 3600);
 
 		locationFixture.deleteAll();
 		agencyFixture.deleteAll();
@@ -136,25 +151,18 @@ class SupplierRefusalApiTests {
 
 		final var supplyingHostLms = hostLmsFixture.createSierraHostLms(SUPPLYING_HOST_LMS_CODE, KEY, SECRET, SUPPLYING_BASE_URL);
 		final var borrowingHostLms = hostLmsFixture.createSierraHostLms(BORROWING_HOST_LMS_CODE, KEY, SECRET, BORROWING_BASE_URL);
+		final var secondSupplyingHostLms = hostLmsFixture.createSierraHostLms(SECOND_SUPPLYING_HOST_LMS_CODE, KEY, SECRET,
+			SECOND_SUPPLYING_BASE_URL);
 
 		sierraPatronsAPIFixture = sierraApiFixtureProvider.patrons(mockServerClient);
 		sierraItemsAPIFixture = sierraApiFixtureProvider.items(mockServerClient);
 		sierraBibsAPIFixture = sierraApiFixtureProvider.bibs(mockServerClient);
 
-		sierraItemsAPIFixture.itemsForBibId(SUPPLYING_BIB_ID, List.of(SierraItem.builder()
-			.id(SUPPLYING_ITEM_ID)
-			.statusCode("-")
-			.callNumber("BL221 .C48")
-			.locationCode(SUPPLYING_LOCATION_CODE)
-			.locationName("Refusal Stacks")
-			.barcode(SUPPLYING_ITEM_BARCODE)
-			.itemType("999")
-			.fixedFields(Map.of(61, FixedField.builder().value("999").build()))
-			.holdCount(0)
-			.build()));
+		sierraItemsAPIFixture.itemsForBibId(SECOND_SUPPLYING_BIB_ID, List.of(secondSupplyingItem()));
 
 		final var borrowingAgency = agencyFixture.defineAgency(BORROWING_AGENCY_CODE, "Refusal Borrowing Agency", borrowingHostLms);
 		agencyFixture.defineAgency(SUPPLYING_AGENCY_CODE, "Refusal Supplying Agency", supplyingHostLms);
+		agencyFixture.defineAgency(SECOND_SUPPLYING_AGENCY_CODE, "Refusal Second Supplying Agency", secondSupplyingHostLms);
 
 		locationFixture.createPickupLocation(UUID.fromString(PICKUP_LOCATION_ID),
 			PICKUP_LOCATION_CODE, PICKUP_LOCATION_CODE, borrowingAgency);
@@ -170,6 +178,8 @@ class SupplierRefusalApiTests {
 
 		consortiumFixture.enableAllSettings();
 
+		sierraItemsAPIFixture.itemsForBibId(SUPPLYING_BIB_ID, List.of(supplyingItem("-")));
+
 		referenceValueMappingFixture.defineLocationToAgencyMapping(
 			SUPPLYING_HOST_LMS_CODE, SUPPLYING_LOCATION_CODE, SUPPLYING_AGENCY_CODE);
 		referenceValueMappingFixture.defineLocationToAgencyMapping(
@@ -183,6 +193,16 @@ class SupplierRefusalApiTests {
 		referenceValueMappingFixture.definePatronTypeMapping("DCB", "15", SUPPLYING_HOST_LMS_CODE, VIRTUAL_PATRON_TYPE);
 		referenceValueMappingFixture.defineNumericPatronTypeRangeMapping(
 			SUPPLYING_HOST_LMS_CODE, 15, 15, "DCB", "UNDERGRAD");
+
+		referenceValueMappingFixture.defineLocationToAgencyMapping(
+			SECOND_SUPPLYING_HOST_LMS_CODE, SECOND_SUPPLYING_LOCATION_CODE, SECOND_SUPPLYING_AGENCY_CODE);
+		referenceValueMappingFixture.defineLocationToAgencyMapping(
+			SECOND_SUPPLYING_HOST_LMS_CODE, PICKUP_LOCATION_CODE, BORROWING_AGENCY_CODE);
+		referenceValueMappingFixture.defineLocalToCanonicalItemTypeRangeMapping(
+			SECOND_SUPPLYING_HOST_LMS_CODE, 999, 999, "loanable-item");
+		referenceValueMappingFixture.definePatronTypeMapping("DCB", "15", SECOND_SUPPLYING_HOST_LMS_CODE, VIRTUAL_PATRON_TYPE);
+		referenceValueMappingFixture.defineNumericPatronTypeRangeMapping(
+			SECOND_SUPPLYING_HOST_LMS_CODE, 15, 15, "DCB", "UNDERGRAD");
 	}
 
 	@AfterAll
@@ -322,8 +342,115 @@ class SupplierRefusalApiTests {
 		assertThat(refusals(errored), is(0L));
 	}
 
+	// The first library refuses, takes the request after a rollback, then cancels its hold, so
+	// re-resolution moves the request to a second library
+	@Test
+	void cleanupAccountsForTheHoldAtEveryLibraryTheRequestWasPlacedAt() {
+		final var patrons = new Patrons("8810108", "8810208");
+		patrons.mockRefusingSupplier();
+
+		final var clusterRecordId = randomUUID();
+		final var clusterRecord = clusterRecordFixture.createClusterRecord(clusterRecordId, clusterRecordId);
+		bibRecordFixture.createBibRecord(clusterRecordId, hostLmsFixture.findByCode(SUPPLYING_HOST_LMS_CODE).getId(),
+			SUPPLYING_BIB_ID, clusterRecord);
+
+		final var requestId = placeRequest(patrons, clusterRecordId);
+		awaitStatus(requestId, ERROR);
+
+		patrons.supplierAcceptsHoldsAgain(requestId);
+		rollBack(requestId);
+		awaitStatus(requestId, REQUEST_PLACED_AT_BORROWING_AGENCY);
+
+		final var firstSupplierHoldId = patrons.virtualPatronLocalId + "1";
+		final var secondSupplierHoldId = patrons.virtualPatronLocalId + "2";
+
+		bibRecordFixture.createBibRecord(randomUUID(), hostLmsFixture.findByCode(SECOND_SUPPLYING_HOST_LMS_CODE).getId(),
+			SECOND_SUPPLYING_BIB_ID, clusterRecord);
+
+		patrons.secondSupplierAcceptsTheRequest(requestId, secondSupplierHoldId);
+		// A refusal before the rollback leaves the first library a candidate, so its copy has to go
+		sierraItemsAPIFixture.itemsForBibId(SUPPLYING_BIB_ID, List.of(supplyingItem("m")));
+		sierraPatronsAPIFixture.mockHoldCancelledByTheLibrary(firstSupplierHoldId);
+
+		assertThat(patronRequestApiClient.updatePatronRequest(requestId).getStatus(), is(OK));
+
+		awaitState(requestId, request -> request.getStatus() == REQUEST_PLACED_AT_BORROWING_AGENCY
+				&& placedAt(request, SECOND_SUPPLYING_HOST_LMS_CODE, secondSupplierHoldId),
+			"REQUEST_PLACED_AT_BORROWING_AGENCY with the second supplier's hold");
+
+		sierraPatronsAPIFixture.mockDeleteHold(secondSupplierHoldId);
+		sierraPatronsAPIFixture.mockDeleteHoldAlreadyDeleted(firstSupplierHoldId);
+		patrons.borrowingLibraryDeletesItsRecords();
+
+		final var response = cleanupResponse(patronRequestApiClient.cleanupPatronRequest(requestId, true).body());
+
+		// DCB last found the first library's hold missing, so it deletes it again; Sierra's 404 counts as done
+		assertThat(response.lenderHolds().count(), is(2));
+		assertThat(lenderHolds(response), containsInAnyOrder(
+			List.of(SECOND_SUPPLYING_HOST_LMS_CODE, secondSupplierHoldId, "SUCCEEDED", "DELETED"),
+			List.of(SUPPLYING_HOST_LMS_CODE, firstSupplierHoldId, "SUCCEEDED", "DELETED")));
+
+		sierraPatronsAPIFixture.verifyDeleteHoldRequestMade(secondSupplierHoldId);
+		sierraPatronsAPIFixture.verifyDeleteHoldRequestMade(firstSupplierHoldId);
+	}
+
+	private boolean placedAt(PatronRequest request, String hostLmsCode, String holdId) {
+		final var supplierRequest = supplierRequestsFixture.findFor(request);
+
+		return supplierRequest != null && hostLmsCode.equals(supplierRequest.getHostLmsCode())
+			&& holdId.equals(supplierRequest.getLocalId());
+	}
+
+	private ForcedCleanupApiTests.CleanupResponse cleanupResponse(String body) {
+		try {
+			return jsonMapper.readValue(body, ForcedCleanupApiTests.CleanupResponse.class);
+		}
+		catch (IOException notAnObject) {
+			throw new AssertionError("Cleanup answered with something other than an object: " + body, notAnObject);
+		}
+	}
+
+	private static List<List<String>> lenderHolds(ForcedCleanupApiTests.CleanupResponse response) {
+		return response.lenderHolds().holds().stream()
+			.map(hold -> List.of(String.valueOf(hold.hostLmsCode()), hold.localId(), hold.outcome(),
+				String.valueOf(hold.reason())))
+			.toList();
+	}
+
+	private static SierraItem supplyingItem(String statusCode) {
+		return SierraItem.builder()
+			.id(SUPPLYING_ITEM_ID)
+			.statusCode(statusCode)
+			.callNumber("BL221 .C48")
+			.locationCode(SUPPLYING_LOCATION_CODE)
+			.locationName("Refusal Stacks")
+			.barcode(SUPPLYING_ITEM_BARCODE)
+			.itemType("999")
+			.fixedFields(Map.of(61, FixedField.builder().value("999").build()))
+			.holdCount(0)
+			.build();
+	}
+
+	private static SierraItem secondSupplyingItem() {
+		return SierraItem.builder()
+			.id(SECOND_SUPPLYING_ITEM_ID)
+			.statusCode("-")
+			.callNumber("BL221 .C48")
+			.locationCode(SECOND_SUPPLYING_LOCATION_CODE)
+			.locationName("Second Refusal Stacks")
+			.barcode(SECOND_SUPPLYING_ITEM_BARCODE)
+			.itemType("999")
+			.fixedFields(Map.of(61, FixedField.builder().value("999").build()))
+			.holdCount(0)
+			.build();
+	}
+
 	private UUID placeRequest(Patrons patrons) {
-		final var placedResponse = patronRequestApiClient.placePatronRequest(createTitle(),
+		return placeRequest(patrons, createTitle());
+	}
+
+	private UUID placeRequest(Patrons patrons, UUID clusterRecordId) {
+		final var placedResponse = patronRequestApiClient.placePatronRequest(clusterRecordId,
 			patrons.borrowerLocalId, PICKUP_LOCATION_ID, BORROWING_HOST_LMS_CODE, BORROWER_HOME_LOCATION_CODE);
 
 		assertThat(placedResponse.getStatus(), is(OK));
@@ -453,7 +580,9 @@ class SupplierRefusalApiTests {
 				.status(SierraCodeTuple.builder().code("0").build())
 				.build());
 
-			sierraBibsAPIFixture.createPostBibsMock(BibPatch.builder()
+			// Replaced, not added: an earlier test's bib id would otherwise answer, and with it that
+			// test's virtual item, which this request's borrower hold is not on
+			sierraBibsAPIFixture.replacePostBibsMock(BibPatch.builder()
 				.fixedFields(Map.of(31, FixedField.builder().label("suppress").value("n").build()))
 				.authors(List.of("Stafford Beer"))
 				.titles(List.of("Brain of the Firm"))
@@ -474,6 +603,40 @@ class SupplierRefusalApiTests {
 			sierraPatronsAPIFixture.mockGetHoldsForPatronReturningSingleItemHold(borrowerLocalId,
 				"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/" + borrowerHoldId,
 				"Consortial Hold. tno=" + requestId, virtualItemId);
+		}
+
+		/** What placing at the second library, and moving the borrowing library's item to it, reads back. */
+		void secondSupplierAcceptsTheRequest(UUID requestId, String holdId) {
+			final var borrowerHoldId = borrowerLocalId + "1";
+			final var virtualItemId = borrowerLocalId + "3";
+
+			sierraPatronsAPIFixture.mockGetHoldsForPatronReturningSingleItemHold(virtualPatronLocalId,
+				"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/" + holdId,
+				"Consortial Hold. tno=" + requestId, SECOND_SUPPLYING_ITEM_ID);
+
+			sierraItemsAPIFixture.mockGetItemById(SECOND_SUPPLYING_ITEM_ID, secondSupplyingItem());
+
+			sierraPatronsAPIFixture.mockGetHoldById(holdId, SierraPatronHold.builder()
+				.id(holdId)
+				.recordType("i")
+				.record("http://some-record/" + SECOND_SUPPLYING_ITEM_ID)
+				.status(SierraCodeTuple.builder().code("0").build())
+				.build());
+
+			sierraItemsAPIFixture.mockUpdateItem(virtualItemId);
+
+			sierraPatronsAPIFixture.mockGetHoldById(borrowerHoldId, SierraPatronHold.builder()
+				.id(borrowerHoldId)
+				.recordType("i")
+				.record("http://some-record/" + virtualItemId)
+				.status(SierraCodeTuple.builder().code("0").build())
+				.build());
+		}
+
+		void borrowingLibraryDeletesItsRecords() {
+			sierraPatronsAPIFixture.mockDeleteHold(borrowerLocalId + "1");
+			sierraItemsAPIFixture.mockDeleteItem(borrowerLocalId + "3");
+			sierraBibsAPIFixture.mockDeleteBib(borrowerLocalId + "2");
 		}
 	}
 }

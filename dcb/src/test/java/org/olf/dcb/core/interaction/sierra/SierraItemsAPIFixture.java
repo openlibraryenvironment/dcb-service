@@ -1,6 +1,7 @@
 package org.olf.dcb.core.interaction.sierra;
 
 import static io.micronaut.core.util.StringUtils.isEmpty;
+import static java.time.temporal.ChronoUnit.DAYS;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.mockserver.model.JsonBody.json;
 import static org.olf.dcb.core.interaction.sierra.SierraMockServerResponses.badRequestError;
@@ -8,16 +9,20 @@ import static org.olf.dcb.core.interaction.sierra.SierraMockServerResponses.json
 import static org.olf.dcb.core.interaction.sierra.SierraMockServerResponses.noRecordsFound;
 import static org.olf.dcb.test.MockServerCommonResponses.noContent;
 import static org.olf.dcb.test.MockServerCommonResponses.okJson;
+import static org.olf.dcb.test.MockServerCommonResponses.serverError;
 import static org.olf.dcb.test.MockServerCommonResponses.unauthorised;
 import static org.olf.dcb.utils.CollectionUtils.mapList;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValue;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.mockserver.matchers.Times;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
+import org.mockserver.verify.VerificationTimes;
 import org.olf.dcb.test.MockServer;
 
 import io.micronaut.serde.annotation.Serdeable;
@@ -56,8 +61,45 @@ public class SierraItemsAPIFixture {
 		mockServer.mock(getItemById(id), response);
 	}
 
+	public void mockGetItemOnLoanWithNoItemHolds(String id, String bibId) {
+		mockGetItemById(id, org.olf.dcb.core.interaction.sierra.SierraItem.builder()
+			.id(id)
+			.barcode("loaned-" + id)
+			.statusCode("-")
+			.dueDate(Instant.now().plus(14, DAYS))
+			.holdCount(0)
+			.bibId(bibId)
+			.build());
+	}
+
+	// Sierra leaves a bib's holdCount out when it is zero; an item that does the same reads with no count
+	public void mockGetItemOnLoanWithNoHoldCount(String id, String bibId) {
+		mockGetItemById(id, okJson(json(SierraItem.builder()
+			.id(id)
+			.barcode("loaned-" + id)
+			.status(Status.builder().code("-").duedate(Instant.now().plus(14, DAYS).toString()).build())
+			.bibIds(new String[] { bibId })
+			.build())));
+	}
+
 	public void mockGetItemByIdReturnNoRecordsFound(String id) {
 		mockServer.mock(getItemById(id), noRecordsFound());
+	}
+
+	public void verifyNoGetItemRequestMade(String id) {
+		mockServer.verifyNever(getItemById(id));
+	}
+
+	// Sierra's lag after a create: the new item reads as not found for the first few reads
+	public void mockGetItemByIdNotFoundAtFirst(String id, int notFoundReads,
+		org.olf.dcb.core.interaction.sierra.SierraItem item) {
+
+		mockServer.mock(getItemById(id), noRecordsFound(), Times.exactly(notFoundReads));
+		mockGetItemById(id, item);
+	}
+
+	public void verifyGetItemRequestsMade(String id, int times) {
+		mockServer.verify(getItemById(id), VerificationTimes.exactly(times));
 	}
 
 	private HttpRequest getItemById(String id) {
@@ -76,6 +118,14 @@ public class SierraItemsAPIFixture {
 				.entries(mapList(items, SierraItemsAPIFixture::mapItem))
 				.build())
 			.withDelay(MILLISECONDS, millisecondDelay));
+	}
+
+	public void itemsForBibIdFail(String bibId) {
+		mockServer.replaceMock(getItemsForBib(bibId), serverError());
+	}
+
+	public void verifyItemsForBibIdReadWithLimit(String bibId, int limit) {
+		mockServer.verify(getItemsForBib(bibId).withQueryStringParameter("limit", String.valueOf(limit)));
 	}
 
 	public void checkoutsForItem(String itemId, CheckoutEntry checkout) {
@@ -134,6 +184,14 @@ public class SierraItemsAPIFixture {
 		mockServer.replaceMock(deleteItemRecord(itemId), noContent());
 	}
 
+	public void mockDeleteItemAlreadyDeleted(String itemId) {
+		mockServer.replaceMock(deleteItemRecord(itemId), noRecordsFound());
+	}
+
+	public void mockDeleteItemRefusedBecauseOnHold(String itemId) {
+		mockServer.replaceMock(deleteItemRecord(itemId), SierraMockServerResponses.recordOnHold());
+	}
+
 	private HttpRequest deleteItemRecord(String itemId) {
 		return sierraMockServerRequests.delete("/" + itemId);
 	}
@@ -187,6 +245,7 @@ public class SierraItemsAPIFixture {
 				? null
 				: List.of(VarField.builder().fieldTag("v").content(item.getVolume()).build()))
 			.holdCount(item.getHoldCount())
+			.bibIds(item.getBibId() == null ? null : new String[] { item.getBibId() })
 			.deleted(item.getDeleted())
 			.suppressed(item.getSuppressed())
 			.build();
@@ -201,6 +260,32 @@ public class SierraItemsAPIFixture {
 
 	public void verifyUpdateItemRequestMade(String expectedItemId) {
 		mockServer.verify(putItem(expectedItemId));
+	}
+
+	public void verifyRenewalCountWritten(String expectedItemId, String renewalCount) {
+		mockServer.verify(putItem(expectedItemId).withBody(json(
+			"{\"fixedFields\": {\"71\": {\"value\": \"" + renewalCount + "\"}}}")));
+	}
+
+	public void verifyRenewalCountNeverWritten(String expectedItemId, String renewalCount) {
+		mockServer.verifyNever(putItem(expectedItemId).withBody(json(
+			"{\"fixedFields\": {\"71\": {\"value\": \"" + renewalCount + "\"}}}")));
+	}
+
+	public void verifyItemStatusWritten(String expectedItemId, String status) {
+		mockServer.verify(putItem(expectedItemId).withBody(json("{\"status\": \"" + status + "\"}")));
+	}
+
+	public void verifyItemStatusNeverWritten(String expectedItemId, String status) {
+		mockServer.verifyNever(putItem(expectedItemId).withBody(json("{\"status\": \"" + status + "\"}")));
+	}
+
+	/** The item reads with one status, then, from the next read on, as another */
+	public void mockGetItemByIdThen(String id, org.olf.dcb.core.interaction.sierra.SierraItem first,
+		org.olf.dcb.core.interaction.sierra.SierraItem after) {
+
+		mockServer.mock(getItemById(id), okJson(json(mapItem(first))), Times.once());
+		mockGetItemById(id, after);
 	}
 
 	public void verifyDeleteItemRequestMade(String expectedItemId) {

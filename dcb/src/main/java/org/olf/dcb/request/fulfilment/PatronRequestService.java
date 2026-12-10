@@ -30,6 +30,7 @@ import org.olf.dcb.core.model.BibRecord;
 import org.olf.dcb.core.svc.LocationService;
 import org.olf.dcb.storage.AgencyRepository;
 
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.context.BeanProvider;
 import io.micronaut.context.annotation.Prototype;
 import jakarta.validation.constraints.NotNull;
@@ -441,11 +442,16 @@ public class PatronRequestService {
 	}
 
 	public Mono<UUID> initialiseRollback(@NotNull UUID patronRequestId) {
+		return initialiseRollback(patronRequestId, null);
+	}
+
+	/** {@code actionedBy} is the staff member's name, kept in the history line's data. */
+	public Mono<UUID> initialiseRollback(@NotNull UUID patronRequestId, @Nullable String actionedBy) {
 		log.debug("initialiseRollback({})", patronRequestId);
 
 		return Mono.from(patronRequestRepository.findById(patronRequestId))
-			.flatMap( auditRollbackActioned() )
 			.filter( applicableRollbackStatuses() )
+			.flatMap( auditRollbackActioned(actionedBy) )
 			.flatMap( rollbackRequest() )
 
 			// For when rollback was skipped or produced an empty
@@ -490,12 +496,16 @@ public class PatronRequestService {
 		};
 	}
 
-	private Function<PatronRequest, Mono<? extends PatronRequest>> auditRollbackActioned() {
+	private Function<PatronRequest, Mono<? extends PatronRequest>> auditRollbackActioned(@Nullable String actionedBy) {
 		return patronRequest -> {
 
 			final var auditDataMap = new HashMap<String, Object>();
 			auditDataMap.put("rollback-from-status", patronRequest.getStatus());
 			auditDataMap.put("rollback-to-status", patronRequest.getPreviousStatus());
+
+			if (actionedBy != null) {
+				auditDataMap.put("actionedBy", actionedBy);
+			}
 
 			return audit(patronRequest, ROLLBACK_ACTIONED, auditDataMap)
 				.map(PatronRequestAudit::getPatronRequest);

@@ -13,10 +13,12 @@ import io.micronaut.http.annotation.QueryValue;
 import io.micronaut.security.annotation.Secured;
 import io.micronaut.security.authentication.Authentication;
 import io.micronaut.validation.Validated;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
 import org.olf.dcb.core.api.serde.*;
+import org.olf.dcb.request.failure.FailureCauseInsights;
 import org.olf.dcb.core.svc.CollectionAnalysisService;
 import org.olf.dcb.core.svc.LendingAnalysisService;
 import org.olf.dcb.core.model.PatronRequest;
@@ -76,14 +78,17 @@ public class InsightsController {
 	/** Owns the concurrency limit and cache for the catalogue-wide queries. */
 	private final CollectionAnalysisService collectionAnalysisService;
 	private final LendingAnalysisService lendingAnalysisService;
+	private final FailureCauseInsights failureCauseInsights;
 
 	public InsightsController(PatronRequestRepository patronRequestRepository,
 			ClusterRecordRepository clusterRecordRepository,
 			StatsScopeGuard statsScopeGuard,
 			CollectionAnalysisService collectionAnalysisService,
-			LendingAnalysisService lendingAnalysisService) {
+			LendingAnalysisService lendingAnalysisService,
+			FailureCauseInsights failureCauseInsights) {
 
 		this.lendingAnalysisService = lendingAnalysisService;
+		this.failureCauseInsights = failureCauseInsights;
 		this.patronRequestRepository = patronRequestRepository;
 		this.clusterRecordRepository = clusterRecordRepository;
 		this.statsScopeGuard = statsScopeGuard;
@@ -303,6 +308,24 @@ public class InsightsController {
 					return Flux.from(patronRequestRepository.findFailureTaxonomy(libraryCode, agencyCodes, startDate, endDate))
 						.collectList();
 			});
+	}
+
+	@Operation(summary = "Why requests failed, by cause and library system",
+		description = "Requests in Error created in the window, classified by the same rules as one request's review, "
+			+ "counted by cause, its patron-facing code, the borrowing system and the lending system. At most "
+			+ "2000 requests are counted, the newest; truncated says the window held more. A weekly view is a "
+			+ "7-day window.")
+	@Secured({CONSORTIUM_ADMIN, LIBRARY_ADMIN, ADMINISTRATOR})
+	@Get("/failure-causes")
+	public Mono<FailureCauseInsights.FailureCauses> getFailureCauses(
+		@Nullable @QueryValue String requestedLibraryCode,
+		@Nullable @QueryValue String requestedAgencyCodes,
+		@Nullable @QueryValue Instant startDate,
+		@Nullable @QueryValue Instant endDate,
+		Authentication authentication) {
+
+		return statsScopeGuard.resolve(authentication, requestedLibraryCode, requestedAgencyCodes)
+			.flatMap(scope -> failureCauseInsights.causes(scope.libraryCode(), scope.agencyCodes(), startDate, endDate));
 	}
 
 	@Secured({CONSORTIUM_ADMIN, LIBRARY_ADMIN, ADMINISTRATOR})

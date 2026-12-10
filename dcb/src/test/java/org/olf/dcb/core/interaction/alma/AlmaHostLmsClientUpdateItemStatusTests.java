@@ -133,6 +133,25 @@ class AlmaHostLmsClientUpdateItemStatusTests {
 		verifyNoInteractions(almaApi);
 	}
 
+	// The second run of the in-transit step: see RepeatableStepsArchitectureTests
+	@Test
+	void shouldNotScanInAgainAnItemAlreadyInTransit() {
+		final var almaItem = AlmaItem.builder()
+			.itemData(AlmaItemData.builder()
+				.pid("item-id")
+				.library(CodeValuePair.builder().value("MAIN").build())
+				.process_type(CodeValuePair.builder().value("TRANSIT").build())
+				.build())
+			.build();
+
+		when(almaApi.retrieveItem("bib-id", "holding-id", "item-id")).thenReturn(Mono.just(almaItem));
+
+		final var result = PublisherUtils.singleValueFrom(sut.updateItemStatus(hostLmsItem(), CanonicalItemState.TRANSIT));
+
+		assertThat(result, is("OK"));
+		verify(almaApi, never()).scanIn(any());
+	}
+
 	private AlmaItem itemAt(String library) {
 		final var almaItem = AlmaItem.builder()
 			.itemData(AlmaItemData.builder()

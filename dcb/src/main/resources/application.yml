@@ -111,7 +111,9 @@ endpoints:
 
 info:
   harvest:
-    interval: ${dcb.ingest.interval:1h}
+    interval: ${dcb.harvest.interval:2m}
+  ingest:
+    interval: ${dcb.ingest.interval:2m}
   tracking:
     interval: ${dcb.tracking.interval:5m}
   env:
@@ -273,6 +275,16 @@ dcb:
     per-caller-per-minute: 10
     per-host-lms-per-minute: 30
     timeout: 10s
+
+  # A patron signing in by barcode or unique id and name (the +NAME auth profiles, Sierra and Koha).
+  # PREFIX: the name typed starts a name on record. WHOLE_SURNAME: it is the whole surname,
+  # letters only. Each accepted name is counted in dcb.patron.auth.name_match by
+  # result=whole|prefix_only. Fewer than two letters never signs a patron in.
+  # koha-accepts-first-name: under PREFIX, true lets a Koha patron type the start of their
+  # first name as well as of their surname. WHOLE_SURNAME ignores it.
+  patron-auth:
+    name-match: WHOLE_SURNAME
+    koha-accepts-first-name: false
 
   # discovery: off unless dcb.discovery.enabled is true. Settings and defaults: DiscoveryConfig.
   # How an image gets in, for each store: docs/branding.md.

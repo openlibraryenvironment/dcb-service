@@ -66,6 +66,15 @@ public class MockKohaFixture {
 	private final MockServer mockServer;
 	private final String host;
 
+	/**
+	 * An empty list for any holds query a test has not mocked, as Koha answers for a record with no holds:
+	 * DCB looks for its own hold before placing one. Below every other expectation, so a test's own wins.
+	 */
+	public void mockNoHoldsUnlessMocked() {
+		client.when(commonRequests.get(HOLDS_PATH), Times.unlimited(), TimeToLive.unlimited(), -10)
+			.respond(okJson(List.of()));
+	}
+
 	public MockKohaFixture(MockServerClient mockServerClient, String host) {
 		this.client = mockServerClient;
 		this.host = host;

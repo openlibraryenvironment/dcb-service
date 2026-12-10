@@ -22,6 +22,8 @@ public class NotificationEndpointDefinition {
 
     private final String name; // bound from property key like `myapp.webhooks.slack`
 
+    // A webhook URL is a credential: whoever holds it can post to the channel
+    @ToString.Exclude
     private String url;
     private String profile = "slack"; // default
 

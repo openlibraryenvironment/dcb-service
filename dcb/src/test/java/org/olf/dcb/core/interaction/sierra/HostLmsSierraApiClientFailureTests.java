@@ -15,11 +15,11 @@ class HostLmsSierraApiClientFailureTests {
 	void identifiesReadTimeoutsForRetryReporting() {
 		final var failure = HostLmsSierraApiClient.requestFailureProblem(
 			ReadTimeoutException.TIMEOUT_EXCEPTION,
-			HttpRequest.POST("/iii/sierra-api/v6/token", ""), "JEFFERSON_COUNTY");
+			HttpRequest.POST("/iii/sierra-api/v6/token", ""), "EXAMPLE_SIERRA", null);
 
 		assertThat(failure, instanceOf(SierraReadTimeoutProblem.class));
 		final var timeout = (SierraReadTimeoutProblem) failure;
-		assertThat(timeout.getHostLmsCode(), is("JEFFERSON_COUNTY"));
+		assertThat(timeout.getHostLmsCode(), is("EXAMPLE_SIERRA"));
 		assertThat(timeout.getRequestMethod(), is("POST"));
 		assertThat(timeout.getRequestPath(), is("/iii/sierra-api/v6/token"));
 	}
@@ -28,7 +28,7 @@ class HostLmsSierraApiClientFailureTests {
 	void keepsOtherRequestFailuresOnTheExistingErrorPath() {
 		final var failure = HostLmsSierraApiClient.requestFailureProblem(
 			new IllegalStateException("connection closed"),
-			HttpRequest.GET("/iii/sierra-api/v6/items"), "JEFFERSON_COUNTY");
+			HttpRequest.GET("/iii/sierra-api/v6/items"), "EXAMPLE_SIERRA", null);
 
 		assertThat(failure, instanceOf(UnexpectedHttpResponseProblem.class));
 	}

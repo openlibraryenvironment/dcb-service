@@ -1,18 +1,26 @@
 package org.olf.dcb.request.workflow;
 
 import java.net.URI;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.PatronRequest.Status;
+import org.olf.dcb.core.model.PatronRequestAudit;
+import org.olf.dcb.request.fulfilment.CleanupStep;
 import org.olf.dcb.request.fulfilment.PatronRequestService;
+import org.olf.dcb.storage.PatronRequestAuditRepository;
+import org.olf.dcb.storage.PatronRequestRepository;
 import org.zalando.problem.Problem;
 import org.zalando.problem.ThrowableProblem;
 
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -35,26 +43,59 @@ public class ManualCleanupService {
 	private final PatronRequestService patronRequestService;
 	private final PatronRequestWorkflowService workflowService;
 	private final CleanupPatronRequestTransition cleanupTransition;
+	private final PatronRequestAuditRepository patronRequestAuditRepository;
+	private final PatronRequestRepository patronRequestRepository;
 
 	public ManualCleanupService(PatronRequestService patronRequestService,
 		PatronRequestWorkflowService workflowService,
-		CleanupPatronRequestTransition cleanupTransition) {
+		CleanupPatronRequestTransition cleanupTransition,
+		PatronRequestAuditRepository patronRequestAuditRepository,
+		PatronRequestRepository patronRequestRepository) {
 
 		this.patronRequestService = patronRequestService;
 		this.workflowService = workflowService;
 		this.cleanupTransition = cleanupTransition;
+		this.patronRequestAuditRepository = patronRequestAuditRepository;
+		this.patronRequestRepository = patronRequestRepository;
 	}
 
-	public Mono<UUID> cleanup(UUID patronRequestId, boolean override) {
-		return patronRequestService.findById(patronRequestId)
-			.switchIfEmpty(Mono.error(() -> problem(org.zalando.problem.Status.NOT_FOUND,
-				"No such patron request", "No patron request has this id.", patronRequestId)))
-			.map(patronRequest -> ensureCleanupPermitted(patronRequest, override))
-			.map(this::ensureCleanupApplies)
-			.flatMap(patronRequest -> workflowService.progressUsing(patronRequest, cleanupTransition))
-			.then(Mono.defer(() -> patronRequestService.findById(patronRequestId)))
-			.map(ManualCleanupService::ensureCleanedUp)
-			.map(PatronRequest::getId);
+	/**
+	 * Cleanup runs to its end before this answers, so the steps are those this cleanup recorded in
+	 * the request's audit.
+	 */
+	public Mono<CleanupResult> cleanup(UUID patronRequestId, boolean override) {
+		return Mono.defer(() -> {
+			// Postgres keeps audit dates to the microsecond
+			final var started = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+			return patronRequestService.findById(patronRequestId)
+				.switchIfEmpty(Mono.error(() -> problem(org.zalando.problem.Status.NOT_FOUND,
+					"No such patron request", "No patron request has this id.", patronRequestId)))
+				.map(patronRequest -> ensureCleanupPermitted(patronRequest, override))
+				.map(this::ensureCleanupApplies)
+				.flatMap(patronRequest -> workflowService.progressUsing(patronRequest, cleanupTransition))
+				.then(Mono.defer(() -> patronRequestService.findById(patronRequestId)))
+				.map(ManualCleanupService::ensureCleanedUp)
+				.flatMap(patronRequest -> stepsRecordedSince(patronRequest, started)
+					.map(steps -> CleanupResult.of(patronRequest.getId(), patronRequest.getStatus(), steps)))
+				.flatMap(this::clearAttentionWhenComplete);
+		});
+	}
+
+	// A request cleaned up with nothing left behind no longer needs anyone; one that may have left a record still does
+	private Mono<CleanupResult> clearAttentionWhenComplete(CleanupResult result) {
+		return result.complete()
+			? Mono.from(patronRequestRepository.updateNeedsAttention(result.id(), false)).thenReturn(result)
+			: Mono.just(result);
+	}
+
+	// Bounded by the audit entries one cleanup writes: a hold for each of a handful of lenders, three steps for each of two libraries, and a few more
+	private Mono<List<CleanupStep>> stepsRecordedSince(PatronRequest patronRequest, Instant started) {
+		return Flux.from(patronRequestAuditRepository
+				.findAllByPatronRequestAndAuditDateGreaterThanEqualsOrderByAuditDate(patronRequest, started))
+			.map(PatronRequestAudit::getAuditData)
+			.mapNotNull(data -> CleanupStep.fromAuditData(data).orElse(null))
+			.collectList();
 	}
 
 	public static PatronRequest ensureCleanupPermitted(PatronRequest patronRequest, boolean override) {
