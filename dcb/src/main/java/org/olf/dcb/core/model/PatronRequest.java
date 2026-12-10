@@ -348,7 +348,6 @@ public Status getNextExpectedStatus(String activeWorkflow) {
 	@Nullable
 	private String localBibId;
 
-	@ToString.Include
 	@Nullable
 	private String description;
 

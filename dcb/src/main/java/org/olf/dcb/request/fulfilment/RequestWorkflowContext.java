@@ -1,6 +1,7 @@
 package org.olf.dcb.request.fulfilment;
 
 import io.micronaut.serde.annotation.Serdeable;
+import lombok.ToString;
 import lombok.Data;
 import lombok.experimental.Accessors;
 import org.olf.dcb.core.error.DcbError;
@@ -70,6 +71,7 @@ public class RequestWorkflowContext {
 	PatronRequest.Status patronRequestStateOnEntry;
 
 	// Provide a list of strings that workflow actions can use to propagate messages to the audit log
+	@ToString.Exclude
 	List<String> workflowMessages = new ArrayList<String>();
 
 	public String generateTransactionNote() {

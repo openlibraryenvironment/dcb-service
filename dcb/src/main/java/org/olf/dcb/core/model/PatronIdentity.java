@@ -66,7 +66,6 @@ public class PatronIdentity {
 	@Relation(value = Relation.Kind.MANY_TO_ONE)
 	private DataHostLms hostLms;
 
-	@ToString.Include
 	@NotNull
 	@NonNull
 	private String localId;
@@ -76,7 +75,6 @@ public class PatronIdentity {
 	@NonNull
 	private Boolean homeIdentity;
 
-	@ToString.Include
 	@Nullable
 	private String localBarcode;
 
