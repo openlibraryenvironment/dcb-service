@@ -37,7 +37,7 @@ import reactor.test.StepVerifier;
 
 class NcipSupplierReturnExpectedNotifierTests {
 	private final NcipSchemaValidator validator = new NcipSchemaValidator(
-		NcipSchemaPath.schemaPath());
+		NcipSchemaPath.schemaUrl());
 
 	@Test
 	void sendsValidCorrelatedItemShippedToNcipSupplier() {

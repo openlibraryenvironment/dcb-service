@@ -13,15 +13,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.olf.dcb.core.interaction.ncip.NcipProtocol;
+import org.olf.dcb.core.interaction.ncip.NcipSchemaPath;
 import org.olf.dcb.core.interaction.ncip.NcipSchemaValidator;
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.model.DataHostLms;
@@ -40,7 +38,7 @@ import org.olf.dcb.request.resolution.SharedIndexService;
 import reactor.core.publisher.Mono;
 
 class NcipSupplyingRequestStrategyTests {
-	private final NcipSchemaValidator validator = new NcipSchemaValidator(schemaPath());
+	private final NcipSchemaValidator validator = new NcipSchemaValidator(NcipSchemaPath.schemaUrl());
 
 	@Test
 	void sendsRequestItemAndReturnsCanonicalEvidence() {
@@ -146,25 +144,6 @@ class NcipSupplyingRequestStrategyTests {
 			containsString("without item barcode"));
 	}
 
-	private static Path schemaPath() {
-		final var workingDirectory = Paths.get("").toAbsolutePath();
-		final var repositorySchema = workingDirectory.resolve(
-			"src/xsd/ncip_v2_02.xsd");
-
-		if (Files.exists(repositorySchema)) {
-			return repositorySchema;
-		}
-
-		final var moduleSchema = workingDirectory.resolve(
-			"../src/xsd/ncip_v2_02.xsd").normalize();
-
-		if (Files.exists(moduleSchema)) {
-			return moduleSchema;
-		}
-
-		throw new IllegalStateException(
-			"Could not find NCIP schema from " + workingDirectory);
-	}
 
 	private static HostLmsService hostLmsService() {
 		final var hostLmsService = mock(HostLmsService.class);

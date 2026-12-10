@@ -5,9 +5,20 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.RecordComponent;
+import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.olf.dcb.indexing.SharedIndexDocumentFixture;
@@ -86,5 +97,71 @@ class ElasticsearchIndexDocumentSerializationTests {
 				"name", ClusterRecordIndexDoc.class.getName(),
 				"allPublicMethods", true)));
 		}
+	}
+
+	@Test
+	void shouldRetainNativeReflectionForEveryDocumentTypeTheGettersReach() throws Exception {
+		final Map<String, Map<String, Object>> registered;
+		try (var input = getClass().getResourceAsStream(
+			"/META-INF/native-image/org.olf.dcb/dcb/reflect-config.json")) {
+			final List<Map<String, Object>> entries = JSON.readValue(
+				new String(input.readAllBytes(), StandardCharsets.UTF_8),
+				new TypeReference<>() { });
+			registered = entries.stream().collect(Collectors.toMap(
+				entry -> (String) entry.get("name"), Function.identity(), (first, second) -> first));
+		}
+
+		final List<String> unregistered = documentTypesReachableFrom(ClusterRecordIndexDoc.class)
+			.stream()
+			.filter(type -> !isRegisteredForSerialisation(type, registered.get(type.getName())))
+			.map(Class::getName)
+			.toList();
+
+		assertThat("document types missing from reflect-config.json", unregistered, is(List.of()));
+	}
+
+	// A record is written from its components; a class from its public getters
+	private static boolean isRegisteredForSerialisation(Class<?> type, Map<String, Object> entry) {
+		if (entry == null) {
+			return false;
+		}
+
+		return type.isRecord()
+			? Boolean.TRUE.equals(entry.get("allDeclaredConstructors"))
+				&& Boolean.TRUE.equals(entry.get("allDeclaredMethods"))
+			: Boolean.TRUE.equals(entry.get("allPublicMethods"));
+	}
+
+	private static Set<Class<?>> documentTypesReachableFrom(Class<?> root) {
+		final Set<Class<?>> found = new LinkedHashSet<>();
+		final Deque<Type> pending = new ArrayDeque<>(List.of(root));
+
+		while (!pending.isEmpty()) {
+			final Type next = pending.pop();
+
+			if (next instanceof ParameterizedType parameterized) {
+				pending.addAll(List.of(parameterized.getActualTypeArguments()));
+			}
+			else if (next instanceof Class<?> type
+				&& type.getPackageName().equals(ClusterRecordIndexDoc.class.getPackageName())
+				&& found.add(type)) {
+
+				if (type.isRecord()) {
+					for (RecordComponent component : type.getRecordComponents()) {
+						pending.push(component.getGenericType());
+					}
+				}
+				else {
+					for (Method method : type.getMethods()) {
+						if (method.getParameterCount() == 0 && !Modifier.isStatic(method.getModifiers())
+							&& method.getDeclaringClass() == type) {
+							pending.push(method.getGenericReturnType());
+						}
+					}
+				}
+			}
+		}
+
+		return found;
 	}
 }

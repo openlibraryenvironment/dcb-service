@@ -7,5 +7,8 @@
 	    {"pattern":".*hazelcast-config-.*\\.json"},
 	    {"pattern":".*QueryParserMessages.*"}
     ]
-  }
+  },
+  "bundles" : [
+    {"name":"org.apache.lucene.queryparser.flexible.core.messages.QueryParserMessages"}
+  ]
 }

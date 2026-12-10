@@ -59,7 +59,7 @@ import reactor.core.publisher.Mono;
 @DcbTest
 class NcipSupplierReturnFinalisationComponentTests {
 	private final NcipSchemaValidator validator = new NcipSchemaValidator(
-		NcipSchemaPath.schemaPath());
+		NcipSchemaPath.schemaUrl());
 	@Inject
 	private PatronRequestRepository patronRequestRepository;
 	@Inject
