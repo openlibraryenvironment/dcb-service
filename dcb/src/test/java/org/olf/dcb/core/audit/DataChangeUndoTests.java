@@ -200,6 +200,97 @@ class DataChangeUndoTests {
 	}
 
 	@Test
+	void aLocationWhoseAgencyIsGoneIsNotRestored() {
+		final var agency = newAgency();
+		final var location = UUID.randomUUID();
+		sql.run(Map.of(), "insert into location (id, code, name, agency_fk) values ('%s', 'UNDO-%s', 'Branch', '%s')"
+			.formatted(location, location.toString().substring(0, 8), agency));
+		sql.run(EDITOR, "delete from location where id = '%s'".formatted(location));
+		sql.run(EDITOR, "delete from agency where id = '%s'".formatted(agency));
+
+		final var check = check(entry(location, "DELETE"));
+
+		assertThat(check.get("possible"), is(false));
+		assertThat((String) check.get("reason"), containsString("agency no longer exists"));
+	}
+
+	@Test
+	void aLocationWhoseLibrarySystemIsGoneIsNotRestored() {
+		final var hostLms = newHostLms();
+		final var location = UUID.randomUUID();
+		sql.run(Map.of(), "insert into location (id, code, name, host_system_id) values ('%s', 'UNDO-%s', 'Branch', '%s')"
+			.formatted(location, location.toString().substring(0, 8), hostLms));
+		sql.run(EDITOR, "update location set host_system_id = null where id = '%s'".formatted(location));
+		sql.run(EDITOR, "delete from host_lms where id = '%s'".formatted(hostLms));
+
+		final var check = check(entry(location, "UPDATE"));
+
+		assertThat(check.get("possible"), is(false));
+		assertThat((String) check.get("reason"), containsString("library system no longer exists"));
+	}
+
+	@Test
+	void aMappingWhoseLibrarySystemIsGoneIsNotRestored() {
+		final var hostLms = newHostLms();
+		final var code = sql.column("select code from host_lms where id = $1", String.class, hostLms).get(0);
+		final var mapping = UUID.randomUUID();
+		sql.run(Map.of(), mapping(mapping, "GONE").replace("'UNDO'", "'%s'".formatted(code)));
+		sql.run(EDITOR, "delete from reference_value_mapping where id = '%s'".formatted(mapping));
+		sql.run(EDITOR, "delete from host_lms where id = '%s'".formatted(hostLms));
+
+		final var check = check(entry(mapping, "DELETE"));
+
+		assertThat(check.get("possible"), is(false));
+		assertThat((String) check.get("reason"), containsString("library system no longer exists"));
+	}
+
+	@Test
+	void aMappingInAContextThatIsNoLibrarySystemIsStillRestored() {
+		final var mapping = UUID.randomUUID();
+		sql.run(Map.of(), mapping(mapping, "KEPT"));
+		sql.run(EDITOR, "delete from reference_value_mapping where id = '%s'".formatted(mapping));
+
+		assertThat(check(entry(mapping, "DELETE")).get("possible"), is(true));
+	}
+
+	@Test
+	void aMappingToAnAgencyThatIsGoneIsNotRestored() {
+		final var agency = newAgency();
+		final var agencyCode = sql.column("select code from agency where id = $1", String.class, agency).get(0);
+		final var mapping = UUID.randomUUID();
+		sql.run(Map.of(), """
+			insert into reference_value_mapping (id, from_context, from_category, from_value, to_context, to_category, to_value, deleted)
+			values ('%s', 'UNDO', 'Location', 'BR1', 'DCB', 'AGENCY', '%s', false)""".formatted(mapping, agencyCode));
+		sql.run(EDITOR, "update reference_value_mapping set deleted = true where id = '%s'".formatted(mapping));
+		sql.run(EDITOR, "delete from agency where id = '%s'".formatted(agency));
+
+		final var check = check(entry(mapping, "UPDATE"));
+
+		assertThat(check.get("possible"), is(false));
+		assertThat((String) check.get("reason"), containsString("agency no longer exists"));
+	}
+
+	@Test
+	void anAnnouncementWhoseLibraryIsGoneIsNotRestored() {
+		final var library = UUID.randomUUID();
+		final var announcement = UUID.randomUUID();
+		sql.run(Map.of(), """
+			insert into library (id, agency_code, full_name, abbreviated_name, short_name)
+			values ('%s', 'UNDO', 'Westbrook University Library', 'Westbrook', 'WBU')""".formatted(library));
+		sql.run(Map.of(), """
+			insert into announcement (id, scope_type, scope_id, headline, body, starts_at, expires_at)
+			values ('%s', 'LIBRARY', '%s', 'Closed', 'Closed for the holiday', now(), now() + interval '1 day')"""
+			.formatted(announcement, library));
+		sql.run(EDITOR, "delete from announcement where id = '%s'".formatted(announcement));
+		sql.run(EDITOR, "delete from library where id = '%s'".formatted(library));
+
+		final var check = check(entry(announcement, "DELETE"));
+
+		assertThat(check.get("possible"), is(false));
+		assertThat((String) check.get("reason"), containsString("library no longer exists"));
+	}
+
+	@Test
 	void aChangeOlderThanTheWindowIsNotOffered() {
 		final var person = newPerson();
 		sql.run(EDITOR, "update person set first_name = 'Mistaken' where id = '%s'".formatted(person));
@@ -259,6 +350,22 @@ class DataChangeUndoTests {
 			insert into person (id, first_name, last_name, email, is_primary_contact)
 			values ('%s', 'First', 'Last', 'person@example.org', false)""".formatted(person));
 		return person;
+	}
+
+	private UUID newAgency() {
+		final var agency = UUID.randomUUID();
+		sql.run(Map.of(), "insert into agency (id, code, name) values ('%s', 'UNDO-%s', 'Agency')"
+			.formatted(agency, agency.toString().substring(0, 8)));
+		return agency;
+	}
+
+	private UUID newHostLms() {
+		final var hostLms = UUID.randomUUID();
+		sql.run(Map.of(), """
+			insert into host_lms (id, code, name, lms_client_class, client_config)
+			values ('%s', '%s', 'Northfield Sierra', 'org.olf.dcb.core.interaction.sierra.SierraLmsClient', '{}')
+			""".formatted(hostLms, "U" + hostLms.toString().substring(0, 8)));
+		return hostLms;
 	}
 
 	private static String mapping(UUID id, String value) {

@@ -229,6 +229,8 @@ declare
 	entry data_change_log;
 	audited regclass;
 	current_row jsonb;
+	restored jsonb;
+	mapping_context text;
 	changed_column text;
 	columns text;
 begin
@@ -247,6 +249,50 @@ begin
 	end if;
 
 	execute format('select to_jsonb(t) from %s t where id = $1', audited) into current_row using entry.entity_id;
+
+	-- The record as the undo would leave it. None of the references below is a foreign key, so
+	-- nothing else refuses a restore that would point at a record since deleted.
+	restored := case entry.action_info
+		when 'UPDATE' then current_row || (entry.changes -> 'old_values')
+		when 'DELETE' then entry.changes
+	end;
+
+	if restored is not null and not coalesce((restored ->> 'deleted')::boolean, false) then
+		if entry.entity_type = 'location' then
+			if restored ->> 'agency_fk' is not null
+				and not exists (select 1 from agency where id = (restored ->> 'agency_fk')::uuid) then
+				raise exception 'undo refused: its agency no longer exists';
+			end if;
+			if restored ->> 'host_system_id' is not null
+				and not exists (select 1 from host_lms where id = (restored ->> 'host_system_id')::uuid) then
+				raise exception 'undo refused: its library system no longer exists';
+			end if;
+
+		elsif entry.entity_type in ('reference_value_mapping', 'numeric_range_mapping') then
+			if restored ->> 'to_category' = 'AGENCY'
+				and not exists (select 1 from agency where code = restored ->> 'to_value') then
+				raise exception 'undo refused: its agency no longer exists';
+			end if;
+
+			-- A context is a Host LMS code, DCB or a shared context, so only a code the log shows was a
+			-- deleted Host LMS's is refused. The log is read only for a context no Host LMS has now.
+			for mapping_context in select value from jsonb_each_text(restored)
+				where key in ('from_context', 'to_context', 'context', 'target_context') loop
+				continue when mapping_context is null or mapping_context = 'DCB';
+				continue when exists (select 1 from host_lms where code = mapping_context);
+
+				if exists (select 1 from data_change_log
+					where entity_type = 'host_lms' and action_info = 'DELETE' and changes ->> 'code' = mapping_context) then
+					raise exception 'undo refused: its library system no longer exists';
+				end if;
+			end loop;
+
+		elsif entry.entity_type = 'announcement' and restored ->> 'scope_type' = 'LIBRARY' then
+			if not exists (select 1 from library where id = (restored ->> 'scope_id')::uuid) then
+				raise exception 'undo refused: its library no longer exists';
+			end if;
+		end if;
+	end if;
 
 	if entry.action_info = 'UPDATE' then
 		if current_row is null then
