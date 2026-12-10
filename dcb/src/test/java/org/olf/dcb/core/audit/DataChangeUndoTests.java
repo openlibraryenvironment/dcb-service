@@ -48,6 +48,8 @@ class DataChangeUndoTests implements TestPropertyProvider {
 	R2dbcOperations operations;
 	@Inject
 	AuditedWrites auditedWrites;
+	@Inject
+	DataChangeUndoService undoService;
 
 	// A test of two transactions meeting holds one connection for each, and one more to watch them
 	@Override
@@ -176,6 +178,32 @@ class DataChangeUndoTests implements TestPropertyProvider {
 
 		assertThat(check(entry(person, "UPDATE")).get("possible"), is(true));
 		assertThat(firstName(person), is("Mistaken"));
+	}
+
+	@Test
+	void aCheckCancelledPartWayChangesNothing() throws Exception {
+		final var previous = UUID.randomUUID();
+		final var imported = UUID.randomUUID();
+		sql.run(Map.of(), mapping(previous, "OLD"));
+		sql.run(EDITOR,
+			"update reference_value_mapping set deleted = true where id = '%s'".formatted(previous),
+			mapping(imported, "NEW"));
+
+		// Undone newest first: the new mapping is removed, then the trial waits on the previous one
+		final var release = Sinks.<Boolean>one();
+		final var holder = holdingRow("select id from reference_value_mapping where id = $1 for update", previous, release);
+
+		try {
+			final var trial = undoService.check(entry(imported, "INSERT"), AuditContext.system("test")).subscribe();
+			await().atMost(20, SECONDS).until(this::undoIsWaitingForALock);
+			trial.dispose();
+		} finally {
+			release.tryEmitValue(true);
+		}
+		holder.get(20, SECONDS);
+
+		await().atMost(20, SECONDS).until(() -> !undoIsInATransaction());
+		assertThat(deleted(imported), is(false));
 	}
 
 	@Test
@@ -410,6 +438,13 @@ class DataChangeUndoTests implements TestPropertyProvider {
 		return sql.column("""
 			select count(*) from pg_stat_activity
 			where wait_event_type = 'Lock' and query like '%data_change_undo_apply%'""", Long.class).get(0) > 0;
+	}
+
+	private boolean undoIsInATransaction() {
+		return sql.column("""
+			select count(*) from pg_stat_activity
+			where state <> 'idle' and query like '%data_change_undo_apply%' and pid <> pg_backend_pid()""", Long.class)
+			.get(0) > 0;
 	}
 
 	private UUID newAgency() {

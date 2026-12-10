@@ -88,10 +88,13 @@ public class DataChangeUndoService {
 	public Mono<Check> check(UUID entryId, AuditContext context) {
 		return plan(entryId)
 			.flatMap(entries -> auditedWrites.undoing(context, entries.get(0).operation(),
-					status -> apply(status.getConnection(), entries).then(Mono.<Check>error(new TrialSucceeded(entries.size()))))
-				.next()
-				.onErrorResume(TrialSucceeded.class, trial ->
-					Mono.just(new Check(true, null, trial.entries, entries.get(0).logged().plus(WINDOW)))))
+					status -> {
+						// A cancelled transaction here commits, so the trial rolls back however it ends
+						status.setRollbackOnly();
+						return apply(status.getConnection(), entries).thenReturn(entries.size());
+					})
+				.reduce((earlier, later) -> later)
+				.map(count -> new Check(true, null, count, entries.get(0).logged().plus(WINDOW))))
 			.onErrorResume(Refused.class, refused -> Mono.just(new Check(false, refused.getMessage(), 0, null)));
 	}
 
@@ -237,15 +240,6 @@ public class DataChangeUndoService {
 	public static final class Refused extends RuntimeException {
 		Refused(String message) {
 			super(message, null, false, false);
-		}
-	}
-
-	private static final class TrialSucceeded extends RuntimeException {
-		private final int entries;
-
-		TrialSucceeded(int entries) {
-			super(null, null, false, false);
-			this.entries = entries;
 		}
 	}
 }
