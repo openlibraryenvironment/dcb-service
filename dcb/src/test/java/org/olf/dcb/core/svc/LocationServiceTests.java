@@ -22,6 +22,7 @@ import org.olf.dcb.core.model.Location;
 import org.olf.dcb.core.model.LocationCreationSource;
 import org.olf.dcb.core.model.Workflow;
 import org.olf.dcb.storage.LocationRepository;
+import org.olf.dcb.test.PassThroughAuditedWrites;
 
 import reactor.core.publisher.Mono;
 
@@ -45,7 +46,7 @@ class LocationServiceTests {
 	@BeforeEach
 	void beforeEach() {
 		locationRepository = mock(LocationRepository.class);
-		locationService = new LocationService(locationRepository);
+		locationService = new LocationService(locationRepository, new PassThroughAuditedWrites());
 
 		when(locationRepository.findOneByHostSystemAndCode(any(), any()))
 			.thenReturn(Mono.empty());

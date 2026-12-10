@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.branding.BrandingValidator;
 import org.olf.dcb.core.model.Announcement;
 import org.olf.dcb.storage.AnnouncementRepository;
@@ -38,13 +39,16 @@ public class UpdateAnnouncementDataFetcher implements DataFetcher<CompletableFut
 	private final AnnouncementRepository announcements;
 	private final AnnouncementAuthorisation authorisation;
 	private final BrandingValidator brandingValidator;
+	private final AuditedWrites auditedWrites;
 
 	public UpdateAnnouncementDataFetcher(AnnouncementRepository announcements,
-		AnnouncementAuthorisation authorisation, BrandingValidator brandingValidator) {
+		AnnouncementAuthorisation authorisation, BrandingValidator brandingValidator,
+		AuditedWrites auditedWrites) {
 
 		this.announcements = announcements;
 		this.authorisation = authorisation;
 		this.brandingValidator = brandingValidator;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -60,7 +64,7 @@ public class UpdateAnnouncementDataFetcher implements DataFetcher<CompletableFut
 
 		final var id = UUID.fromString(AnnouncementInputs.required(input, "id", 64));
 
-		return Mono.from(announcements.findById(id))
+		return auditedWrites.run(CreateAnnouncementDataFetcher.audit(env), () -> Mono.from(announcements.findById(id))
 			.switchIfEmpty(Mono.error(new HttpStatusException(HttpStatus.NOT_FOUND,
 				"No announcement with id " + id)))
 			.flatMap(existing -> authorisation
@@ -68,9 +72,9 @@ public class UpdateAnnouncementDataFetcher implements DataFetcher<CompletableFut
 				.thenReturn(existing))
 			.map(existing -> applyTo(existing, input, userString, brandingValidator))
 			.flatMap(updated -> Mono.from(announcements.update(updated)))
-			.cast(Announcement.class)
+			.cast(Announcement.class))
 			.doOnSuccess(saved -> log.info("Announcement at {} scope edited by {}",
-				saved.getScopeType(), userString))
+				saved.getScopeType(), GraphQLRoles.loggedName(env)))
 			.toFuture();
 	}
 

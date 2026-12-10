@@ -16,6 +16,8 @@ import java.util.Optional;
 import io.micronaut.management.endpoint.info.*;
 
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.core.model.Grant;
 import org.olf.dcb.core.model.StatusCode;
@@ -66,11 +68,13 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 	private final AppConfig appConfig;
 	private final PollingConfig pollingConfig;
 	private final AlarmsService alarmsService;
+	private final AuditedWrites auditedWrites;
 
 	@Value("${dcb.env.code:UNKNOWN}")
 	String envCode;
 
 	private static final String REACTOR_DEBUG_VAR = "REACTOR_DEBUG";
+	static final String CONFIGURATION_FILE = "configuration file";
 
 	public DCBStartupEventListener(Environment environment,
 		HostLmsRepository hostLmsRepository, StatusCodeRepository statusCodeRepository,
@@ -78,7 +82,8 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 		HazelcastInstance hazelcastInstance,
 		AppConfig appConfig,
 		PollingConfig pollingConfig,
-    AlarmsService alarmsService) {
+    AlarmsService alarmsService,
+		AuditedWrites auditedWrites) {
 
 		this.environment = environment;
 		this.statusCodeRepository = statusCodeRepository;
@@ -89,6 +94,7 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 		this.appConfig = appConfig;
 		this.pollingConfig = pollingConfig;
 		this.alarmsService = alarmsService;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -143,23 +149,34 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 		log.info("Exit onApplicationEvent");
 	}
 
-	private void saveConfigHostLms(ConfigHostLms hostLms) {
+	// Package-private for DCBStartupEventListenerSaveTests
+	void saveConfigHostLms(ConfigHostLms hostLms) {
 		log.debug("make sure {}/{}/{} exists in DB", hostLms.getId(), hostLms.getName(), hostLms);
 
-		final var db_representation = DataHostLms.builder()
-			.id(hostLms.getId())
-			.code(hostLms.getCode())
-			.name(hostLms.getName())
-			.lmsClientClass(tolerateNoType(hostLms.getType()))
-			.ingestSourceClass(tolerateNoType(hostLms.getIngestSourceType()))
-			.clientConfig(hostLms.getClientConfig())
-			.suppressionRulesetName(hostLms.getSuppressionRulesetName())
-			.itemSuppressionRulesetName(hostLms.getItemSuppressionRulesetName())
-			.build();
+		final var source = AuditContext.system(CONFIGURATION_FILE)
+			.because("Defined in the configuration file as hosts.%s".formatted(hostLms.getCode()), null, null);
 
-		// we don't want to proceed until this is done
-		hostLmsRepository.saveOrUpdate(db_representation).block();
-		log.debug("Save complete");
+		// Blocks so the Host LMS exists before startup goes on. A Host LMS that cannot be built or saved
+		// (one with no client settings cannot) leaves the database's copy and does not stop startup.
+		try {
+			final var db_representation = DataHostLms.builder()
+				.id(hostLms.getId())
+				.code(hostLms.getCode())
+				.name(hostLms.getName())
+				.lmsClientClass(tolerateNoType(hostLms.getType()))
+				.ingestSourceClass(tolerateNoType(hostLms.getIngestSourceType()))
+				.clientConfig(hostLms.getClientConfig())
+				.suppressionRulesetName(hostLms.getSuppressionRulesetName())
+				.itemSuppressionRulesetName(hostLms.getItemSuppressionRulesetName())
+				.build();
+
+			auditedWrites.run(source, () -> hostLmsRepository.saveOrUpdate(db_representation)).block();
+			log.debug("Save complete");
+		}
+		catch (RuntimeException error) {
+			log.error("Host LMS {} from the configuration file was not saved, so the database's copy stands: {}",
+				hostLms.getCode(), error.toString());
+		}
 	}
 
 	private static String tolerateNoType(Class<?> type) {

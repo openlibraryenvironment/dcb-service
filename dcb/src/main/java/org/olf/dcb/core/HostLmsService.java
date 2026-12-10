@@ -14,6 +14,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.interaction.HostLmsClient;
 import org.olf.dcb.core.model.BibRecord;
 import org.olf.dcb.core.model.DataHostLms;
@@ -77,6 +79,7 @@ public class HostLmsService implements IngestSourcesProvider {
 	private final JobCheckpointRepository jobCheckpointRepository;
 	
 	private final BibRepository bibRepository;
+	private final AuditedWrites auditedWrites;
 	
 	HostLmsService(
 		BibRecordService bibRecordService,
@@ -86,7 +89,8 @@ public class HostLmsService implements IngestSourcesProvider {
 		SourceRecordRepository sourceRecordRepository,
 		JobCheckpointRepository jobCheckpointRepository,
 		BibRepository bibRepository,
-		BeanProvider<SourceRecordService> sourceRecordServiceProvider
+		BeanProvider<SourceRecordService> sourceRecordServiceProvider,
+		AuditedWrites auditedWrites
 	) {
 		this.bibRecordService = bibRecordService;
 		this.context = context;
@@ -96,6 +100,7 @@ public class HostLmsService implements IngestSourcesProvider {
 		this.sourceRecordServiceProvider = sourceRecordServiceProvider;
 		this.jobCheckpointRepository = jobCheckpointRepository;
 		this.bibRepository = bibRepository;
+		this.auditedWrites = auditedWrites;
 	}
 	
 	private final Map<String, String> idToCodeCache = new ConcurrentHashMap<>();
@@ -241,7 +246,7 @@ public class HostLmsService implements IngestSourcesProvider {
 	}
 	
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
-	public Mono<UUID> deleteHostLmsData( @NonNull DataHostLms lms ) {
+	public Mono<UUID> deleteHostLmsData( @NonNull DataHostLms lms, AuditContext context ) {
 
 		final UUID id = lms.getId();
 
@@ -251,12 +256,13 @@ public class HostLmsService implements IngestSourcesProvider {
       cc.put("ingest",Boolean.FALSE);
     }
 
-		return Mono.from(hostLmsRepository.update(lms))
+		// Joins the transaction this method opens, so the whole removal is one audited operation
+		return auditedWrites.run(context, () -> Mono.from(hostLmsRepository.update(lms))
       .then( Mono.defer(() -> deleteAllHostLmsBibs( id )))
 			.then( Mono.defer(() -> deleteAllRawSourceRecords(id)) )
 			.then( Mono.defer(() -> deleteAllSourceRecords(id)) )
 			.then( Mono.defer(() -> Mono.from(hostLmsRepository.delete(id))) )
-			.thenReturn(id);
+			.thenReturn(id));
 		
 		// Need to fetch all bibs, soft delete them and then expunge the source records from the database.
 		

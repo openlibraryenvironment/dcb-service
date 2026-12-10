@@ -1,13 +1,13 @@
 package org.olf.dcb.graphql;
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import org.olf.dcb.core.api.exceptions.EntityCreationException;
 import org.olf.dcb.core.api.exceptions.MappingCreationException;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.ReferenceValueMapping;
 import org.olf.dcb.storage.ReferenceValueMappingRepository;
 import reactor.core.publisher.Mono;
@@ -21,14 +21,14 @@ import java.util.concurrent.CompletableFuture;
 @Slf4j
 public class CreateReferenceValueMappingDataFetcher implements DataFetcher<CompletableFuture<ReferenceValueMapping>> {
 	private final ReferenceValueMappingRepository referenceValueMappingRepository;
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 	private final MappingAccessService mappingAccessService;
 
 	public CreateReferenceValueMappingDataFetcher(ReferenceValueMappingRepository referenceValueMappingRepository,
-		R2dbcOperations r2dbcOperations, MappingAccessService mappingAccessService) {
+		AuditedWrites auditedWrites, MappingAccessService mappingAccessService) {
 
 		this.referenceValueMappingRepository = referenceValueMappingRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 		this.mappingAccessService = mappingAccessService;
 	}
 
@@ -152,7 +152,7 @@ public class CreateReferenceValueMappingDataFetcher implements DataFetcher<Compl
 
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("createReferenceValueMappingDataFetcher: Access denied for user {}: user does not have the required role to create a reference value mapping.", userString);
+			log.warn("createReferenceValueMappingDataFetcher: Access denied for user {}: user does not have the required role to create a reference value mapping.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 
@@ -185,8 +185,8 @@ public class CreateReferenceValueMappingDataFetcher implements DataFetcher<Compl
 		return mappingAccessService.assertMayEdit(env, rvm)
 			.doOnError(refusal -> log.warn(
 				"createReferenceValueMappingDataFetcher: refused creation of {}:{}:{} for user {}: {}",
-				fromContext, fromCategory, fromValue, userString, refusal.getMessage()))
-			.then(Mono.from(r2dbcOperations.withTransaction(status ->
+				fromContext, fromCategory, fromValue, GraphQLRoles.loggedName(env), refusal.getMessage()))
+			.then(Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				checkForDuplicateMapping(fromValue, fromContext, toContext, fromCategory, toCategory)
 					.then(Mono.from(referenceValueMappingRepository.saveOrUpdate(rvm)))))
 			).toFuture();

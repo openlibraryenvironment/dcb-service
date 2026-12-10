@@ -2,10 +2,10 @@ package org.olf.dcb.graphql;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Location;
 import org.olf.dcb.storage.LocationRepository;
 
@@ -25,14 +25,14 @@ public class UpdateLocationDataFetcher implements DataFetcher<CompletableFuture<
 
 	private final LocationRepository locationRepository;
 
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	private static Logger log = LoggerFactory.getLogger(DataFetchers.class);
 
 
-	public UpdateLocationDataFetcher(LocationRepository locationRepository, R2dbcOperations r2dbcOperations) {
+	public UpdateLocationDataFetcher(LocationRepository locationRepository, AuditedWrites auditedWrites) {
 		this.locationRepository = locationRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -69,10 +69,10 @@ public class UpdateLocationDataFetcher implements DataFetcher<CompletableFuture<
 
 		// Check if the user has the required role to edit location information
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("updateLocationDataFetcher: Access denied for user {}: user does not have the required role to update a location.", userString);
+			log.warn("updateLocationDataFetcher: Access denied for user {}: user does not have the required role to update a location.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
-		Mono<Location> transactionMono = Mono.from(r2dbcOperations.withTransaction(status ->
+		Mono<Location> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			Mono.from(locationRepository.findById(id))
 				.flatMap(location -> {
 					if (latitude != null) {

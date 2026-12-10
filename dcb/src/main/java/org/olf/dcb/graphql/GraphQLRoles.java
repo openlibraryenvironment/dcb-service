@@ -93,6 +93,20 @@ public final class GraphQLRoles {
 	 */
 	public static final Set<String> CONSORTIUM = Set.of(ADMINISTRATOR, CONSORTIUM_ADMIN);
 
+	/**
+	 * The context key holding the caller as log lines name them: Micronaut's authentication
+	 * name, as before the data change log. What the log and {@code last_edited_by} record is
+	 * {@code userName}, set from {@link org.olf.dcb.core.audit.ActorNameResolver}.
+	 */
+	public static final String LOGGED_NAME = "loggedUserName";
+
+	/** The caller as a log line names them. */
+	public static String loggedName(DataFetchingEnvironment env) {
+		return Optional.ofNullable(env.getGraphQlContext().get(LOGGED_NAME))
+			.map(Object::toString)
+			.orElse("User not detected");
+	}
+
 	private GraphQLRoles() {
 	}
 
@@ -108,12 +122,8 @@ public final class GraphQLRoles {
 			return;
 		}
 
-		final var user = Optional.ofNullable(env.getGraphQlContext().get("userName"))
-			.map(Object::toString)
-			.orElse("User not detected");
-
 		log.warn("{}: Access denied for user {} with roles {}: user does not have the required role to perform this action.",
-			fetcher, user, roles);
+			fetcher, loggedName(env), roles);
 
 		throw new HttpStatusException(HttpStatus.UNAUTHORIZED,
 			"Access denied: you do not have the required role to perform this action.");

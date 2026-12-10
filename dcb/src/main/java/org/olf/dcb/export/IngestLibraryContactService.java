@@ -2,6 +2,8 @@ package org.olf.dcb.export;
 
 import java.util.List;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.LibraryContact;
 import org.olf.dcb.export.model.IngestResult;
 import org.olf.dcb.export.model.ProcessingResult;
@@ -19,9 +21,15 @@ public class IngestLibraryContactService {
 
 	private final LibraryContactRepository libraryContactRepository;
 
+	private static final AuditContext INGEST = AuditContext.system("configuration ingest");
+
+	private final AuditedWrites auditedWrites;
+
 	public IngestLibraryContactService(
-			LibraryContactRepository libraryContactRepository
+			LibraryContactRepository libraryContactRepository,
+		AuditedWrites auditedWrites
 	) {
+		this.auditedWrites = auditedWrites;
 		this.libraryContactRepository = libraryContactRepository;
 	}
 
@@ -47,7 +55,7 @@ public class IngestLibraryContactService {
 		LibraryContact libraryContact,
 		ProcessingResult processingResult 
 	) {
-		return(Mono.from(libraryContactRepository.saveOrUpdate(libraryContact))
+		return(auditedWrites.run(INGEST, () -> Mono.from(libraryContactRepository.saveOrUpdate(libraryContact)))
 			.doOnSuccess(a -> {
 				processingResult.success(libraryContact.getId().toString(), libraryContact.getPerson().getId().toString());
 			})

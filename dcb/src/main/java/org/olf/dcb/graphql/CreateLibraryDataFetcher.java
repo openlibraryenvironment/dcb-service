@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import lombok.extern.slf4j.Slf4j;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.branding.BrandingValidator;
 import org.olf.dcb.core.model.Agency;
 import org.olf.dcb.core.model.DataAgency;
@@ -25,7 +26,6 @@ import org.olf.dcb.storage.*;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
@@ -41,7 +41,7 @@ public class CreateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 	private final RoleRepository roleRepository;
 	private final AgencyRepository agencyRepository;
 	private final HostLmsRepository hostLmsRepository;
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 	private final BrandingValidator brandingValidator;
 
 	public CreateLibraryDataFetcher(LibraryRepository libraryRepository,
@@ -50,7 +50,7 @@ public class CreateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 																	RoleRepository roleRepository,
 																	AgencyRepository agencyRepository,
 																	HostLmsRepository hostLmsRepository,
-																	R2dbcOperations r2dbcOperations,
+																	AuditedWrites auditedWrites,
 																	BrandingValidator brandingValidator) {
 		this.libraryRepository = libraryRepository;
 		this.brandingValidator = brandingValidator;
@@ -58,7 +58,7 @@ public class CreateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 		this.roleRepository = roleRepository;
 		this.agencyRepository = agencyRepository;
 		this.hostLmsRepository = hostLmsRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 		this.libraryContactRepository = libraryContactRepository;
 	}
 
@@ -79,7 +79,7 @@ public class CreateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 			.orElse("User not detected");
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("createLibraryDataFetcher: Access denied for user {}: user does not have the required role to create a library.", userString);
+			log.warn("createLibraryDataFetcher: Access denied for user {}: user does not have the required role to create a library.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to create a library.");
 		}
 
@@ -158,7 +158,7 @@ public class CreateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 		// If the agency does not exist
 		// When we rationalise this, that won't be needed.
 		// singleOrEmpty emits once the transaction completes, after its commit; Mono.from emitted before it
-		return Flux.from(r2dbcOperations.withTransaction(status ->
+		return Flux.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				// Get the Host LMS - fail if not present
 				Mono.from(hostLmsRepository.findByCode(hostLmsCode))
 					.switchIfEmpty(Mono.error(new HttpStatusException(HttpStatus.BAD_REQUEST, "Invalid Host LMS Code: " + hostLmsCode)))

@@ -8,6 +8,8 @@ import java.util.Map;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataAgency;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.core.model.Location;
@@ -28,10 +30,14 @@ import services.k_int.utils.UUIDUtils;
 @Singleton
 public class LocationService {
 
-	private final LocationRepository locationRepository;
+	private static final AuditContext DISCOVERY = AuditContext.system("availability location discovery");
 
-	public LocationService(LocationRepository locationRepository) {
+	private final LocationRepository locationRepository;
+	private final AuditedWrites auditedWrites;
+
+	public LocationService(LocationRepository locationRepository, AuditedWrites auditedWrites) {
 		this.locationRepository = locationRepository;
+		this.auditedWrites = auditedWrites;
 	}
 
 	public Mono<Location> findById(@NotNull @NonNull UUID id) {
@@ -216,6 +222,6 @@ public class LocationService {
 			location.setNeedsAttention(Boolean.TRUE);
 		}
 
-		return(Mono.from(locationRepository.save(location)));
+		return auditedWrites.run(DISCOVERY, () -> Mono.from(locationRepository.save(location)));
 	}
 }

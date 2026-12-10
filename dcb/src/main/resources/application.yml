@@ -261,6 +261,15 @@ dcb:
     # check is turned off by preflight-checks.duplicate-requests.enabled, not by an empty list.
     staff-client-ids: dcb-admin,dcb-admin-for-libraries
 
+  audit:
+    # The token claims that name a person in the data change log, in order: the first present
+    # wins, and with none the subject is recorded. Empty or absent means preferred_username. ActorNameResolver.
+    actor-name-claims:
+      - preferred_username
+      - email
+      - upn
+      - name
+
   insights:
     enabled: true
     collection-analysis:
@@ -310,6 +319,7 @@ dcb:
         - "0:0:0:0:0:0:0:1" # Allow localhost IP6
 
     # admin-ui: the DCB Admin access bar is off unless client-id is set; mode defaults to WARN. AdminUiAccessConfig.
+  # data-change-log.retention: no default, a consortium decision; unset, nothing is purged; under 30d, 30d is used. DataChangeLogRetentionConfig.
   shutdown:
     # Wait up to 60s on shutdown for ingest processes to end
     maxwait: 0

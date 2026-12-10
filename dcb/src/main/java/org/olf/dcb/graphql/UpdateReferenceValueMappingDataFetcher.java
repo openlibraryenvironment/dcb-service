@@ -2,11 +2,11 @@ package org.olf.dcb.graphql;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
 import org.olf.dcb.core.ConsortiumService;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.FunctionalSettingType;
 import org.olf.dcb.core.model.ReferenceValueMapping;
 
@@ -27,7 +27,7 @@ public class UpdateReferenceValueMappingDataFetcher implements DataFetcher<Compl
 
 	private final ReferenceValueMappingRepository referenceValueMappingRepository;
 
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	private final MappingAccessService mappingAccessService;
 
@@ -35,10 +35,10 @@ public class UpdateReferenceValueMappingDataFetcher implements DataFetcher<Compl
 
 
 	public UpdateReferenceValueMappingDataFetcher(ReferenceValueMappingRepository referenceValueMappingRepository,
-		R2dbcOperations r2dbcOperations, MappingAccessService mappingAccessService) {
+		AuditedWrites auditedWrites, MappingAccessService mappingAccessService) {
 
 		this.referenceValueMappingRepository = referenceValueMappingRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 		this.mappingAccessService = mappingAccessService;
 	}
 	@Override
@@ -63,7 +63,7 @@ public class UpdateReferenceValueMappingDataFetcher implements DataFetcher<Compl
 
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("updateReferenceValueMappingDataFetcher: Access denied for user {}: user does not have the required role to update a referenceValueMapping.", userString);
+			log.warn("updateReferenceValueMappingDataFetcher: Access denied for user {}: user does not have the required role to update a referenceValueMapping.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		// Entitlement is decided against the mapping being edited, not against the
@@ -76,8 +76,8 @@ public class UpdateReferenceValueMappingDataFetcher implements DataFetcher<Compl
 			.flatMap(existing -> mappingAccessService.assertMayEdit(env, existing)
 				.doOnError(refusal -> log.warn(
 					"updateReferenceValueMappingDataFetcher: refused edit of mapping {} for user {}: {}",
-					id, userString, refusal.getMessage()))
-				.then(Mono.from(r2dbcOperations.withTransaction(status ->
+					id, GraphQLRoles.loggedName(env), refusal.getMessage()))
+				.then(Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 					Mono.from(referenceValueMappingRepository.findById(id))
 						.flatMap(referenceValueMapping -> {
 							if (toValue != null) {

@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import lombok.extern.slf4j.Slf4j;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Person;
 import org.olf.dcb.core.model.LibraryContact;
 import org.olf.dcb.core.model.RoleName;
@@ -19,7 +20,6 @@ import org.olf.dcb.storage.PersonRepository;
 import org.olf.dcb.storage.RoleRepository;
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Mono;
 import services.k_int.utils.UUIDUtils;
@@ -36,16 +36,16 @@ public class CreateLibraryContactDataFetcher implements DataFetcher<CompletableF
 	private LibraryContactRepository libraryContactRepository;
 	private LibraryRepository libraryRepository;
 	private RoleRepository roleRepository;
-	private R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	public CreateLibraryContactDataFetcher(PersonRepository personRepository, LibraryContactRepository libraryContactRepository,
 																				 LibraryRepository libraryRepository, RoleRepository roleRepository,
-																				 R2dbcOperations r2dbcOperations) {
+																				 AuditedWrites auditedWrites) {
 		this.libraryContactRepository = libraryContactRepository;
 		this.libraryRepository = libraryRepository;
 		this.personRepository = personRepository;
 		this.roleRepository = roleRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -63,7 +63,7 @@ public class CreateLibraryContactDataFetcher implements DataFetcher<CompletableF
 		Collection<String> roles = env.getGraphQlContext().get("roles");
 		log.debug("createLibraryContactDataFetcher input: {}, libraryId: {}", input_map, libraryId);
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("createLibraryContactDataFetcher: Access denied for user {}: user does not have the required role to update a library contact.", userString);
+			log.warn("createLibraryContactDataFetcher: Access denied for user {}: user does not have the required role to update a library contact.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 
@@ -80,7 +80,7 @@ public class CreateLibraryContactDataFetcher implements DataFetcher<CompletableF
 		}
 		RoleName roleName = RoleName.valueOf(newRoleString);
 
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			// First, find the role
 			Mono.from(roleRepository.findByName(roleName))
 				.switchIfEmpty(Mono.error(new HttpStatusException(HttpStatus.NOT_FOUND,

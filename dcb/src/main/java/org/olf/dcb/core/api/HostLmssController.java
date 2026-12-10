@@ -6,6 +6,9 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.olf.dcb.core.HostLmsService;
+import org.olf.dcb.core.audit.ActorNameResolver;
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.events.RulesetRelatedDataChangedEvent;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.security.RoleNames;
@@ -31,6 +34,7 @@ import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.annotation.Secured;
+import io.micronaut.security.authentication.Authentication;
 import io.micronaut.validation.Validated;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -52,15 +56,20 @@ public class HostLmssController {
 	private final HostLmsRepository hostLMSRepository;
 	private final HostLmsService hostLmsService;
 	private final ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher;
+	private final AuditedWrites auditedWrites;
+	private final ActorNameResolver actorNames;
 
 	public HostLmssController(
 		HostLmsRepository hostLMSRepository,
 		HostLmsService hostLmsService,
-		ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher
+		ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher,
+		AuditedWrites auditedWrites, ActorNameResolver actorNames
 	) {
 		this.hostLMSRepository = hostLMSRepository;
 		this.hostLmsService = hostLmsService;
 		this.eventPublisher = eventPublisher;
+		this.auditedWrites = auditedWrites;
+		this.actorNames = actorNames;
 	}
 
 	@Operation(summary = "Browse HOST LMSs", description = "Paginate through the list of known host LMSs", parameters = {
@@ -81,13 +90,14 @@ public class HostLmssController {
 	}
 
 	@Post("/")
-	public Mono<DataHostLms> postHostLMS(@Body DataHostLms hostLMS) {
+	public Mono<DataHostLms> postHostLMS(@Body DataHostLms hostLMS, @Nullable Authentication authentication) {
 		// Should we always set the id, since it should follow a set format ??
 		if (UUIDUtils.isEmpty(hostLMS.getId())) {
 			hostLMS.setId(UUIDUtils.generateHostLmsId(hostLMS.getCode()));
 		}
 		return Mono.from(hostLMSRepository.existsById(hostLMS.getId()))
-			.flatMap(exists -> Mono.fromDirect(exists ? hostLMSRepository.update(hostLMS) : hostLMSRepository.save(hostLMS)))
+			.flatMap(exists -> auditedWrites.run(actorNames.contextOf(authentication, "host LMS API"),
+				() -> Mono.fromDirect(exists ? hostLMSRepository.update(hostLMS) : hostLMSRepository.save(hostLMS))))
 			.doOnSuccess(data -> {
 				if (data != null) {
 					log.debug("Raising event to clear suppression caches");
@@ -96,8 +106,8 @@ public class HostLmssController {
 			});
 	}
 	
-	private Mono<MutableHttpResponse<Object>> startBackgroundDataRemoval( final DataHostLms hostLms ) {
-		hostLmsService.deleteHostLmsData( hostLms )
+	private Mono<MutableHttpResponse<Object>> startBackgroundDataRemoval( final DataHostLms hostLms, final AuditContext context ) {
+		hostLmsService.deleteHostLmsData( hostLms, context )
 			.subscribe(
 				lms -> log.info("Successfully removed data for hostLms [{}]", lms),
 				e -> {
@@ -109,7 +119,7 @@ public class HostLmssController {
 	
 	@Delete("/{id}")
 	@ExecuteOn(TaskExecutors.BLOCKING)
-	public Mono<MutableHttpResponse<Object>> deleteHostLMS( @NonNull final UUID id ) {
+	public Mono<MutableHttpResponse<Object>> deleteHostLMS( @NonNull final UUID id, @Nullable Authentication authentication ) {
 		return Mono.from(hostLMSRepository.findById(id))
       .cast(DataHostLms.class)
 			.doOnSuccess( lms -> {
@@ -121,7 +131,7 @@ public class HostLmssController {
 				}
 				
 			})
-			.flatMap( this::startBackgroundDataRemoval )
+			.flatMap( lms -> startBackgroundDataRemoval(lms, actorNames.contextOf(authentication, "host LMS API")) )
 			.defaultIfEmpty(HttpResponse.notFound());
 	}
 

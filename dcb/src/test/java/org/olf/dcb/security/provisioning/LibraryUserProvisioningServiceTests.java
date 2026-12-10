@@ -16,9 +16,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.model.LibraryUserAccount;
 import org.olf.dcb.storage.LibraryRepository;
 import org.olf.dcb.storage.LibraryUserAccountRepository;
+import org.olf.dcb.test.PassThroughAuditedWrites;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -47,7 +49,7 @@ class LibraryUserProvisioningServiceTests {
 		accounts = mock(LibraryUserAccountRepository.class);
 
 		service = new LibraryUserProvisioningService(Optional.of(provider), accounts,
-			mock(LibraryRepository.class));
+			mock(LibraryRepository.class), new PassThroughAuditedWrites());
 
 		when(accounts.findById(ACCOUNT_ID)).thenReturn(Mono.just(storedAccount()));
 		when(accounts.update(any())).thenAnswer(call -> Mono.just(call.getArgument(0)));
@@ -95,7 +97,7 @@ class LibraryUserProvisioningServiceTests {
 	}
 
 	private LibraryUserAccount setEnabled(boolean enabled) {
-		return service.setEnabled(ACCOUNT_ID, enabled, "a-consortium-admin", null, null, null)
+		return service.setEnabled(ACCOUNT_ID, enabled, AuditContext.person(null, null, "a-consortium-admin"), null, null, null)
 			.block();
 	}
 

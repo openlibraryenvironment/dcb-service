@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Library;
 import org.olf.dcb.core.model.LibraryUserAccount;
 import org.olf.dcb.storage.LibraryRepository;
@@ -51,13 +53,16 @@ public class LibraryUserProvisioningService {
 	private final Optional<IdentityProviderClient> identityProvider;
 	private final LibraryUserAccountRepository accountRepository;
 	private final LibraryRepository libraryRepository;
+	private final AuditedWrites auditedWrites;
 
 	public LibraryUserProvisioningService(Optional<IdentityProviderClient> identityProvider,
-		LibraryUserAccountRepository accountRepository, LibraryRepository libraryRepository) {
+		LibraryUserAccountRepository accountRepository, LibraryRepository libraryRepository,
+		AuditedWrites auditedWrites) {
 
 		this.identityProvider = identityProvider;
 		this.accountRepository = accountRepository;
 		this.libraryRepository = libraryRepository;
+		this.auditedWrites = auditedWrites;
 	}
 
 	/**
@@ -72,7 +77,7 @@ public class LibraryUserProvisioningService {
 	}
 
 	public Mono<LibraryUserAccount> provision(UUID libraryId, String email, String firstName,
-		String lastName, ProvisionableRole role, String actor, String reason,
+		String lastName, ProvisionableRole role, AuditContext caller, String reason,
 		String changeCategory, String changeReferenceUrl) {
 
 		final var provider = require();
@@ -93,7 +98,7 @@ public class LibraryUserProvisioningService {
 				return refuseDuplicate(libraryId, email)
 					.then(provider.provision(new IdentityProviderClient.ProvisionRequest(
 						email, firstName, lastName, role, agencyCode)))
-					.flatMap(provisioned -> record(provisioned, provider, library, role, actor,
+					.flatMap(provisioned -> record(provisioned, provider, library, role, caller,
 						reason, changeCategory, changeReferenceUrl));
 			});
 	}
@@ -130,7 +135,7 @@ public class LibraryUserProvisioningService {
 			});
 	}
 
-	public Mono<LibraryUserAccount> setEnabled(UUID accountId, boolean enabled, String actor,
+	public Mono<LibraryUserAccount> setEnabled(UUID accountId, boolean enabled, AuditContext caller,
 		String reason, String changeCategory, String changeReferenceUrl) {
 
 		final var provider = require();
@@ -138,12 +143,13 @@ public class LibraryUserProvisioningService {
 		return account(accountId)
 			.flatMap(account -> provider.setEnabled(account.getIdentityProviderUserId(), enabled)
 				.then(statusAfter(provider, account, enabled))
-				.flatMap(status -> Mono.from(accountRepository.update(account
-					.setStatus(status)
-					.setLastEditedBy(actor)
-					.setReason(reason)
-					.setChangeCategory(changeCategory)
-					.setChangeReferenceUrl(changeReferenceUrl)))))
+				.flatMap(status -> auditedWrites.run(provisioning(caller, reason, changeCategory, changeReferenceUrl),
+					() -> Mono.from(accountRepository.update(account
+						.setStatus(status)
+						.setLastEditedBy(caller.name())
+						.setReason(reason)
+						.setChangeCategory(changeCategory)
+						.setChangeReferenceUrl(changeReferenceUrl))))))
 			.map(LibraryUserAccount.class::cast);
 	}
 
@@ -184,7 +190,7 @@ public class LibraryUserProvisioningService {
 	}
 
 	private Mono<LibraryUserAccount> record(IdentityProviderClient.ProvisionedUser provisioned,
-		IdentityProviderClient provider, Library library, ProvisionableRole role, String actor,
+		IdentityProviderClient provider, Library library, ProvisionableRole role, AuditContext caller,
 		String reason, String changeCategory, String changeReferenceUrl) {
 
 		final var account = LibraryUserAccount.builder()
@@ -202,14 +208,23 @@ public class LibraryUserProvisioningService {
 			.lastName(provisioned.lastName())
 			.role(role)
 			.status(provisioned.status())
-			.lastEditedBy(actor)
+			.lastEditedBy(caller.name())
 			.reason(reason)
 			.changeCategory(changeCategory)
 			.changeReferenceUrl(changeReferenceUrl)
 			.build();
 
-		return Mono.from(accountRepository.save(account))
+		return auditedWrites.run(provisioning(caller, reason, changeCategory, changeReferenceUrl),
+				() -> Mono.from(accountRepository.save(account)))
 			.map(LibraryUserAccount.class::cast);
+	}
+
+	// The caller's identity of record, with the process that acted for them
+	private static AuditContext provisioning(AuditContext caller, String reason, String changeCategory,
+		String changeReferenceUrl) {
+
+		return new AuditContext(caller.issuer(), caller.subject(), caller.name(), "library user provisioning",
+			reason, changeCategory, changeReferenceUrl, null);
 	}
 
 	/**

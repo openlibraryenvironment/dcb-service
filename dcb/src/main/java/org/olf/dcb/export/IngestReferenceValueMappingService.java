@@ -2,6 +2,8 @@ package org.olf.dcb.export;
 
 import java.util.List;
 
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.ReferenceValueMapping;
 import org.olf.dcb.export.model.IngestResult;
 import org.olf.dcb.export.model.ProcessingResult;
@@ -19,9 +21,15 @@ public class IngestReferenceValueMappingService {
 	
 	private final ReferenceValueMappingRepository referenceValueMappingRepository;
 	
+	private static final AuditContext INGEST = AuditContext.system("configuration ingest");
+
+	private final AuditedWrites auditedWrites;
+
 	public IngestReferenceValueMappingService(
-			ReferenceValueMappingRepository referenceValueMappingRepository
+			ReferenceValueMappingRepository referenceValueMappingRepository,
+		AuditedWrites auditedWrites
 	) {
+		this.auditedWrites = auditedWrites;
 		this.referenceValueMappingRepository = referenceValueMappingRepository;
 	}
 
@@ -47,8 +55,7 @@ public class IngestReferenceValueMappingService {
 		ReferenceValueMapping referenceValueMapping,
 		ProcessingResult processingResult 
 	) {
-		return(Mono.from(referenceValueMappingRepository.existsById(referenceValueMapping.getId())).flatMap(exists -> Mono
-			.fromDirect(exists ? referenceValueMappingRepository.update(referenceValueMapping) : referenceValueMappingRepository.save(referenceValueMapping)))
+		return(Mono.from(referenceValueMappingRepository.existsById(referenceValueMapping.getId())).flatMap(exists -> auditedWrites.run(INGEST, () -> Mono.fromDirect(exists ? referenceValueMappingRepository.update(referenceValueMapping) : referenceValueMappingRepository.save(referenceValueMapping))))
 			.doOnSuccess(a -> {
 				processingResult.success(referenceValueMapping.getId().toString(), referenceValueMapping.getFromContext() + ":" + referenceValueMapping.getFromCategory() + ":" + referenceValueMapping.getFromValue());
 			})

@@ -14,7 +14,7 @@ import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
 import io.micronaut.context.event.ApplicationEventPublisher;
 import io.micronaut.core.annotation.Introspected;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
+import org.olf.dcb.core.audit.AuditedWrites;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.serde.annotation.Serdeable;
@@ -30,7 +30,7 @@ import reactor.core.publisher.Mono;
 public class UpdateHostLmsDataFetcher implements DataFetcher<CompletableFuture<UpdateHostLmsDataFetcher.UpdateHostLmsResult>> {
 
 	private final HostLmsRepository hostLmsRepository;
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 	private final ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher;
 	private final HostLmsConfigValidator configValidator;
 	private final HostLmsVerificationService verificationService;
@@ -40,12 +40,12 @@ public class UpdateHostLmsDataFetcher implements DataFetcher<CompletableFuture<U
 	private static final String ING_SRC_ALMA = "org.olf.dcb.core.interaction.alma.AlmaOaiPmhIngestSource";
 
 	public UpdateHostLmsDataFetcher(HostLmsRepository hostLmsRepository,
-																	R2dbcOperations r2dbcOperations,
+																	AuditedWrites auditedWrites,
 																	ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher,
 																	HostLmsConfigValidator configValidator,
 		HostLmsVerificationService verificationService) {
 		this.hostLmsRepository = hostLmsRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 		this.eventPublisher = eventPublisher;
 		this.configValidator = configValidator;
 		this.verificationService = verificationService;
@@ -64,7 +64,7 @@ public class UpdateHostLmsDataFetcher implements DataFetcher<CompletableFuture<U
 		log.debug("updateHostLmsDataFetcher id={} fields={}", input_map.get("id"), input_map.keySet());
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("updateHostLmsDataFetcher: Access denied for user {}: user does not have the required role to update a Host LMS.", userString);
+			log.warn("updateHostLmsDataFetcher: Access denied for user {}: user does not have the required role to update a Host LMS.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to update a Host LMS.");
 		}
 
@@ -95,7 +95,7 @@ public class UpdateHostLmsDataFetcher implements DataFetcher<CompletableFuture<U
 		// Container to hold warnings generated during the transaction
 		List<String> warningsContainer = new ArrayList<>();
 
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				Mono.from(hostLmsRepository.findById(id))
 					.switchIfEmpty(Mono.error(new HttpStatusException(HttpStatus.NOT_FOUND, "Host LMS not found with ID: " + id)))
 					.flatMap(hostLms -> {

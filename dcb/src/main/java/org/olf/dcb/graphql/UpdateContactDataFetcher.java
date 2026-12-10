@@ -2,11 +2,11 @@ package org.olf.dcb.graphql;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Person;
 import org.olf.dcb.core.model.RoleName;
 import org.olf.dcb.storage.PersonRepository;
@@ -29,12 +29,12 @@ public class UpdateContactDataFetcher implements DataFetcher<CompletableFuture<P
 
 	private final PersonRepository personRepository;
 	private final RoleRepository roleRepository;
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
-	public UpdateContactDataFetcher(PersonRepository personRepository, RoleRepository roleRepository, R2dbcOperations r2dbcOperations) {
+	public UpdateContactDataFetcher(PersonRepository personRepository, RoleRepository roleRepository, AuditedWrites auditedWrites) {
 		this.personRepository = personRepository;
 		this.roleRepository = roleRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -64,11 +64,11 @@ public class UpdateContactDataFetcher implements DataFetcher<CompletableFuture<P
 		Collection<String> roles = env.getGraphQlContext().get("roles");
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("updateContactDataFetcher: Access denied for user {}: user does not have the required role to update a library contact.", userString);
+			log.warn("updateContactDataFetcher: Access denied for user {}: user does not have the required role to update a library contact.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 
-		Mono<Person> transactionMono = Mono.from(r2dbcOperations.withTransaction(status ->
+		Mono<Person> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			Mono.from(personRepository.findById(id))
 				.flatMap(person -> {
 					if (roleString != null) {

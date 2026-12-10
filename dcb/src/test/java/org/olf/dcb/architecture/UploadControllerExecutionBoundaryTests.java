@@ -9,6 +9,7 @@ import org.olf.dcb.core.api.LocationController;
 import org.olf.dcb.core.api.UploadedMappingsController;
 
 import io.micronaut.http.multipart.CompletedFileUpload;
+import io.micronaut.security.authentication.Authentication;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 
@@ -23,14 +24,14 @@ class UploadControllerExecutionBoundaryTests {
 	void locationUploadDispatchesSynchronousFileParsing() throws NoSuchMethodException {
 		assertBlocking(LocationController.class.getMethod("importLocations",
 			CompletedFileUpload.class, String.class, String.class, String.class,
-			String.class, String.class));
+			String.class, String.class, Authentication.class));
 	}
 
 	@Test
 	void mappingUploadDispatchesSynchronousFileParsing() throws NoSuchMethodException {
 		assertBlocking(UploadedMappingsController.class.getMethod("post",
 			CompletedFileUpload.class, String.class, String.class, String.class,
-			String.class, String.class, String.class));
+			String.class, String.class, String.class, Authentication.class));
 	}
 
 	private static void assertBlocking(java.lang.reflect.Method route) {

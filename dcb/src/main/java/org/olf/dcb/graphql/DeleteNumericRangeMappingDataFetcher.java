@@ -12,6 +12,7 @@ import java.util.concurrent.CompletableFuture;
 
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.storage.NumericRangeMappingRepository;
 
 import org.slf4j.Logger;
@@ -19,7 +20,6 @@ import org.slf4j.LoggerFactory;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Mono;
 
@@ -28,12 +28,12 @@ public class DeleteNumericRangeMappingDataFetcher implements DataFetcher<Complet
 
 	private static Logger log = LoggerFactory.getLogger(DeleteNumericRangeMappingDataFetcher.class);
 	private NumericRangeMappingRepository numericRangeMappingRepository;
-	private R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	public DeleteNumericRangeMappingDataFetcher(NumericRangeMappingRepository numericRangeMappingRepository,
-																								R2dbcOperations r2dbcOperations) {
+																								AuditedWrites auditedWrites) {
 		this.numericRangeMappingRepository = numericRangeMappingRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -57,14 +57,14 @@ public class DeleteNumericRangeMappingDataFetcher implements DataFetcher<Complet
 
 		// Check if the user has the required role
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("deleteNumericRangeMappingDataFetcher: Access denied for user {}: user does not have the required role to delete a numericRangeMapping.", userString);
+			log.warn("deleteNumericRangeMappingDataFetcher: Access denied for user {}: user does not have the required role to delete a numericRangeMapping.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 
 		UUID entityId = UUID.fromString(id);
 
 
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				Mono.from(numericRangeMappingRepository.findById(entityId))
 					.flatMap(numericRangeMapping -> {
 						if (numericRangeMapping == null) {

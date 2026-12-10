@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.storage.LocationRepository;
 
@@ -23,7 +24,6 @@ import org.slf4j.LoggerFactory;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -34,13 +34,13 @@ public class DeleteLocationDataFetcher implements DataFetcher<CompletableFuture<
 	private static Logger log = LoggerFactory.getLogger(DeleteLocationDataFetcher.class);
 	private LocationRepository locationRepository;
 	private PatronRequestRepository patronRequestRepository;
-	private R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	public DeleteLocationDataFetcher(LocationRepository locationRepository, PatronRequestRepository patronRequestRepository,
-																	 R2dbcOperations r2dbcOperations) {
+																	 AuditedWrites auditedWrites) {
 		this.locationRepository = locationRepository;
 		this.patronRequestRepository = patronRequestRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -64,13 +64,13 @@ public class DeleteLocationDataFetcher implements DataFetcher<CompletableFuture<
 
 		// Check if the user has the required role
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("deleteLocationDataFetcher: Access denied for user {}: user does not have the required role to delete a location.", userString);
+			log.warn("deleteLocationDataFetcher: Access denied for user {}: user does not have the required role to delete a location.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 
 		UUID entityId = UUID.fromString(id);
 
-		return Mono.from(r2dbcOperations.withTransaction(status ->
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 				Mono.from(locationRepository.findById(entityId))
 					.flatMap(location -> {
 						if (location == null) {

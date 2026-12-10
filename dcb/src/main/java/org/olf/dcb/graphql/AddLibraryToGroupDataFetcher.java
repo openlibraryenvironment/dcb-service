@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import lombok.extern.slf4j.Slf4j;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.LibraryGroup;
 import org.olf.dcb.core.model.LibraryGroupMember;
 import org.olf.dcb.core.model.Library;
@@ -17,7 +18,6 @@ import org.olf.dcb.storage.LibraryRepository;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import jakarta.inject.Singleton;
 import reactor.core.publisher.Mono;
 import services.k_int.utils.UUIDUtils;
@@ -29,14 +29,14 @@ public class AddLibraryToGroupDataFetcher implements DataFetcher<CompletableFutu
 	private LibraryGroupMemberRepository libraryGroupMemberRepository;
 	private LibraryGroupRepository libraryGroupRepository;
 	private LibraryRepository libraryRepository;
-	private R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	public AddLibraryToGroupDataFetcher(LibraryGroupMemberRepository libraryGroupMemberRepository,
-																			LibraryRepository libraryRepository, LibraryGroupRepository libraryGroupRepository, R2dbcOperations r2dbcOperations) {
+																			LibraryRepository libraryRepository, LibraryGroupRepository libraryGroupRepository, AuditedWrites auditedWrites) {
 		this.libraryGroupMemberRepository = libraryGroupMemberRepository;
 		this.libraryRepository = libraryRepository;
 		this.libraryGroupRepository = libraryGroupRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -83,7 +83,7 @@ public class AddLibraryToGroupDataFetcher implements DataFetcher<CompletableFutu
 		// Note: here is where we could set 'memberFrom'.
 		// 'MemberTo' is more tricky and can't be done meaningfully w/o ability to leave a LibraryGroup.
 
-		return Mono.from(r2dbcOperations.withTransaction(status -> {
+		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status -> {
 			log.debug("input_map is{}", input_map);
 			String library_uuid_as_string = input_map.get("library").toString();
 			String group_uuid_as_string = input_map.get("libraryGroup").toString();

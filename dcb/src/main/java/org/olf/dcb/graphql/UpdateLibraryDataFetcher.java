@@ -2,10 +2,10 @@ package org.olf.dcb.graphql;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.branding.BrandAssetCleanup;
 import org.olf.dcb.core.branding.BrandingValidator;
 import org.olf.dcb.core.model.ClassificationScheme;
@@ -28,7 +28,7 @@ public class UpdateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 
 	private final LibraryRepository libraryRepository;
 
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	private final BrandingValidator brandingValidator;
 
@@ -38,11 +38,11 @@ public class UpdateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 
 
 	public UpdateLibraryDataFetcher(LibraryRepository libraryRepository,
-		R2dbcOperations r2dbcOperations, BrandingValidator brandingValidator,
+		AuditedWrites auditedWrites, BrandingValidator brandingValidator,
 		BrandAssetCleanup brandAssetCleanup) {
 
 		this.libraryRepository = libraryRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 		this.brandingValidator = brandingValidator;
 		this.brandAssetCleanup = brandAssetCleanup;
 	}
@@ -68,7 +68,7 @@ public class UpdateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 
 		// Check if the user has the required role to edit library information
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("updateLibraryDataFetcher: Access denied for user {}: user does not have the required role to update a library.", userString);
+			log.warn("updateLibraryDataFetcher: Access denied for user {}: user does not have the required role to update a library.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		String backupDowntimeSchedule = InputValues.stringValue(input_map, "backupDowntimeSchedule");
@@ -127,7 +127,7 @@ public class UpdateLibraryDataFetcher implements DataFetcher<CompletableFuture<L
 		// comment in UpdateConsortiumDataFetcher.
 		final var replacedAssets = new java.util.ArrayList<BrandAssetCleanup.Change>();
 
-		Mono<Library> transactionMono = Mono.from(r2dbcOperations.withTransaction(status ->
+		Mono<Library> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			Mono.from(libraryRepository.findById(id))
 				.flatMap(library -> AgencyAccessScope.permitsAgency(env, library.getAgencyCode())
 					? Mono.just(library)

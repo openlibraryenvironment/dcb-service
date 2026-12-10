@@ -1,12 +1,12 @@
 package org.olf.dcb.graphql;
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import org.olf.dcb.core.api.exceptions.EntityCreationException;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.Location;
 import org.olf.dcb.core.model.LocationCreationSource;
 import org.olf.dcb.graphql.validation.LocationInputValidator;
@@ -27,13 +27,13 @@ public class CreateLocationDataFetcher implements DataFetcher<CompletableFuture<
 	private final AgencyRepository agencyRepository;
 
 	private final HostLmsRepository hostLmsRepository;
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
-	public CreateLocationDataFetcher(LocationRepository locationRepository, AgencyRepository agencyRepository, HostLmsRepository hostLmsRepository, R2dbcOperations r2dbcOperations) {
+	public CreateLocationDataFetcher(LocationRepository locationRepository, AgencyRepository agencyRepository, HostLmsRepository hostLmsRepository, AuditedWrites auditedWrites) {
 		this.locationRepository = locationRepository;
 		this.agencyRepository = agencyRepository;
 		this.hostLmsRepository = hostLmsRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -63,7 +63,7 @@ public class CreateLocationDataFetcher implements DataFetcher<CompletableFuture<
 
 
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN") && !roles.contains("LIBRARY_ADMIN"))) {
-			log.warn("createLocation: Access denied for user {}: user does not have the required role to create a location.", userString);
+			log.warn("createLocation: Access denied for user {}: user does not have the required role to create a location.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		Optional<String> reason = Optional.ofNullable(input_map.get("reason"))
@@ -124,7 +124,7 @@ public class CreateLocationDataFetcher implements DataFetcher<CompletableFuture<
 					changeReferenceUrl.ifPresent(location::setChangeReferenceUrl);
 					changeCategory.ifPresent(location::setChangeCategory);
 					reason.ifPresent(location::setReason);
-					return Mono.from(r2dbcOperations.withTransaction(status -> Mono.from(locationRepository.saveOrUpdate(location))));
+					return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status -> Mono.from(locationRepository.saveOrUpdate(location))));
 				})).toFuture();
 	}
 }

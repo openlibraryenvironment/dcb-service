@@ -15,6 +15,8 @@ import java.util.stream.Collectors;
 import io.micronaut.context.BeanProvider;
 import io.micronaut.context.annotation.Value;
 import org.olf.dcb.core.api.serde.ImportCommand;
+import org.olf.dcb.core.audit.ActorNameResolver;
+import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.ProcessState;
 import org.olf.dcb.core.model.RecordCountSummary;
@@ -88,6 +90,7 @@ public class AdminController {
 	private final TrackingHelpers trackingHelpers;
 	private final Long globalActiveRequestLimit;
 	private final String globalTrackingInterval;
+	private final ActorNameResolver actorNames;
 
 
 
@@ -99,7 +102,7 @@ public class AdminController {
 			BibRepository bibRepository,
 			Optional<SharedIndexLiveUpdater> sharedIndexUpdater, HouseKeepingService housekeeping,
 			BeanProvider<SourceRecordService> sourceRecordServiceProvider,
-      Environment env, TrackingHelpers trackingHelpers, @Value("${dcb.globals.active-request-limit:25}") Long globalActiveRequestLimit, @Value("${dcb.tracking.interval:5m}") String globalTrackingInterval) {
+      Environment env, TrackingHelpers trackingHelpers, ActorNameResolver actorNames, @Value("${dcb.globals.active-request-limit:25}") Long globalActiveRequestLimit, @Value("${dcb.tracking.interval:5m}") String globalTrackingInterval) {
 
 		this.patronRequestService = patronRequestService;
 		this.supplierRequestService = supplierRequestService;
@@ -115,6 +118,7 @@ public class AdminController {
 		this.trackingHelpers = trackingHelpers;
 		this.globalActiveRequestLimit = globalActiveRequestLimit;
 		this.globalTrackingInterval = globalTrackingInterval;
+		this.actorNames = actorNames;
 	}
 
 	// ToDo: The tests seem to want to be able to call this without any auth - that
@@ -174,9 +178,10 @@ public class AdminController {
 	// importCommand) {
 
 	@Post(uri = "/cfg", produces = APPLICATION_JSON)
-	public Mono<ConfigImportResult> importCfg(@Body @Valid ImportCommand ic) {
+	public Mono<ConfigImportResult> importCfg(@Body @Valid ImportCommand ic, @Nullable Authentication authentication) {
 		log.info("Import configuration request {}", ic);
-		return configurationService.importConfiguration(ic.getProfile(), ic.getUrl());
+		return configurationService.importConfiguration(ic.getProfile(), ic.getUrl(),
+			actorNames.contextOf(authentication, "configuration import"));
 	}
 
 	@Get(uri = "/cfg", produces = APPLICATION_JSON)

@@ -2,11 +2,11 @@ package org.olf.dcb.graphql;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.FunctionalSetting;
 import org.olf.dcb.storage.FunctionalSettingRepository;
 
@@ -25,11 +25,11 @@ public class UpdateFunctionalSettingDataFetcher implements DataFetcher<Completab
 
 	private final FunctionalSettingRepository functionalSettingRepository;
 
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
-	public UpdateFunctionalSettingDataFetcher(FunctionalSettingRepository functionalSettingRepository, R2dbcOperations r2dbcOperations) {
+	public UpdateFunctionalSettingDataFetcher(FunctionalSettingRepository functionalSettingRepository, AuditedWrites auditedWrites) {
 		this.functionalSettingRepository = functionalSettingRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 	}
 
 	@Override
@@ -58,7 +58,7 @@ public class UpdateFunctionalSettingDataFetcher implements DataFetcher<Completab
 
 		// If this is ever expanded to libraries, we will need to also supply context for potentially different role-based access here.
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("updateFunctionalSettingDataFetcher: Access denied for user {}: user does not have the required role to update a functional setting", userString);
+			log.warn("updateFunctionalSettingDataFetcher: Access denied for user {}: user does not have the required role to update a functional setting", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		if (id == null)
@@ -66,7 +66,7 @@ public class UpdateFunctionalSettingDataFetcher implements DataFetcher<Completab
 			log.warn("No valid UUID provided. User cannot update functional setting.");
 			throw new HttpStatusException(HttpStatus.BAD_REQUEST, "You must provide a valid UUID to update functional settings");
 		}
-		Mono<FunctionalSetting> transactionMono = Mono.from(r2dbcOperations.withTransaction(status ->
+		Mono<FunctionalSetting> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			Mono.from(functionalSettingRepository.findById(id))
 				.flatMap(functionalSetting -> {
 					if (enabled != null) {

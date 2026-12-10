@@ -2,10 +2,10 @@ package org.olf.dcb.graphql;
 
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Singleton;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.branding.BrandAssetCleanup;
 import org.olf.dcb.core.branding.BrandingValidator;
 import org.olf.dcb.core.model.Consortium;
@@ -27,7 +27,7 @@ public class UpdateConsortiumDataFetcher implements DataFetcher<CompletableFutur
 
 	private final ConsortiumRepository consortiumRepository;
 
-	private final R2dbcOperations r2dbcOperations;
+	private final AuditedWrites auditedWrites;
 
 	private final BrandingValidator brandingValidator;
 
@@ -37,11 +37,11 @@ public class UpdateConsortiumDataFetcher implements DataFetcher<CompletableFutur
 
 
 	public UpdateConsortiumDataFetcher(ConsortiumRepository consortiumRepository,
-		R2dbcOperations r2dbcOperations, BrandingValidator brandingValidator,
+		AuditedWrites auditedWrites, BrandingValidator brandingValidator,
 		BrandAssetCleanup brandAssetCleanup) {
 
 		this.consortiumRepository = consortiumRepository;
-		this.r2dbcOperations = r2dbcOperations;
+		this.auditedWrites = auditedWrites;
 		this.brandingValidator = brandingValidator;
 		this.brandAssetCleanup = brandAssetCleanup;
 	}
@@ -85,7 +85,7 @@ public class UpdateConsortiumDataFetcher implements DataFetcher<CompletableFutur
 
 		// Check if the user has the required role to edit consortium information
 		if (roles == null || (!roles.contains("ADMIN") && !roles.contains("CONSORTIUM_ADMIN"))) {
-			log.warn("updateConsortiumDataFetcher: Access denied for user {}: user does not have the required role to update a consortium.", userString);
+			log.warn("updateConsortiumDataFetcher: Access denied for user {}: user does not have the required role to update a consortium.", GraphQLRoles.loggedName(env));
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");		}
 
 		// The brand (N-1.3). Read and validated BEFORE the transaction opens, so a bad logo
@@ -133,7 +133,7 @@ public class UpdateConsortiumDataFetcher implements DataFetcher<CompletableFutur
 		// row pointing at a 404.
 		final var replacedAssets = new java.util.ArrayList<BrandAssetCleanup.Change>();
 
-		Mono<Consortium> transactionMono = Mono.from(r2dbcOperations.withTransaction(status ->
+		Mono<Consortium> transactionMono = Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
 			Mono.from(consortiumRepository.findById(id))
 				.flatMap(consortium -> {
 					if (displayName != null) {

@@ -14,6 +14,7 @@ import jakarta.inject.Singleton;
 import org.reactivestreams.Publisher;
 import org.slf4j.LoggerFactory;
 import org.slf4j.Logger;
+import org.olf.dcb.core.audit.ActorNameResolver;
 import org.olf.dcb.security.AdminUiAccessPolicy;
 import org.olf.dcb.security.AgencyClaims;
 import reactor.core.publisher.Mono;
@@ -36,12 +37,15 @@ public class GraphQLSecurityContextCustomizer implements GraphQLExecutionInputCu
 	// and then can access it from data fetchers where we previously could not.
 
 	private final AdminUiAccessPolicy adminUiAccessPolicy;
+	private final ActorNameResolver actorNames;
 
 	public GraphQLSecurityContextCustomizer(
 		SecurityService securityService,
-		AdminUiAccessPolicy adminUiAccessPolicy) {
+		AdminUiAccessPolicy adminUiAccessPolicy,
+		ActorNameResolver actorNames) {
 		this.securityService = securityService;
 		this.adminUiAccessPolicy = adminUiAccessPolicy;
+		this.actorNames = actorNames;
 	}
 
 	@Override
@@ -73,7 +77,11 @@ public class GraphQLSecurityContextCustomizer implements GraphQLExecutionInputCu
 				Collection<String> agencyCodes = agencyCodesFrom(attributes);
 
 				putIfPresent(context, "currentUser", userID);
-				putIfPresent(context, "userName", prefName);
+				putIfPresent(context, GraphQLAudit.ISSUER, stringAttribute(attributes, "iss").orElse(null));
+				putIfPresent(context, GraphQLAudit.SUBJECT, stringAttribute(attributes, "sub").orElse(null));
+				// The name every audit entry and last_edited_by records; prefName stays the logs' and the access policy's
+				putIfPresent(context, "userName", actorNames.nameOf(auth));
+				putIfPresent(context, GraphQLRoles.LOGGED_NAME, prefName);
 				putIfPresent(context, "userEmail", email);
 				putIfPresent(context, "userFullName", name);
 				context.put("roles", roles);

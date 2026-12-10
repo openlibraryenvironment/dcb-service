@@ -21,6 +21,8 @@ type Query {
 		libraryGroupMembers: [LibraryGroupMember]!
 		consortia(query: String, pageno:Int, pagesize: Int, order: String, orderBy: String): ConsortiumPage!
 		dataChangeLog(query: String, pageno: Int, pagesize: Int, order: String, orderBy: String): DataChangeLogPage!
+		"Whether one change, and the rest of the action it was part of, could be undone now. Tried and rolled back."
+		dataChangeUndoCheck(id: ID!): DataChangeUndoCheck!
 		roles(query: String, pageno: Int, pagesize: Int, order: String, orderBy: String): RolePage!
 		functionalSettings(query: String, pageno: Int, pagesize: Int, order: String, orderBy: String): FunctionalSettingPage!
 		alarms(query: String, pageno: Int, pagesize: Int, order: String, orderBy: String): AlarmPage!
@@ -92,6 +94,10 @@ type Mutation {
 		createRequestTag(input: RequestTagInput!): RequestTag!
 		updateRequestTag(input: RequestTagInput!): RequestTag!
 		deleteRequestTag(code: String!): DeleteEntityPayload!
+		"Undoes one change and the rest of the action it was part of, within 30 days. Recorded as a change itself."
+		undoDataChange(input: UndoDataChangeInput!): UndoDataChangeResult!
+		"ADMIN only. Deletes every data change log entry before the date, and records that it did."
+		purgeDataChangeLog(input: PurgeDataChangeLogInput!): PurgeDataChangeLogResult!
 
 }
 
@@ -938,7 +944,8 @@ type ConsortiumContact {
 
 type DataChangeLog {
 	id: ID!
-	entityId: String!
+	"Null for an entry about no one record, such as a purge."
+	entityId: String
 	entityType: String!
 	actionInfo: String!
 	lastEditedBy: String
@@ -947,6 +954,68 @@ type DataChangeLog {
 	changeReferenceUrl: String
 	changeCategory: String
 	changes: JSON!
+	"Shared by every entry one action wrote."
+	operationId: String
+	"The process that acted, where no person did: an import, a job, startup."
+	actorSystem: String
+	"The operation this entry undid, when it was written by an undo."
+	undoesOperationId: String
+}
+
+type DataChangeUndoCheck {
+	possible: Boolean!
+	"Why not, when it is not possible, in English."
+	reason: String
+	"Why not, when it is not possible, as a code to translate. A refused undoDataChange carries the same code in its error's extensions.code."
+	reasonCode: DataChangeUndoRefusal
+	"How many entries the undo would reverse."
+	entries: Int!
+	availableUntil: String
+}
+
+"""
+Why an undo is refused. A value is never renamed or removed once released; a client shows a
+general refusal for one it does not know.
+"""
+enum DataChangeUndoRefusal {
+	NOT_FOUND
+	RECORDED_BEFORE_UNDO
+	OUTSIDE_WINDOW
+	ALREADY_UNDONE
+	TOO_MANY_CHANGES
+	TYPE_NOT_UNDOABLE
+	ACTION_NOT_UNDOABLE
+	PROTECTED_FIELD
+	RECORD_DELETED
+	RECORD_CHANGED
+	FIELD_CHANGED
+	RECORD_EXISTS
+	AGENCY_DELETED
+	HOST_LMS_DELETED
+	LIBRARY_DELETED
+	DEPENDENT_RECORDS
+	NOT_POSSIBLE
+}
+
+input UndoDataChangeInput {
+	id: ID!
+	reason: String!
+}
+
+type UndoDataChangeResult {
+	undone: Int!
+}
+
+input PurgeDataChangeLogInput {
+	"A date, such as 2026-01-31: entries logged before its start, UTC, are deleted."
+	before: String!
+	reason: String!
+}
+
+type PurgeDataChangeLogResult {
+	deleted: Int!
+	"Whether entries before the date remain: each call deletes at most 100,000."
+	more: Boolean!
 }
 
 """

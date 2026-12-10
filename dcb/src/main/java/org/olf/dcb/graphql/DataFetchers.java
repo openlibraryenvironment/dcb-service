@@ -300,6 +300,11 @@ public class DataFetchers {
 		};
 	}
 
+	// DCB Admin 2.3.0 exports the log in pages of 1000 (EXPORT_PAGE_SIZE); its grid asks for 200 at most
+	private static final int MAX_DATA_CHANGE_LOG_PAGE = 1000;
+	private static final java.util.Set<String> DATA_CHANGE_LOG_SORTS = java.util.Set.of("timestampLogged", "entityType",
+		"entityId", "actionInfo", "changeCategory", "reason", "lastEditedBy", "changeReferenceUrl", "id");
+
 	public DataFetcher<CompletableFuture<Page<DataChangeLog>>> getDataChangeLogDataFetcher() {
 		return env -> {
 			// ADMINISTRATIVE rather than STAFF, keeping the restriction this fetcher
@@ -316,10 +321,19 @@ public class DataFetchers {
 
 			if ( pageno == null ) pageno = Integer.valueOf(0);
 			if ( pagesize == null ) pagesize = Integer.valueOf(10);
+			// Newest first: the log is read to find what just happened
 			if ( order == null ) order = "timestampLogged";
-			if ( direction == null ) direction = "ASC";
+			if ( direction == null ) direction = "DESC";
 
-			Sort.Order.Direction orderBy =  Sort.Order.Direction.valueOf(direction);
+			if (pagesize < 1 || pagesize > MAX_DATA_CHANGE_LOG_PAGE) {
+				throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+					"pagesize must be between 1 and " + MAX_DATA_CHANGE_LOG_PAGE);
+			}
+			if (!DATA_CHANGE_LOG_SORTS.contains(order)) {
+				throw new HttpStatusException(HttpStatus.BAD_REQUEST, "The data change log cannot be sorted by " + order);
+			}
+
+			Sort.Order.Direction orderBy =  Sort.Order.Direction.valueOf(direction.toUpperCase(java.util.Locale.ROOT));
 
 			Pageable pageable = Pageable
 				.from(pageno.intValue(), pagesize.intValue())
