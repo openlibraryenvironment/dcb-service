@@ -1,6 +1,5 @@
 package org.olf.dcb.item.availability;
 
-import static java.lang.String.valueOf;
 import static java.util.Collections.emptyList;
 import static java.util.Optional.ofNullable;
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
@@ -150,7 +149,8 @@ public class LiveAvailabilityService {
 		// to get the same availability date
 		final var availabilityDateCalculator = new AvailabilityDateCalculator();
 
-		final var commonTags = List.of(Tag.of("cluster", valueOf(clusteredBibId)));
+		// No cluster id: a metric tag per cluster is one timer per cluster for the life of the process
+		final List<Tag> commonTags = List.of();
 
 		final var includeDeletedClusterRecords = getValue(options,
 			AvailabilityOptions::includeDeletedClusterRecords, INCLUDE_DELETED_CLUSTER_RECORDS_DEFAULT);
@@ -247,7 +247,6 @@ public class LiveAvailabilityService {
 
 		// Removing bib ID from metric as we need 1 entry per system and task rather one for every bib.
 		final List<Tag> commonTags = new ArrayList<>(List.of(Tag.of("lms", hostLms.getHostLmsCode())));
-//		final List<Tag> commonTags = new ArrayList<>(List.of(Tag.of("bib", bib.getId().toString()), Tag.of("lms", hostLms.getHostLmsCode())));
 		commonTags.addAll(parentTags);
 		
 		final var liveData = Mono.defer( () -> Mono.just(System.nanoTime()) )

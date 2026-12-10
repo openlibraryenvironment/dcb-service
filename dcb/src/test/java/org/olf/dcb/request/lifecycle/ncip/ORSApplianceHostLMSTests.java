@@ -56,7 +56,7 @@ import reactor.core.publisher.Mono;
 
 class ORSApplianceHostLMSTests {
 	private final NcipSchemaValidator validator = new NcipSchemaValidator(
-		NcipSchemaPath.schemaPath());
+		NcipSchemaPath.schemaUrl());
 
 	@Test
 	void exposesPlacementCapabilitiesAndNcipEndpointSetting() {

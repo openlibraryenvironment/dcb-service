@@ -32,7 +32,7 @@ import java.util.Map;
 
 class NcipControllerTests {
 	private final NcipSchemaValidator validator = new NcipSchemaValidator(
-		NcipSchemaPath.schemaPath());
+		NcipSchemaPath.schemaUrl());
 
 	@Test
 	void acceptsItemShippedAndReturnsItemShippedResponse() {
@@ -317,7 +317,7 @@ class NcipControllerTests {
 			handler,
 			new NcipInboundXmlMapper(),
 			new NcipResponseBuilder(),
-			new NcipSchemaValidator(NcipSchemaPath.schemaPath()),
+			new NcipSchemaValidator(NcipSchemaPath.schemaUrl()),
 			new NcipPeerAuthGuard(
 				properties,
 				hostLmsResolverWithJwtRequiredPeer(),
@@ -340,7 +340,7 @@ class NcipControllerTests {
 			handler,
 			new NcipInboundXmlMapper(),
 			new NcipResponseBuilder(),
-			new NcipSchemaValidator(NcipSchemaPath.schemaPath()),
+			new NcipSchemaValidator(NcipSchemaPath.schemaUrl()),
 			disabledPeerAuthGuard());
 	}
 

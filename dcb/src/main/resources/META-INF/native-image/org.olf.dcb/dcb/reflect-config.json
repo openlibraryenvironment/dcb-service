@@ -251,5 +251,18 @@
   {
     "name": "org.olf.dcb.indexing.model.ClusterRecordIndexDoc",
     "allPublicMethods": true
+  },
+  {
+    "name": "org.olf.dcb.indexing.model.NestedBibIndexDoc",
+    "allPublicMethods": true
+  },
+  {
+    "name": "org.olf.dcb.indexing.model.NestedBibIndexDoc$AvailabilityEntry",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true
+  },
+  {
+    "name": "org.apache.lucene.queryparser.flexible.core.messages.QueryParserMessages",
+    "allDeclaredFields": true
   }
 ]

@@ -10,7 +10,7 @@ import org.olf.dcb.core.interaction.ncip.NcipSchemaValidator;
 
 class NcipResponseBuilderTests {
 	private final NcipSchemaValidator validator = new NcipSchemaValidator(
-		NcipSchemaPath.schemaPath());
+		NcipSchemaPath.schemaUrl());
 	private final NcipResponseBuilder responseBuilder = new NcipResponseBuilder();
 
 	@Test

@@ -6,21 +6,19 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 import java.io.ByteArrayInputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.Instant;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.junit.jupiter.api.Test;
+import org.olf.dcb.core.interaction.ncip.NcipSchemaPath;
 import org.olf.dcb.core.interaction.ncip.NcipSchemaValidator;
 import org.olf.dcb.core.interaction.RequestShippingContext;
 import org.w3c.dom.Document;
 
 class NcipPayloadBuilderTests {
 	private final NcipPayloadBuilder builder = new NcipPayloadBuilder();
-	private final NcipSchemaValidator validator = new NcipSchemaValidator(schemaPath());
+	private final NcipSchemaValidator validator = new NcipSchemaValidator(NcipSchemaPath.schemaUrl());
 
 	@Test
 	void buildsValidRequestItemPayload() {
@@ -193,23 +191,4 @@ class NcipPayloadBuilderTests {
 				Instant.parse("2026-07-13T09:00:00Z"), null));
 	}
 
-	private static Path schemaPath() {
-		final var workingDirectory = Paths.get("").toAbsolutePath();
-		final var repositorySchema = workingDirectory.resolve(
-			"src/xsd/ncip_v2_02.xsd");
-
-		if (Files.exists(repositorySchema)) {
-			return repositorySchema;
-		}
-
-		final var moduleSchema = workingDirectory.resolve(
-			"../src/xsd/ncip_v2_02.xsd").normalize();
-
-		if (Files.exists(moduleSchema)) {
-			return moduleSchema;
-		}
-
-		throw new IllegalStateException(
-			"Could not find NCIP schema from " + workingDirectory);
-	}
 }

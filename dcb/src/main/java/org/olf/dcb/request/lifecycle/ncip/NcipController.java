@@ -40,7 +40,7 @@ public class NcipController {
 			inboundLifecycleMessageHandler,
 			inboundXmlMapper,
 			responseBuilder,
-			new NcipSchemaValidator(NcipSchemaPath.schemaPath()),
+			new NcipSchemaValidator(NcipSchemaPath.schemaUrl()),
 			peerAuthGuard);
 	}
 

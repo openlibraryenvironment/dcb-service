@@ -2,7 +2,7 @@ package org.olf.dcb.core.interaction.ncip;
 
 import java.io.IOException;
 import java.io.StringReader;
-import java.nio.file.Path;
+import java.net.URL;
 
 import javax.xml.XMLConstants;
 import javax.xml.transform.stream.StreamSource;
@@ -19,24 +19,26 @@ import org.xml.sax.SAXException;
 public class NcipSchemaValidator {
 	private final Schema schema;
 
-	public NcipSchemaValidator(Path schemaPath) {
+	public NcipSchemaValidator(URL schemaUrl) {
 		try {
 			final var schemaFactory = SchemaFactory.newInstance(
 				XMLConstants.W3C_XML_SCHEMA_NS_URI);
 			schemaFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
-			schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "file");
+			// The schema's imports are read beside it: from a directory, a jar, or a native
+			// image's embedded resources. Network schemes stay refused.
+			schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "file,jar,resource");
 
-			this.schema = schemaFactory.newSchema(new StreamSource(schemaPath.toFile()));
+			this.schema = schemaFactory.newSchema(schemaUrl);
 		}
 		catch (SAXException e) {
 			throw new IllegalArgumentException(
-				"Could not load NCIP schema from " + schemaPath, e);
+				"Could not load NCIP schema from " + schemaUrl, e);
 		}
 	}
 
 	/** Convenience factory that resolves the schema via {@link NcipSchemaPath}. */
 	public static NcipSchemaValidator usingDefaultSchema() {
-		return new NcipSchemaValidator(NcipSchemaPath.schemaPath());
+		return new NcipSchemaValidator(NcipSchemaPath.schemaUrl());
 	}
 
 	public void validate(String xml) {

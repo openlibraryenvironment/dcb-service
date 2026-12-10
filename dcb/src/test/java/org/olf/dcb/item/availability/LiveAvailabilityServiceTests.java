@@ -49,6 +49,7 @@ import org.olf.dcb.test.ClusterRecordFixture;
 import org.olf.dcb.test.HostLmsFixture;
 import org.olf.dcb.test.ReferenceValueMappingFixture;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Inject;
 import lombok.SneakyThrows;
 import services.k_int.interaction.sierra.SierraTestUtils;
@@ -73,6 +74,8 @@ class LiveAvailabilityServiceTests {
 
 	@Inject
 	private LiveAvailabilityService liveAvailabilityService;
+	@Inject
+	private MeterRegistry meterRegistry;
 
 	private DataHostLms firstHostLms;
 	private DataHostLms secondHostLms;
@@ -432,6 +435,25 @@ class LiveAvailabilityServiceTests {
 			hasNoItems(),
 			hasNoErrors()
 		));
+	}
+
+	@Test
+	void availabilityMetricIsNotTaggedPerCluster() {
+		// Arrange
+		final var firstCluster = clusterRecordFixture.createClusterRecord(randomUUID(), randomUUID());
+		bibRecordFixture.createBibRecord(randomUUID(), firstHostLms.getId(), "762361", firstCluster);
+		sierraItemsAPIFixture.zeroItemsResponseForBibId("762361");
+
+		final var secondCluster = clusterRecordFixture.createClusterRecord(randomUUID(), randomUUID());
+		bibRecordFixture.createBibRecord(randomUUID(), firstHostLms.getId(), "762362", secondCluster);
+		sierraItemsAPIFixture.zeroItemsResponseForBibId("762362");
+
+		// Act
+		checkAvailability(firstCluster);
+		checkAvailability(secondCluster);
+
+		// Assert
+		assertThat(meterRegistry.find("dcb.availability").tagKeys("cluster").timers(), hasSize(0));
 	}
 
 	@Test
