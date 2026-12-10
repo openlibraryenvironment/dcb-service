@@ -19,7 +19,7 @@ public interface DataChangeLogRetentionConfig {
 	String ROOT = "dcb.data-change-log";
 	String RETENTION = ROOT + ".retention";
 
-	/** Entries older than this are purged daily. At least the undo window, or startup fails. */
+	/** Entries older than this are purged daily. Shorter than the undo window, the undo window is used. */
 	@NotNull
 	@NonNull
 	Duration getRetention();

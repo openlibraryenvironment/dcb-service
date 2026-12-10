@@ -1,11 +1,11 @@
 package org.olf.dcb.core.audit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -45,13 +45,26 @@ class DataChangeLogRetentionConfigTests {
 	}
 
 	@Test
-	void aRetentionShorterThanTheUndoWindowStopsStartup() {
+	void aRetentionShorterThanTheUndoWindowIsRaisedToIt() {
 		final var context = contextWith(Map.of(DataChangeLogRetentionConfig.RETENTION, "10d"));
 
 		try {
-			final var failure = assertThrows(Throwable.class, context::start);
+			context.start();
 
-			assertThat(messages(failure), containsString("shorter than the 30 days"));
+			assertThat(context.getBean(DataChangeLogRetentionJob.class).retention(), is(Duration.ofDays(30)));
+		} finally {
+			close(context);
+		}
+	}
+
+	@Test
+	void aRetentionAtLeastTheUndoWindowIsKept() {
+		final var context = contextWith(Map.of(DataChangeLogRetentionConfig.RETENTION, "730d"));
+
+		try {
+			context.start();
+
+			assertThat(context.getBean(DataChangeLogRetentionJob.class).retention(), is(Duration.ofDays(730)));
 		} finally {
 			close(context);
 		}
@@ -62,14 +75,6 @@ class DataChangeLogRetentionConfigTests {
 			.environments(Environment.TEST)
 			.properties(settings)
 			.build();
-	}
-
-	private static String messages(Throwable failure) {
-		final var messages = new StringBuilder();
-		for (var cause = failure; cause != null; cause = cause.getCause()) {
-			messages.append(cause.getMessage()).append(' ');
-		}
-		return messages.toString();
 	}
 
 	private static void close(ApplicationContext context) {
