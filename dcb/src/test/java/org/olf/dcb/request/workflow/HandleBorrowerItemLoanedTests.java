@@ -174,7 +174,7 @@ class HandleBorrowerItemLoanedTests {
 		patronRequestsFixture.deleteAll();
 		final var repository = mock(PatronRequestRepository.class);
 		final var transition = new HandleBorrowerItemLoaned(repository, mock(HostLmsService.class),
-			patronRequestAuditService, refusedCheckoutAlarm());
+			patronRequestAuditService, mock(BorrowerCheckoutRefusedAlarm.class));
 		final var context = supplierLoanContext(null);
 		patronRequestsFixture.savePatronRequest(context.getPatronRequest());
 		when(repository.saveOrUpdate(any())).thenReturn(Mono.just(context.getPatronRequest()));
@@ -192,7 +192,7 @@ class HandleBorrowerItemLoanedTests {
 		patronRequestsFixture.deleteAll();
 		final var repository = mock(PatronRequestRepository.class);
 		final var transition = new HandleBorrowerItemLoaned(repository, mock(HostLmsService.class),
-			patronRequestAuditService, refusedCheckoutAlarm());
+			patronRequestAuditService, mock(BorrowerCheckoutRefusedAlarm.class));
 		final var context = supplierLoanContext("[V-98765]").setLenderSystemCode(null);
 		patronRequestsFixture.savePatronRequest(context.getPatronRequest());
 		when(repository.saveOrUpdate(any())).thenReturn(Mono.just(context.getPatronRequest()));
