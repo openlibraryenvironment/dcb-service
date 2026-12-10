@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.olf.dcb.graphql.GraphQLAudit;
 import org.olf.dcb.test.DcbTest;
@@ -39,10 +40,18 @@ class LibraryUserProvisioningAuditTests {
 		return provider;
 	}
 
+	private final UUID library = UUID.randomUUID();
+	private final UUID account = UUID.randomUUID();
+
+	// Inserted directly, so no fixture removes them; a library left with an account fails every later class that clears libraries
+	@AfterEach
+	void removeTheAccountAndItsLibrary() {
+		sql.run(Map.of(), "delete from library_user_account where id = '%s'".formatted(account));
+		sql.run(Map.of(), "delete from library where id = '%s'".formatted(library));
+	}
+
 	@Test
 	void disablingAnAccountRecordsWhoDidIt() {
-		final var library = UUID.randomUUID();
-		final var account = UUID.randomUUID();
 		sql.run(Map.of(), """
 			insert into library (id, agency_code, full_name, abbreviated_name, short_name)
 			values ('%s', 'AUDIT', 'Westbrook University Library', 'Westbrook', 'WBU')""".formatted(library));
