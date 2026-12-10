@@ -159,7 +159,7 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 
 				rwc.getPatronRequest().setNeedsAttention(Boolean.TRUE);
 
-				return patronRequestAuditService.addErrorAuditEntry(
+				return patronRequestAuditService.addAuditEntry(
 						rwc.getPatronRequest(),
 						"NO BARCODE FOR PATRON VIRTUAL IDENTITY. UNABLE TO CHECK OUT")
 					.thenReturn(rwc);
@@ -167,7 +167,7 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 		} else {
 			log.error("Missing data attempting to set home item off campus {} {} {}",
 				rwc, rwc.getSupplierRequest(), rwc.getPatronVirtualIdentity());
-			return patronRequestAuditService.addErrorAuditEntry(
+			return patronRequestAuditService.addAuditEntry(
 					rwc.getPatronRequest(),
 					String.format(
 						"Missing data attempting to set home item off campus %s %s %s",
@@ -323,7 +323,7 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 		log.error("NO BARCODE FOR PATRON HOME IDENTITY. UNABLE TO CHECK OUT for request {}",
 			rwc.getPatronRequest().getId());
 
-		return patronRequestAuditService.addErrorAuditEntry(
+		return patronRequestAuditService.addAuditEntry(
 				rwc.getPatronRequest(),
 				"NO BARCODE FOR PATRON HOME IDENTITY. UNABLE TO CHECK OUT")
 			.thenReturn(rwc);

@@ -380,6 +380,14 @@ public Status getNextExpectedStatus(String activeWorkflow) {
 		return this.status;
 	}
 
+	/**
+	 * The one way into ERROR: an audit row into ERROR is refused for a request this has not moved,
+	 * and only this class may otherwise set the status to ERROR (ErrorStatusArchitectureTests).
+	 */
+	public PatronRequest moveIntoError() {
+		return setStatus(ERROR);
+	}
+
 	@JsonIgnore
 	public PatronRequest setStatus(Status status) {
 

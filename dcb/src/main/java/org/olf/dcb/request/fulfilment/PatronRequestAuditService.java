@@ -60,7 +60,9 @@ public class PatronRequestAuditService {
 	 *
 	 * @param patronRequest the patron request to add an audit entry for
 	 * @param from the status the patron request was in
-	 * @param to the status the patron request is now in
+	 * @param to the status the patron request is now in. ERROR is refused unless the request is in ERROR,
+	 *   see {@link PatronRequest#moveIntoError()}: the row is then written with the request's current
+	 *   status as both from and to, so a defect in a caller never fails the caller's own error handling
 	 * @param message the message for the audit
 	 * @param auditData the initial data to include in the audit; copied, never changed
 	 * @return a publisher containing the audit entry
@@ -68,12 +70,20 @@ public class PatronRequestAuditService {
 	public Mono<PatronRequestAudit> addAuditEntry(PatronRequest patronRequest,
 		Status from, Status to, Optional<String> message, Optional<Map<String, Object>> auditData) {
 
+		final var current = getValueOrNull(patronRequest, PatronRequest::getStatus);
+		final var refused = to == ERROR && current != ERROR;
+
+		if (refused) {
+			log.error("Refused an audit into ERROR for request {}, which is {}: written as a message",
+				getValueOrNull(patronRequest, PatronRequest::getId), current);
+		}
+
 		var builder = PatronRequestAudit.builder()
 			.id(UUID.randomUUID())
 			.patronRequest(patronRequest)
 			.auditDate(Instant.now())
-			.fromStatus(from)
-			.toStatus(to);
+			.fromStatus(refused ? current : from)
+			.toStatus(refused ? current : to);
 
 		// A copy: callers pass Map.of(...), which cannot take the metrics added here
 		final var data = updateAuditData(new HashMap<>(auditData.orElseGet(Map::of)), patronRequest);
@@ -139,20 +149,6 @@ public class PatronRequestAuditService {
 	public Mono<PatronRequestAudit> addAuditEntry(PatronRequest pr, String message) {
 		return this.addAuditEntry(pr, pr.getStatus(), pr.getStatus(),
 			Optional.ofNullable(message), empty());
-	}
-
-	public Mono<PatronRequestAudit> addErrorAuditEntry(PatronRequest patronRequest,
-		String message) {
-
-		return addErrorAuditEntry(patronRequest, patronRequest.getStatus(), message, new HashMap<>());
-	}
-
-	public Mono<PatronRequestAudit> addErrorAuditEntry(
-		PatronRequest patronRequest, Status fromStatus, String message,
-		Map<String, Object> data) {
-
-		return addAuditEntry(patronRequest, fromStatus, ERROR,
-			Optional.ofNullable(message), Optional.ofNullable(data));
 	}
 
 	public Mono<? extends PatronRequest> auditActionEmpty(

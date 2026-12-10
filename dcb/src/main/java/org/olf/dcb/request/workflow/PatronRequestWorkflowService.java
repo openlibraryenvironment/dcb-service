@@ -265,7 +265,7 @@ public class PatronRequestWorkflowService {
 				}
 
 				// If we don't do this, then a subsequent save of the patron request can overwrite the status we explicitly set
-				patronRequest.setStatus(ERROR);
+				patronRequest.moveIntoError();
 
 				final var prId = patronRequest.getId();
 
@@ -295,8 +295,8 @@ public class PatronRequestWorkflowService {
 				meterRegistry.counter(ERROR_METRIC, "from", String.valueOf(fromState)).increment();
 
 				return Mono.from(patronRequestRepository.updateStatusWithError(prId, message))
-					.then(patronRequestAuditService.addErrorAuditEntry(
-						patronRequest, fromState, message, auditData))
+					.then(patronRequestAuditService.addAuditEntry(
+						patronRequest, fromState, ERROR, Optional.of(message), Optional.of(auditData)))
 					.then(lenderHoldOnError.settle(patronRequest, fromState, throwable))
 					.onErrorResume(saveError -> {
 						log.error("WORKFLOW Could not update PatronRequest with error state", saveError);

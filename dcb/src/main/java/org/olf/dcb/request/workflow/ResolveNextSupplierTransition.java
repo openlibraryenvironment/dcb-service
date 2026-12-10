@@ -270,7 +270,7 @@ public class ResolveNextSupplierTransition extends AbstractPatronRequestStateTra
 					"next", "Once a library that refused has changed its configuration, roll the request back from "
 						+ "ERROR. DCB then looks again at every library that refused it before the rollback."))
 				.thenReturn(explained))
-			.map(explained -> context.setPatronRequest(explained.setStatus(ERROR)))
+			.map(explained -> context.setPatronRequest(explained.moveIntoError()))
 			.then();
 	}
 

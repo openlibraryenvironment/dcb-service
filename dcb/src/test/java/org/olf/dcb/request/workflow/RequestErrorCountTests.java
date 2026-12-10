@@ -4,7 +4,6 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -48,7 +47,7 @@ class RequestErrorCountTests {
 			.build();
 
 		when(patronRequestRepository.updateStatusWithError(any(), anyString())).thenReturn(Mono.empty());
-		when(auditService.addErrorAuditEntry(any(), any(), anyString(), anyMap())).thenReturn(Mono.empty());
+		when(auditService.addAuditEntry(any(PatronRequest.class), any(), any(), any(), any())).thenReturn(Mono.empty());
 		when(lenderHoldOnError.settle(any(), any(), any())).thenReturn(Mono.empty());
 
 		assertThrows(IllegalStateException.class, () -> Flux.<PatronRequest>error(new IllegalStateException("refused"))
