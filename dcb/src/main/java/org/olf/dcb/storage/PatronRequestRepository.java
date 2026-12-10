@@ -690,17 +690,16 @@ public interface PatronRequestRepository {
 		@Nullable Instant endDate
 	);
 
-	// Flow time-series: transitions INTO each status per bucket, from the audit trail. Obeys the
-	// window contract on TimeBucket - see that enum.
+	// Flow time-series: status changes INTO each status per bucket; obeys the window contract
+	// on TimeBucket. A message-only audit stamps the current status as both from and to, so
+	// only rows where they differ count. Nothing changes a request INTO SUBMITTED_TO_DCB, so
+	// that series counts requests by date_created and its audit rows are excluded.
 	//
-	// Bounds are LocalDateTime, NOT Instant: audit_date is timestamp WITHOUT time zone holding
-	// UTC, so binding UTC local date times keeps date_trunc and generate_series in the same
-	// frame as the column. :bucket is enum-owned, never caller text.
-	//
-	// The bucket comes back AT TIME ZONE 'UTC' for the same reason in reverse. TimeSeriesPoint
-	// holds an Instant, and reading one from a timestamp WITHOUT time zone takes its offset
-	// from the JVM default - the deployment's zone rather than the column's - so every bucket
-	// shifted on any host that is not UTC.
+	// Bounds are LocalDateTime, NOT Instant: audit_date and date_created are both timestamp
+	// WITHOUT time zone holding UTC, so binding UTC local date times keeps date_trunc and
+	// generate_series in their frame. :bucket is enum-owned, never caller text. The bucket comes
+	// back AT TIME ZONE 'UTC' for the same reason in reverse: an Instant read from a timestamp
+	// WITHOUT time zone otherwise takes the JVM's zone and shifts every bucket off a UTC host.
 	@Query(
 		value = """
 			WITH bucketed AS (
@@ -710,10 +709,21 @@ public interface PatronRequestRepository {
 				FROM patron_request_audit pra
 				JOIN patron_request pr ON pr.id = pra.patron_request_id
 				WHERE pra.to_status IS NOT NULL
+				  AND pra.to_status <> 'SUBMITTED_TO_DCB'
+				  AND pra.from_status IS DISTINCT FROM pra.to_status
 				  AND (:libraryCode IS NULL OR (pr.patron_hostlms_code = ANY(string_to_array(:libraryCode, ',')) AND (:agencyCodes IS NULL OR EXISTS (SELECT 1 FROM patron_identity scope_pi JOIN agency scope_a ON scope_a.id = scope_pi.resolved_agency_id WHERE scope_pi.id = pr.requesting_identity_id AND scope_a.code = ANY(string_to_array(:agencyCodes, ','))))))
 				  AND pra.audit_date >= :seriesStart
 				  AND pra.audit_date < :seriesEnd
 				GROUP BY 1, 2
+				UNION ALL
+				SELECT date_trunc(:bucket, pr.date_created) AS bucket,
+				       'SUBMITTED_TO_DCB' AS series,
+				       COUNT(*) AS count
+				FROM patron_request pr
+				WHERE (:libraryCode IS NULL OR (pr.patron_hostlms_code = ANY(string_to_array(:libraryCode, ',')) AND (:agencyCodes IS NULL OR EXISTS (SELECT 1 FROM patron_identity scope_pi JOIN agency scope_a ON scope_a.id = scope_pi.resolved_agency_id WHERE scope_pi.id = pr.requesting_identity_id AND scope_a.code = ANY(string_to_array(:agencyCodes, ','))))))
+				  AND pr.date_created >= :seriesStart
+				  AND pr.date_created < :seriesEnd
+				GROUP BY 1
 			),
 			grid AS (
 				SELECT g.bucket
