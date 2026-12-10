@@ -105,7 +105,9 @@ class DataChangeUndoTests implements TestPropertyProvider {
 
 		undo(change, List.of("ADMIN"));
 
-		assertThat(undo(change, List.of("ADMIN")).getErrors().toString(), containsString("already been undone"));
+		final var again = undo(change, List.of("ADMIN"));
+		assertThat(again.getErrors().toString(), containsString("already been undone"));
+		assertThat(refusalCode(again), is("ALREADY_UNDONE"));
 	}
 
 	@Test
@@ -115,7 +117,9 @@ class DataChangeUndoTests implements TestPropertyProvider {
 		final var change = entry(person, "UPDATE");
 		sql.run(EDITOR, "update person set first_name = 'Later' where id = '%s'".formatted(person));
 
-		assertThat(undo(change, List.of("ADMIN")).getErrors().toString(), containsString("The first name has changed since"));
+		final var result = undo(change, List.of("ADMIN"));
+		assertThat(result.getErrors().toString(), containsString("The first name has changed since"));
+		assertThat(refusalCode(result), is("FIELD_CHANGED"));
 		assertThat(firstName(person), is("Later"));
 	}
 
@@ -219,6 +223,7 @@ class DataChangeUndoTests implements TestPropertyProvider {
 
 		assertThat(check.get("possible"), is(false));
 		assertThat((String) check.get("reason"), containsString("host lms cannot be undone"));
+		assertThat(check.get("reasonCode"), is("TYPE_NOT_UNDOABLE"));
 	}
 
 	@Test
@@ -227,7 +232,9 @@ class DataChangeUndoTests implements TestPropertyProvider {
 		sql.run(EDITOR, "insert into location (id, code, name) values ('%s', 'UNDO-%s', 'New')"
 			.formatted(location, location.toString().substring(0, 8)));
 
-		assertThat((String) check(entry(location, "INSERT")).get("reason"), containsString("location creation cannot be undone"));
+		final var check = check(entry(location, "INSERT"));
+		assertThat((String) check.get("reason"), containsString("location creation cannot be undone"));
+		assertThat(check.get("reasonCode"), is("ACTION_NOT_UNDOABLE"));
 	}
 
 	@Test
@@ -237,7 +244,9 @@ class DataChangeUndoTests implements TestPropertyProvider {
 			.formatted(agency, agency.toString().substring(0, 8)));
 		sql.run(EDITOR, "update agency set is_supplying_agency = false where id = '%s'".formatted(agency));
 
-		assertThat((String) check(entry(agency, "UPDATE")).get("reason"), containsString("is supplying agency"));
+		final var check = check(entry(agency, "UPDATE"));
+		assertThat((String) check.get("reason"), containsString("is supplying agency"));
+		assertThat(check.get("reasonCode"), is("PROTECTED_FIELD"));
 	}
 
 	@Test
@@ -257,6 +266,7 @@ class DataChangeUndoTests implements TestPropertyProvider {
 
 		assertThat(check.get("possible"), is(false));
 		assertThat(check.get("reason"), is("An agency deletion cannot be undone here."));
+		assertThat(check.get("reasonCode"), is("ACTION_NOT_UNDOABLE"));
 		assertThat(undo(entry(location, "DELETE"), List.of("ADMIN")).getErrors().toString(),
 			containsString("An agency deletion cannot be undone here."));
 		assertThat(sql.column("select count(*) from location where id = $1", Long.class, location), is(List.of(0L)));
@@ -275,6 +285,7 @@ class DataChangeUndoTests implements TestPropertyProvider {
 
 		assertThat(check.get("possible"), is(false));
 		assertThat((String) check.get("reason"), containsString("agency no longer exists"));
+		assertThat(check.get("reasonCode"), is("AGENCY_DELETED"));
 	}
 
 	@Test
@@ -290,6 +301,7 @@ class DataChangeUndoTests implements TestPropertyProvider {
 
 		assertThat(check.get("possible"), is(false));
 		assertThat((String) check.get("reason"), containsString("library system no longer exists"));
+		assertThat(check.get("reasonCode"), is("HOST_LMS_DELETED"));
 	}
 
 	@Test
@@ -305,6 +317,7 @@ class DataChangeUndoTests implements TestPropertyProvider {
 
 		assertThat(check.get("possible"), is(false));
 		assertThat((String) check.get("reason"), containsString("library system no longer exists"));
+		assertThat(check.get("reasonCode"), is("HOST_LMS_DELETED"));
 	}
 
 	@Test
@@ -331,6 +344,7 @@ class DataChangeUndoTests implements TestPropertyProvider {
 
 		assertThat(check.get("possible"), is(false));
 		assertThat((String) check.get("reason"), containsString("agency no longer exists"));
+		assertThat(check.get("reasonCode"), is("AGENCY_DELETED"));
 	}
 
 	@Test
@@ -351,6 +365,7 @@ class DataChangeUndoTests implements TestPropertyProvider {
 
 		assertThat(check.get("possible"), is(false));
 		assertThat((String) check.get("reason"), containsString("library no longer exists"));
+		assertThat(check.get("reasonCode"), is("LIBRARY_DELETED"));
 	}
 
 	@Test
@@ -365,6 +380,7 @@ class DataChangeUndoTests implements TestPropertyProvider {
 
 		assertThat(check.possible(), is(false));
 		assertThat(check.reason(), containsString("30 days"));
+		assertThat(check.refusal(), is(DataChangeUndoService.Refusal.OUTSIDE_WINDOW));
 	}
 
 	@Test
@@ -374,7 +390,9 @@ class DataChangeUndoTests implements TestPropertyProvider {
 			insert into data_change_log (id, entity_id, entity_type, action_info, changes, timestamp_logged)
 			values ('%s', '%s', 'person', 'UPDATE', '{}', current_timestamp)""".formatted(entry, UUID.randomUUID()));
 
-		assertThat((String) check(entry).get("reason"), containsString("before changes could be undone"));
+		final var check = check(entry);
+		assertThat((String) check.get("reason"), containsString("before changes could be undone"));
+		assertThat(check.get("reasonCode"), is("RECORDED_BEFORE_UNDO"));
 	}
 
 	@Test
@@ -395,10 +413,15 @@ class DataChangeUndoTests implements TestPropertyProvider {
 			.build());
 	}
 
+	private static Object refusalCode(ExecutionResult result) {
+		assertThat(result.getErrors().toString(), result.getErrors(), hasSize(1));
+		return result.getErrors().get(0).getExtensions().get("code");
+	}
+
 	@SuppressWarnings("unchecked")
 	private Map<String, Object> check(UUID entry) {
 		final var result = graphQL.execute(ExecutionInput.newExecutionInput()
-			.query("query($id: ID!) { dataChangeUndoCheck(id: $id) { possible reason entries availableUntil } }")
+			.query("query($id: ID!) { dataChangeUndoCheck(id: $id) { possible reason reasonCode entries availableUntil } }")
 			.variables(Map.of("id", entry.toString()))
 			.graphQLContext(Map.of("roles", List.of("CONSORTIUM_ADMIN"), "userName", "checker", AGENCY_CODES, List.of()))
 			.build());

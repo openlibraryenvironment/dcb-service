@@ -44,6 +44,7 @@ public class DataChangeLogDataFetchers {
 				.map(check -> Map.<String, Object>of(
 					"possible", check.possible(),
 					"reason", Optional.ofNullable(check.reason()).orElse(""),
+					"reasonCode", check.refusal() == null ? "" : check.refusal().name(),
 					"entries", check.entries(),
 					"availableUntil", check.availableUntil() == null ? "" : check.availableUntil().toString()))
 				.map(DataChangeLogDataFetchers::blankToNull)
@@ -61,8 +62,7 @@ public class DataChangeLogDataFetchers {
 
 			return undoService.undo(id(input.get("id")), context)
 				.map(undone -> Map.<String, Object>of("undone", undone))
-				.onErrorMap(DataChangeUndoService.Refused.class,
-					refused -> new HttpStatusException(HttpStatus.CONFLICT, refused.getMessage()))
+				.onErrorMap(DataChangeUndoService.Refused.class, DataChangeUndoRefusedError::new)
 				.toFuture();
 		};
 	}

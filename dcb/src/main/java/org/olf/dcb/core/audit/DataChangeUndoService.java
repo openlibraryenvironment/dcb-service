@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.r2dbc.spi.Connection;
@@ -33,6 +34,7 @@ import reactor.core.publisher.Mono;
 public class DataChangeUndoService {
 	public static final Duration WINDOW = Duration.ofDays(30);
 	public static final int MAX_ENTRIES = 2_500;
+	private static final String REFUSED = "undo refused: ";
 
 	/** How a record type may be undone: which actions, how a new one is removed, and which columns never. */
 	record Rule(Set<String> actions, String removal, Set<String> protectedColumns) {
@@ -63,8 +65,54 @@ public class DataChangeUndoService {
 		Map.entry("consortium_functional_setting", Rule.all("delete")),
 		Map.entry("announcement", Rule.all("delete")));
 
-	/** Whether a change may be undone, and if not, why; with how many entries it would reverse. */
-	public record Check(boolean possible, String reason, int entries, Instant availableUntil) {
+	/**
+	 * Why an undo is refused: the fixed vocabulary DCB Admin translates. A value is never
+	 * renamed or removed once released, as a client may hold a translation for it.
+	 */
+	public enum Refusal {
+		NOT_FOUND,
+		RECORDED_BEFORE_UNDO,
+		OUTSIDE_WINDOW,
+		ALREADY_UNDONE,
+		TOO_MANY_CHANGES,
+		TYPE_NOT_UNDOABLE,
+		ACTION_NOT_UNDOABLE,
+		PROTECTED_FIELD,
+		RECORD_DELETED,
+		RECORD_CHANGED,
+		FIELD_CHANGED,
+		RECORD_EXISTS,
+		AGENCY_DELETED,
+		HOST_LMS_DELETED,
+		LIBRARY_DELETED,
+		DEPENDENT_RECORDS,
+		/** A refusal from data_change_undo_apply that no pattern below names. */
+		NOT_POSSIBLE
+	}
+
+	/**
+	 * data_change_undo_apply's refusals, after "undo refused: ", in the order they are tried.
+	 * DataChangeUndoRefusalCodesTests holds every refusal the function raises to one of these.
+	 */
+	private static final List<Map.Entry<Pattern, Refusal>> FUNCTION_REFUSALS = List.of(
+		Map.entry(Pattern.compile("no such change"), Refusal.NOT_FOUND),
+		Map.entry(Pattern.compile("the changed record has no id"), Refusal.ACTION_NOT_UNDOABLE),
+		Map.entry(Pattern.compile("its agency no longer exists"), Refusal.AGENCY_DELETED),
+		Map.entry(Pattern.compile("its library system no longer exists"), Refusal.HOST_LMS_DELETED),
+		Map.entry(Pattern.compile("its library no longer exists"), Refusal.LIBRARY_DELETED),
+		Map.entry(Pattern.compile("the record has since been deleted"), Refusal.RECORD_DELETED),
+		Map.entry(Pattern.compile("the record has changed since"), Refusal.RECORD_CHANGED),
+		Map.entry(Pattern.compile("the record exists again"), Refusal.RECORD_EXISTS),
+		Map.entry(Pattern.compile("the .+ has changed since"), Refusal.FIELD_CHANGED),
+		Map.entry(Pattern.compile("a new .+ cannot be removed by undo"), Refusal.ACTION_NOT_UNDOABLE),
+		Map.entry(Pattern.compile(".+ no longer exists"), Refusal.TYPE_NOT_UNDOABLE),
+		Map.entry(Pattern.compile(".+ cannot be undone"), Refusal.ACTION_NOT_UNDOABLE));
+
+	/**
+	 * Whether a change may be undone, and if not, why: the code to translate, and the reason in
+	 * English; with how many entries it would reverse.
+	 */
+	public record Check(boolean possible, Refusal refusal, String reason, int entries, Instant availableUntil) {
 	}
 
 	record Entry(UUID id, String entityType, String action, Instant logged, UUID operation, String changes) {
@@ -94,8 +142,9 @@ public class DataChangeUndoService {
 						return apply(status.getConnection(), entries).thenReturn(entries.size());
 					})
 				.reduce((earlier, later) -> later)
-				.map(count -> new Check(true, null, count, entries.get(0).logged().plus(WINDOW))))
-			.onErrorResume(Refused.class, refused -> Mono.just(new Check(false, refused.getMessage(), 0, null)));
+				.map(count -> new Check(true, null, null, count, entries.get(0).logged().plus(WINDOW))))
+			.onErrorResume(Refused.class, refused ->
+				Mono.just(new Check(false, refused.refusal(), refused.getMessage(), 0, null)));
 	}
 
 	/** Undoes the entry's whole operation, or refuses with the reason. Returns the entries reversed. */
@@ -111,31 +160,33 @@ public class DataChangeUndoService {
 	/** The entries to reverse, newest first, or a refusal. */
 	private Mono<List<Entry>> plan(UUID entryId) {
 		return entry(entryId)
-			.switchIfEmpty(Mono.error(() -> new Refused("No such change.")))
+			.switchIfEmpty(Mono.error(() -> new Refused(Refusal.NOT_FOUND, "No such change.")))
 			.flatMap(entry -> {
 				if (entry.operation() == null) {
-					return Mono.error(new Refused("This change was recorded before changes could be undone."));
+					return Mono.error(new Refused(Refusal.RECORDED_BEFORE_UNDO,
+						"This change was recorded before changes could be undone."));
 				}
 				if (entry.logged().plus(WINDOW).isBefore(Instant.now(clock))) {
-					return Mono.error(new Refused("Changes can be undone for %d days, and this one is older."
-						.formatted(WINDOW.toDays())));
+					return Mono.error(new Refused(Refusal.OUTSIDE_WINDOW,
+						"Changes can be undone for %d days, and this one is older.".formatted(WINDOW.toDays())));
 				}
 
 				return undone(entry.operation())
 					.flatMap(already -> already
-						? Mono.<List<Entry>>error(new Refused("This change has already been undone."))
+						? Mono.<List<Entry>>error(new Refused(Refusal.ALREADY_UNDONE, "This change has already been undone."))
 						: operationEntries(entry.operation()));
 			})
 			.flatMap(entries -> {
 				if (entries.size() > MAX_ENTRIES) {
-					return Mono.error(new Refused(("This action changed more than %d records, too many to undo here. "
-						+ "Re-import the earlier data instead.").formatted(MAX_ENTRIES)));
+					return Mono.error(new Refused(Refusal.TOO_MANY_CHANGES,
+						("This action changed more than %d records, too many to undo here. "
+							+ "Re-import the earlier data instead.").formatted(MAX_ENTRIES)));
 				}
 
 				for (var entry : entries) {
 					final var refusal = refusal(entry);
 					if (refusal.isPresent()) {
-						return Mono.error(new Refused(refusal.get()));
+						return Mono.error(refusal.get());
 					}
 				}
 
@@ -143,20 +194,23 @@ public class DataChangeUndoService {
 			});
 	}
 
-	static Optional<String> refusal(Entry entry) {
+	static Optional<Refused> refusal(Entry entry) {
 		final var rule = RULES.get(entry.entityType());
 
 		if (rule == null) {
-			return Optional.of("A change to %s cannot be undone here.".formatted(readable(entry.entityType())));
+			return Optional.of(new Refused(Refusal.TYPE_NOT_UNDOABLE,
+				"A change to %s cannot be undone here.".formatted(readable(entry.entityType()))));
 		}
 		if (!rule.actions().contains(entry.action())) {
-			return Optional.of("%s cannot be undone here.".formatted(withArticle(readable(entry.entityType()) + " " + past(entry.action()))));
+			return Optional.of(new Refused(Refusal.ACTION_NOT_UNDOABLE, "%s cannot be undone here."
+				.formatted(withArticle(readable(entry.entityType()) + " " + past(entry.action())))));
 		}
 
 		return rule.protectedColumns().stream()
 			.filter(column -> entry.changes() != null && entry.changes().contains("\"" + column + "\""))
 			.findFirst()
-			.map(column -> "This change includes %s, which cannot be undone here.".formatted(readable(column)));
+			.map(column -> new Refused(Refusal.PROTECTED_FIELD,
+				"This change includes %s, which cannot be undone here.".formatted(readable(column))));
 	}
 
 	private static Mono<Void> apply(Connection connection, List<Entry> entries) {
@@ -173,17 +227,26 @@ public class DataChangeUndoService {
 	// The function refuses in words meant for staff; anything else is not a refusal
 	private static Throwable asRefusal(R2dbcException failure) {
 		final var message = Optional.ofNullable(failure.getMessage()).orElse("");
-		final var marker = message.indexOf("undo refused: ");
+		final var marker = message.indexOf(REFUSED);
 
 		if (marker >= 0) {
-			final var reason = message.substring(marker + "undo refused: ".length());
-			return new Refused(Character.toUpperCase(reason.charAt(0)) + reason.substring(1) + ".");
+			final var reason = message.substring(marker + REFUSED.length());
+			return new Refused(refusalFor(reason), Character.toUpperCase(reason.charAt(0)) + reason.substring(1) + ".");
 		}
 		if ("23503".equals(failure.getSqlState())) {
-			return new Refused("Other records now depend on this one, so it cannot be undone.");
+			return new Refused(Refusal.DEPENDENT_RECORDS, "Other records now depend on this one, so it cannot be undone.");
 		}
 
 		return failure;
+	}
+
+	/** The code for one of data_change_undo_apply's refusals, given its text after "undo refused: ". */
+	static Refusal refusalFor(String reason) {
+		return FUNCTION_REFUSALS.stream()
+			.filter(known -> known.getKey().matcher(reason).matches())
+			.map(Map.Entry::getValue)
+			.findFirst()
+			.orElse(Refusal.NOT_POSSIBLE);
 	}
 
 	private Mono<Entry> entry(UUID id) {
@@ -236,10 +299,17 @@ public class DataChangeUndoService {
 		};
 	}
 
-	/** A refusal staff can read. */
+	/** A refusal: its code, and the reason in English as the message. */
 	public static final class Refused extends RuntimeException {
-		Refused(String message) {
+		private final Refusal refusal;
+
+		Refused(Refusal refusal, String message) {
 			super(message, null, false, false);
+			this.refusal = refusal;
+		}
+
+		public Refusal refusal() {
+			return refusal;
 		}
 	}
 }

@@ -964,11 +964,37 @@ type DataChangeLog {
 
 type DataChangeUndoCheck {
 	possible: Boolean!
-	"Why not, when it is not possible."
+	"Why not, when it is not possible, in English."
 	reason: String
+	"Why not, when it is not possible, as a code to translate. A refused undoDataChange carries the same code in its error's extensions.code."
+	reasonCode: DataChangeUndoRefusal
 	"How many entries the undo would reverse."
 	entries: Int!
 	availableUntil: String
+}
+
+"""
+Why an undo is refused. A value is never renamed or removed once released; a client shows a
+general refusal for one it does not know.
+"""
+enum DataChangeUndoRefusal {
+	NOT_FOUND
+	RECORDED_BEFORE_UNDO
+	OUTSIDE_WINDOW
+	ALREADY_UNDONE
+	TOO_MANY_CHANGES
+	TYPE_NOT_UNDOABLE
+	ACTION_NOT_UNDOABLE
+	PROTECTED_FIELD
+	RECORD_DELETED
+	RECORD_CHANGED
+	FIELD_CHANGED
+	RECORD_EXISTS
+	AGENCY_DELETED
+	HOST_LMS_DELETED
+	LIBRARY_DELETED
+	DEPENDENT_RECORDS
+	NOT_POSSIBLE
 }
 
 input UndoDataChangeInput {
