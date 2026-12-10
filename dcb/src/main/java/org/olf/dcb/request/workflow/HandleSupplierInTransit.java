@@ -15,6 +15,7 @@ import org.olf.dcb.core.interaction.HostLmsItem;
 import org.olf.dcb.core.interaction.HostLmsRequest;
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.PatronRequest.Status;
+import org.olf.dcb.core.model.SupplierRequest;
 import org.olf.dcb.request.fulfilment.PatronRequestAuditService;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
 import org.olf.dcb.statemodel.DCBGuardCondition;
@@ -82,7 +83,7 @@ public class HandleSupplierInTransit implements PatronRequestStateTransition {
 
 	public Mono<RequestWorkflowContext> updatePatronItem(RequestWorkflowContext rwc) {
 
-		log.debug("updatePatronItem: {}", rwc);
+		log.debug("updatePatronItem: {}", getValueOrNull(rwc.getPatronRequest(), PatronRequest::getId));
 
 		if (rwc.getPatronRequest().getLocalItemId() != null) {
 			log.debug("Update patron system item: {}", rwc.getPatronRequest().getLocalItemId());
@@ -145,7 +146,7 @@ public class HandleSupplierInTransit implements PatronRequestStateTransition {
 
 		log.debug("Consider HandleSupplierInTransit - status: {}, supplierRequest: {}",
 			ctx.getPatronRequest().getStatus(),
-			ctx.getSupplierRequest());
+			getValueOrNull(ctx.getSupplierRequest(), SupplierRequest::getId));
 
 		boolean hasValidStatus = getPossibleSourceStatus().contains(ctx.getPatronRequest().getStatus());
 		boolean hasSupplierRequest = ctx.getSupplierRequest() != null;

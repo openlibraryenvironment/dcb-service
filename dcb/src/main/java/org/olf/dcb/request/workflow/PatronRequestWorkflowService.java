@@ -1,5 +1,6 @@
 package org.olf.dcb.request.workflow;
 
+import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 import static io.micronaut.core.util.StringUtils.isNotEmpty;
 import static org.olf.dcb.core.interaction.UnexpectedHttpResponseProblem.hasUnknownOutcome;
 import static org.olf.dcb.core.model.PatronRequest.Status.ERROR;
@@ -93,7 +94,7 @@ public class PatronRequestWorkflowService {
 	 * Initiate a new request workflow
 	 */
 	public void initiate(PatronRequest patronRequest) {
-		log.info("WORKFLOW initiate({})", patronRequest);
+		log.info("WORKFLOW initiate({})", getValueOrNull(patronRequest, PatronRequest::getId));
 
 		// Inspired by https://blogs.ashrithgn.com/adding-transaction-trace-id-correlation-id-for-each-request-in-micronaut-for-tracing-the-log-easily/
 		MDC.put("prID", patronRequest.getId().toString());
@@ -107,7 +108,7 @@ public class PatronRequestWorkflowService {
 	 * Try to progress the identified patron request. This is the main entry point for trying to progress a patron request.
 	 */
 	public Mono<PatronRequest> progressAll(PatronRequest patronRequest) {
-		log.debug("WORKFLOW progressAll({})", patronRequest);
+		log.debug("WORKFLOW progressAll({})", getValueOrNull(patronRequest, PatronRequest::getId));
 
 		return requestWorkflowContextHelper.fromPatronRequest(patronRequest)
 			.flatMap( ctx -> this.progressUsing(ctx, getApplicableTransitionFor(ctx) ));

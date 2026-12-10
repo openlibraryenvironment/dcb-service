@@ -2,12 +2,13 @@ package org.olf.dcb.request.workflow;
 
 import static org.olf.dcb.request.fulfilment.PatronRequestAuditService.auditThrowable;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
+import static services.k_int.utils.MapUtils.putNonNullValue;
 
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.interaction.CheckoutItemCommand;
@@ -118,17 +119,18 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 
 				String home_item_barcode = rwc.getSupplierRequest().getLocalItemBarcode();
 
-				log.info("Update check home item out : {} to {} at {}",
-					home_item_barcode, patron_barcodes[0], rwc.getLenderSystemCode());
+				final var virtualIdentityId = getValueOrNull(rwc.getPatronVirtualIdentity(), PatronIdentity::getId);
+
+				log.info("Update check home item out : {} to virtual identity {} at {}",
+					home_item_barcode, virtualIdentityId, rwc.getLenderSystemCode());
 
 				return hostLmsService.getClientFor(rwc.getLenderSystemCode())
 					.flatMap(hostLmsClient -> checkoutItemToPatronIfEnabled(rwc, hostLmsClient, patron_barcodes))
 					.doOnNext(srwc -> {
 						String homeItemBarcode = Objects.toString(home_item_barcode, "unknown");
 						String lenderSystemCode = Objects.toString(rwc.getLenderSystemCode(), "unknown");
-						String patronBarcode =  Objects.toString(patron_barcodes[0], "unknown");
-						String message = String.format("Home item (b=%s@%s) checked out to virtual patron (b=%s)",
-							homeItemBarcode, lenderSystemCode, patronBarcode
+						String message = String.format("Home item (b=%s@%s) checked out to virtual patron (identity %s)",
+							homeItemBarcode, lenderSystemCode, virtualIdentityId
 						);
 						rwc.getWorkflowMessages().add(message);
 					})
@@ -137,7 +139,7 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 							rwc.getLenderSystemCode(), error);
 
 						var auditData = new HashMap<String, Object>();
-						auditData.put("virtual-patron-barcode", Arrays.toString(patron_barcodes));
+						auditData.put("virtual-identity-id", virtualIdentityId);
 						auditData.put("home-item-barcode", home_item_barcode);
 						auditData.put("lender-system-code", rwc.getLenderSystemCode());
 						auditThrowable(auditData, "Throwable", error);
@@ -153,9 +155,8 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 					.thenReturn(rwc);
 			} else {
 
-				log.error(
-					"NO BARCODE FOR PATRON VIRTUAL IDENTITY. UNABLE TO CHECK OUT {}",
-					rwc.getPatronVirtualIdentity().getLocalBarcode());
+				log.error("NO BARCODE FOR PATRON VIRTUAL IDENTITY. UNABLE TO CHECK OUT for request {}",
+					getValueOrNull(rwc.getPatronRequest(), PatronRequest::getId));
 
 				rwc.getPatronRequest().setNeedsAttention(Boolean.TRUE);
 
@@ -165,15 +166,33 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 					.thenReturn(rwc);
 			}
 		} else {
-			log.error("Missing data attempting to set home item off campus {} {} {}",
-				rwc, rwc.getSupplierRequest(), rwc.getPatronVirtualIdentity());
-			return patronRequestAuditService.addAuditEntry(
-					rwc.getPatronRequest(),
-					String.format(
-						"Missing data attempting to set home item off campus %s %s %s",
-						rwc, rwc.getSupplierRequest(), rwc.getPatronVirtualIdentity()))
-				.thenReturn(rwc);
+			return auditMissingCheckoutData(rwc, supplierRequest);
 		}
+	}
+
+	// Identifiers and what was missing only: an identity's or the context's toString carries barcodes
+	private Mono<RequestWorkflowContext> auditMissingCheckoutData(RequestWorkflowContext rwc,
+		SupplierRequest supplierRequest) {
+
+		final var virtualIdentity = rwc.getPatronVirtualIdentity();
+
+		final var message = ("Missing data attempting to set home item off campus: supplierRequestMissing=%s, "
+			+ "localItemIdMissing=%s, lenderSystemCodeMissing=%s, virtualIdentityMissing=%s").formatted(
+			supplierRequest == null,
+			getValueOrNull(supplierRequest, SupplierRequest::getLocalItemId) == null,
+			rwc.getLenderSystemCode() == null,
+			virtualIdentity == null);
+
+		final var auditData = new HashMap<String, Object>();
+		putNonNullValue(auditData, "supplierRequestId", getValueOrNull(supplierRequest, SupplierRequest::getId));
+		putNonNullValue(auditData, "virtualIdentityId", getValueOrNull(virtualIdentity, PatronIdentity::getId));
+
+		log.error("{} for request {}, supplier request {}, virtual identity {}", message,
+			getValueOrNull(rwc.getPatronRequest(), PatronRequest::getId),
+			auditData.get("supplierRequestId"), auditData.get("virtualIdentityId"));
+
+		return patronRequestAuditService.addAuditEntry(rwc.getPatronRequest(), message, auditData)
+			.thenReturn(rwc);
 	}
 
 	private static boolean hasDeclarativeProtocol(
@@ -258,8 +277,8 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 			.doOnNext(ok -> rwc.getPatronRequest()
 				.setLocalItemStatus(HostLmsItem.ITEM_LOANED)
 				.setLoanedAtPatronLibrary(Boolean.TRUE))
-			.map(ok -> logSuccessfulCheckout(rwc, command.getItemId(), command.getPatronBarcode()))
-			.onErrorResume(error -> handleCheckoutError(error, rwc, command.getItemId(), command.getPatronBarcode()));
+			.map(ok -> logSuccessfulCheckout(rwc, command.getItemId()))
+			.onErrorResume(error -> handleCheckoutError(error, rwc, command.getItemId()));
 	}
 
 	private CheckoutItemCommand buildCheckoutCommand(RequestWorkflowContext rwc) {
@@ -288,22 +307,26 @@ public class HandleBorrowerItemLoaned implements PatronRequestStateTransition {
 		return barcodes != null && barcodes.length > 0 ? barcodes[0] : null;
 	}
 
-	private RequestWorkflowContext logSuccessfulCheckout(RequestWorkflowContext rwc, String localItemId, String patronBarcode) {
+	private RequestWorkflowContext logSuccessfulCheckout(RequestWorkflowContext rwc, String localItemId) {
 		String patronSystemCode = Objects.toString(rwc.getPatronSystemCode(), "unknown");
-		String message = String.format("Home item (b=%s@%s) checked out to home patron (b=%s)",
-			localItemId, patronSystemCode, patronBarcode);
+		String message = String.format("Home item (b=%s@%s) checked out to home patron (identity %s)",
+			localItemId, patronSystemCode, homeIdentityId(rwc));
 		rwc.getWorkflowMessages().add(message);
 
 		return rwc;
 	}
 
+	private static UUID homeIdentityId(RequestWorkflowContext rwc) {
+		return getValueOrNull(rwc, RequestWorkflowContext::getPatronHomeIdentity, PatronIdentity::getId);
+	}
+
 	private Mono<RequestWorkflowContext> handleCheckoutError(Throwable error, RequestWorkflowContext rwc,
-		String localItemId, String patronBarcode) {
+		String localItemId) {
 		log.error("Problem checking out item {} to the home patron at {}", localItemId,
 			rwc.getPatronSystemCode(), error);
 
 		var auditData = new HashMap<String, Object>();
-		auditData.put("patron-barcode", patronBarcode);
+		auditData.put("patron-identity-id", homeIdentityId(rwc));
 		auditData.put("home-item-id", localItemId);
 		auditData.put("patron-system-code", rwc.getPatronSystemCode());
 		auditThrowable(auditData, "Throwable", error);

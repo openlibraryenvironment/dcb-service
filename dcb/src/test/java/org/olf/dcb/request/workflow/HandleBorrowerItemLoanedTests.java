@@ -188,6 +188,24 @@ class HandleBorrowerItemLoanedTests {
 	}
 
 	@Test
+	void missingCheckoutDataIsRecordedWithoutTheVirtualPatronsBarcode() {
+		patronRequestsFixture.deleteAll();
+		final var repository = mock(PatronRequestRepository.class);
+		final var transition = new HandleBorrowerItemLoaned(repository, mock(HostLmsService.class),
+			patronRequestAuditService, refusedCheckoutAlarm());
+		final var context = supplierLoanContext("[V-98765]").setLenderSystemCode(null);
+		patronRequestsFixture.savePatronRequest(context.getPatronRequest());
+		when(repository.saveOrUpdate(any())).thenReturn(Mono.just(context.getPatronRequest()));
+
+		singleValueFrom(transition.attempt(context));
+
+		final var audit = patronRequestsFixture.findOnlyAuditEntry(context.getPatronRequest());
+		assertThat(audit.getBriefDescription(), containsString("Missing data attempting to set home item off campus"));
+		assertThat(audit.getBriefDescription(), not(containsString("V-98765")));
+		assertThat(String.valueOf(audit.getAuditData()), not(containsString("V-98765")));
+	}
+
+	@Test
 	void aLoanMadeAtThePatronsLibraryIsRecorded() {
 		final var hostLmsService = mock(HostLmsService.class);
 		final var borrower = mock(HostLmsClient.class);

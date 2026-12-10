@@ -1,11 +1,13 @@
 package org.olf.dcb.request.workflow;
 
+import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 import static org.olf.dcb.core.model.PatronRequest.Status.CONFIRMED;
 import static org.olf.dcb.core.model.PatronRequest.Status.HANDED_OFF_AS_LOCAL;
 
 import java.util.List;
 import java.util.Optional;
 
+import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.PatronRequest.Status;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
 
@@ -39,7 +41,8 @@ public class HandleHandOffAsLocalRequest implements PatronRequestStateTransition
 				context.getPatronRequest().setStatus(HANDED_OFF_AS_LOCAL);
 				context.getWorkflowMessages().add("Same Host/Agency request handed off as local transaction after hold placed with lender");
 
-				log.info("Same Host/Agency request handed off as local only after hold placed with lender: {}", context.getPatronRequest());
+				log.info("Same Host/Agency request handed off as local only after hold placed with lender: {}",
+					getValueOrNull(context.getPatronRequest(), PatronRequest::getId));
 				return context;
 			})
 			.doOnError(error -> {		

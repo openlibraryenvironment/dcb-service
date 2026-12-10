@@ -46,7 +46,14 @@ public class PatronRequestAuditService {
 	}
 
 	private void log(PatronRequestAudit auditEntry) {
-		log.debug("AUDIT LOGGED: {}", auditEntry);
+		log.debug("AUDIT LOGGED: {} for request {} ({} to {})", getValueOrNull(auditEntry, PatronRequestAudit::getId),
+			requestIdOf(auditEntry), getValueOrNull(auditEntry, PatronRequestAudit::getFromStatus),
+			getValueOrNull(auditEntry, PatronRequestAudit::getToStatus));
+	}
+
+	// The entry's toString carries its audit data, which can hold whatever a caller put there
+	private static UUID requestIdOf(PatronRequestAudit auditEntry) {
+		return getValueOrNull(auditEntry, PatronRequestAudit::getPatronRequest, PatronRequest::getId);
 	}
 
 	public Mono<PatronRequestAudit> addAuditEntry(PatronRequest patronRequest,
@@ -126,7 +133,8 @@ public class PatronRequestAuditService {
 			.flatMap(auditEntry -> Mono.from(patronRequestAuditRepository.save(auditEntry))
 				.cast(PatronRequestAudit.class))
 			.doOnSuccess(this::log)
-			.doOnError(error -> log.error("Error attempting to write audit for {}", pra, error))
+			.doOnError(error -> log.error("Error attempting to write audit {} for request {}", pra.getId(),
+				requestIdOf(pra), error))
 			// protect against audit failures
 			.onErrorResume(error -> Mono.just(pra));
 	}
