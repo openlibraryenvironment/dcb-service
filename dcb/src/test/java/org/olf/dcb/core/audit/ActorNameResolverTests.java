@@ -6,7 +6,6 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -26,7 +25,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.env.Environment;
-import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.security.authentication.Authentication;
 
 @TestInstance(TestInstance.Lifecycle.PER_METHOD)
@@ -94,21 +92,34 @@ class ActorNameResolverTests {
 	}
 
 	@Test
-	void anEmptyMissingOrBlankListIsRefused() {
-		assertThrows(ConfigurationException.class, () -> new ActorNameResolver(List.of()));
-		assertThrows(ConfigurationException.class, () -> new ActorNameResolver(null));
-		assertThrows(ConfigurationException.class, () -> new ActorNameResolver(Arrays.asList("email", " ")));
+	void anEmptyOrMissingListNamesFromPreferredUsername() {
+		final var claims = Map.<String, Object>of("sub", "s", "preferred_username", "jsmith", "email", "jo@example.org");
+
+		assertThat(new ActorNameResolver(List.of()).nameOf(Authentication.build("n", claims)), is("jsmith"));
+		assertThat(new ActorNameResolver(null).nameOf(Authentication.build("n", claims)), is("jsmith"));
+		assertThat(new ActorNameResolver(null).nameOf(Authentication.build("n", Map.of("sub", "s", "email", "E"))), is("s"));
 	}
 
 	@Test
-	void anEmptyListStopsStartup() {
+	void aBlankEntryIsIgnored() {
+		final var resolver = new ActorNameResolver(Arrays.asList(" ", "email", null));
+
+		assertThat(resolver.nameOf(Authentication.build("n", Map.of("sub", "s", "email", "jo@example.org"))),
+			is("jo@example.org"));
+	}
+
+	@Test
+	void anEmptyListStillStarts() {
 		final ApplicationContext context = new DcbTestContainerContextBuilder()
 			.environments(Environment.TEST)
 			.properties(Map.of(ActorNameResolver.CLAIMS, ""))
 			.build();
 
 		try {
-			assertThrows(Throwable.class, context::start);
+			context.start();
+
+			assertThat(context.getBean(ActorNameResolver.class).nameOf(Authentication.build("n",
+				Map.of("sub", "s", "email", "E", "preferred_username", "P"))), is("P"));
 		}
 		finally {
 			if (context.isRunning()) {

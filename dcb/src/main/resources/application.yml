@@ -261,7 +261,7 @@ dcb:
 
   audit:
     # The token claims that name a person in the data change log, in order: the first present
-    # wins, and with none the subject is recorded. Empty or absent stops startup. ActorNameResolver.
+    # wins, and with none the subject is recorded. Empty or absent means preferred_username. ActorNameResolver.
     actor-name-claims:
       - preferred_username
       - email

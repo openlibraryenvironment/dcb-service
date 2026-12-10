@@ -10,7 +10,6 @@ import com.github.benmanes.caffeine.cache.Ticker;
 
 import io.micronaut.context.annotation.Context;
 import io.micronaut.context.annotation.Property;
-import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.security.authentication.Authentication;
 import jakarta.inject.Inject;
@@ -29,6 +28,7 @@ import lombok.extern.slf4j.Slf4j;
 @Context
 public class ActorNameResolver {
 	public static final String CLAIMS = "dcb.audit.actor-name-claims";
+	static final List<String> DEFAULT_CLAIMS = List.of("preferred_username");
 
 	private static final String ISSUER = "iss";
 	private static final String SUBJECT = "sub";
@@ -46,11 +46,17 @@ public class ActorNameResolver {
 	}
 
 	ActorNameResolver(@Nullable List<String> claims, Ticker ticker) {
-		if (claims == null || claims.isEmpty() || claims.stream().anyMatch(claim -> claim == null || claim.isBlank())) {
-			throw new ConfigurationException(CLAIMS + " must list at least one claim, and no blank one");
+		final var listed = claims == null
+			? List.<String>of()
+			: claims.stream().filter(claim -> claim != null && !claim.isBlank()).toList();
+
+		if (claims != null && listed.size() != claims.size()) {
+			log.warn("{} has blank entries, which are ignored", CLAIMS);
 		}
 
-		this.claims = List.copyOf(claims);
+		this.claims = listed.isEmpty() ? DEFAULT_CLAIMS : listed;
+
+		log.info("The data change log names a person from the first present of {}, otherwise the subject", this.claims);
 		this.warned = Caffeine.newBuilder()
 			.maximumSize(MAX_ISSUERS)
 			.expireAfterWrite(WARN_INTERVAL)
