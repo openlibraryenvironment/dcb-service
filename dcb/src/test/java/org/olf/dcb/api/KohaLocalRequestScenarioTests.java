@@ -167,6 +167,34 @@ class KohaLocalRequestScenarioTests {
 		koha.verifyNoVirtualRecordsCreated();
 	}
 
+	@Test
+	void kohaPatronCollectsACoTenantsCopyAtTheLibraryThatOwnsIt() {
+		// On a shared Koha, collecting at the library that owns the copy is a hold there like
+		// any other, not a walk-up: one catalogue holds the patron, the copy and the pickup
+		final var south = agencyFixture.defineAgency("koha-local-south", "Koha South", kohaHostLms);
+		referenceValueMappingFixture.defineLocationToAgencyMapping(KOHA_HOST_LMS_CODE, "BRANCH-S", "koha-local-south");
+		final var southPickup = randomUUID();
+		locationFixture.createPickupLocation(southPickup, "South Branch", "PICKUP-SOUTH", south, "BRANCH-S");
+		koha.mockItemsPage(SOUTH_BIBLIO_ID, 1, item()
+			.itemId(56L)
+			.biblioId(Long.valueOf(SOUTH_BIBLIO_ID))
+			.externalId("south-barcode")
+			.homeLibraryId("BRANCH-S")
+			.holdingLibraryId("BRANCH-S")
+			.build());
+
+		final var clusterRecordId = createClusterRecordWithOneKohaItem(SOUTH_BIBLIO_ID);
+
+		final var requestId = patronRequestApiClient.placePatronRequest(clusterRecordId,
+			PATRON_ID, southPickup.toString(), KOHA_HOST_LMS_CODE, HOME_BRANCH).body().getId();
+
+		patronRequestsFixture.awaitStatus(requestId, HANDED_OFF_AS_LOCAL, Duration.ofSeconds(30));
+
+		assertThat(patronRequestsFixture.findById(requestId), hasActiveWorkflow(LOCAL_WORKFLOW));
+		koha.verifyHoldPlaced("{\"patron_id\": 12, \"item_id\": 56, \"pickup_library_id\": \"BRANCH-S\"}");
+		koha.verifyNoVirtualRecordsCreated();
+	}
+
 	private void mockKoha() {
 		koha.mockPatron(KohaPatron.builder()
 			.patronId(Long.valueOf(PATRON_ID))

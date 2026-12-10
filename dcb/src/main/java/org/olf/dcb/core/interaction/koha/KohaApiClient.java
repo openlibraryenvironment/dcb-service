@@ -84,8 +84,8 @@ public interface KohaApiClient {
 	 * <p>
 	 * From 25.11 Koha refuses, with a 409, a patron matching one it holds on its
 	 * PatronDuplicateMatchingAddFields (surname and first name by default) unless
-	 * x-confirm-not-duplicate is sent. A virtual patron copies the borrower's names, or "DCB
-	 * VPATRON" when there are none, so it would often match. 25.05 makes no such check.
+	 * x-confirm-not-duplicate is sent. A virtual patron carries the borrower's names when the
+	 * consortium shows them, or "DCB VPATRON", so it would often match. 25.05 makes no such check.
 	 */
 	default Mono<KohaPatron> createPatron(KohaPatron patron) {
 		return post("/api/v1/patrons", patron, KohaPatron.class, Collections.emptyMap(),

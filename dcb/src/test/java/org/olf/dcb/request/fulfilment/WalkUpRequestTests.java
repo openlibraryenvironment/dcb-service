@@ -47,10 +47,13 @@ class WalkUpRequestTests {
 	private static final String PICKUP_LOCATION = UUID.randomUUID().toString();
 
 	private final UUID itemSystemId = UUID.randomUUID();
+	private final UUID borrowerSystemId = UUID.randomUUID();
 	private final DataAgency lender = DataAgency.builder().id(UUID.randomUUID()).code("lender").build();
+	private final DataAgency borrower = DataAgency.builder().id(UUID.randomUUID()).code("borrower").build();
 
 	private HostLmsService hostLmsService;
 	private HostLmsClient itemSystem;
+	private HostLmsClient borrowerSystem;
 	private AgencyRepository agencyRepository;
 	private LocationService locationService;
 	private BibRepository bibRepository;
@@ -61,16 +64,22 @@ class WalkUpRequestTests {
 	@BeforeEach
 	@SuppressWarnings("unchecked")
 	void beforeEach() {
-		itemSystem = mock(HostLmsClient.class);
+		itemSystem = system("https://lender.example.org/");
 		when(itemSystem.getHostLms()).thenReturn(DataHostLms.builder().id(itemSystemId).code(ITEM_SYSTEM).build());
+		borrowerSystem = system("https://borrower.example.org/");
 
 		hostLmsService = mock(HostLmsService.class);
 		when(hostLmsService.getClientFor(ITEM_SYSTEM)).thenReturn(Mono.just(itemSystem));
+		when(hostLmsService.getClientFor(borrowerSystemId)).thenReturn(Mono.just(borrowerSystem));
+		// The patron's own system, which the expedited checkout compares with the item's
+		when(hostLmsService.getClientFor("BORROWER-SYSTEM")).thenReturn(Mono.just(borrowerSystem));
 
 		agencyRepository = mock(AgencyRepository.class);
 		when(agencyRepository.findOneByCode("lender")).thenReturn(Mono.just(lender));
 		when(agencyRepository.findHostLmsIdById(lender.getId())).thenReturn(Mono.just(itemSystemId));
 		when(agencyRepository.findById(lender.getId())).thenReturn(Mono.just(lender));
+		when(agencyRepository.findOneByCode("borrower")).thenReturn(Mono.just(borrower));
+		when(agencyRepository.findHostLmsIdById(borrower.getId())).thenReturn(Mono.just(borrowerSystemId));
 
 		locationService = mock(LocationService.class);
 		when(locationService.findById(PICKUP_LOCATION))
@@ -96,6 +105,40 @@ class WalkUpRequestTests {
 		assertThat(refusalCode(command("lender", PICKUP_LOCATION)), is("WALK_UP_SAME_LIBRARY"));
 
 		verifyNoInteractions(hostLmsService);
+	}
+
+	@Test
+	void refusesAPatronOfAnotherLibraryOnTheItemsOwnSystem() {
+		// Two libraries on one shared Koha: the desk lends to that patron as to any of its own
+		final var itemsServer = itemSystem.getClientId();
+		when(borrowerSystem.getClientId()).thenReturn(itemsServer);
+
+		assertThat(refusalCode(command("borrower", PICKUP_LOCATION)), is("WALK_UP_SAME_SYSTEM"));
+
+		verify(itemSystem, never()).getItemByBarcode(any());
+	}
+
+	@Test
+	void aDiscoveryWalkUpRefusesAPatronOfAnotherLibraryOnTheItemsOwnSystem() {
+		final var itemsServer = itemSystem.getClientId();
+		when(borrowerSystem.getClientId()).thenReturn(itemsServer);
+
+		assertThat(discoveryRefusalCode(discoveryCommand("borrower", PICKUP_LOCATION)), is("WALK_UP_SAME_SYSTEM"));
+
+		verify(preflightChecksService, never()).check(any());
+	}
+
+	@Test
+	void theExpeditedCheckoutEndpointRefusesAPatronOfAnotherLibraryOnTheItemsOwnSystem() {
+		// Not refused, the request would be decided a local hold, and no checkout would follow it
+		final var itemsServer = itemSystem.getClientId();
+		when(borrowerSystem.getClientId()).thenReturn(itemsServer);
+
+		final var refusal = assertThrows(PreflightCheckFailedException.class,
+			() -> service.placePatronRequestExpeditedCheckout(discoveryCommand("borrower", PICKUP_LOCATION)).block());
+
+		assertThat(refusal.getFailedChecks().get(0).getCode(), is("WALK_UP_SAME_SYSTEM"));
+		verify(preflightChecksService, never()).check(any());
 	}
 
 	@Test
@@ -311,6 +354,13 @@ class WalkUpRequestTests {
 			() -> service.placeWalkUpRequest(command).block());
 
 		return refusal.getFailedChecks().get(0).getCode();
+	}
+
+	private static HostLmsClient system(String clientId) {
+		final var client = mock(HostLmsClient.class);
+		when(client.getClientId()).thenReturn(clientId);
+		when(client.compareTo(any())).thenCallRealMethod();
+		return client;
 	}
 
 	private static HostLmsItem item(String status, String bibId) {

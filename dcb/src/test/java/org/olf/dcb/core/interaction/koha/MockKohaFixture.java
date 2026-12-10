@@ -777,6 +777,10 @@ public class MockKohaFixture {
 			.withBody(json(onlyTheseFields, MatchType.ONLY_MATCHING_FIELDS)));
 	}
 
+	public void verifyNotCheckedOut() {
+		mockServer.verifyNever(commonRequests.post(CHECKOUTS_PATH));
+	}
+
 	public void verifyCheckoutNeverConfirmed() {
 		mockServer.verifyNever(commonRequests.post(CHECKOUTS_PATH).withQueryStringParameter("confirmation", ".+"));
 	}

@@ -389,7 +389,7 @@ public class TrackingServiceV4 implements TrackingService {
 		log.debug("trackSupplyingSystem prId={}",rwc.getPatronRequest().getId());
 		return Mono.just(rwc.getSupplierRequest())
 			.flatMap(this::checkSupplierRequest)
-			.flatMap(this::checkSupplierItem)
+			.flatMap(sr -> checkSupplierItem(sr, rwc.getPatronVirtualIdentity()))
 			.thenReturn(rwc);
 	}
 
@@ -521,7 +521,7 @@ public class TrackingServiceV4 implements TrackingService {
 
 
 	@Transactional(Transactional.TxType.REQUIRES_NEW)
-	protected Mono<SupplierRequest> checkSupplierItem(SupplierRequest sr) {
+	protected Mono<SupplierRequest> checkSupplierItem(SupplierRequest sr, PatronIdentity virtualIdentity) {
 
 		if ( ( sr.getLocalItemId() == null ) ||
 			( (sr.getLocalItemStatus() != null ) && ( sr.getLocalItemStatus().equals("MISSING")) ) ) {
@@ -538,6 +538,7 @@ public class TrackingServiceV4 implements TrackingService {
 			final var hostLmsItem = HostLmsItem.builder()
 				.localId(sr.getLocalItemId())
 				.localRequestId(sr.getLocalId())
+				.localPatronId(getValueOrNull(virtualIdentity, PatronIdentity::getLocalId))
 				.holdingId(getValueOrNull(sr, SupplierRequest::getLocalHoldingId))
 				.bibId(getValueOrNull(sr, SupplierRequest::getLocalBibId))
 				.build();

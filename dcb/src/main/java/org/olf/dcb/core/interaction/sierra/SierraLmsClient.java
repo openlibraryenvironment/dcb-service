@@ -1,5 +1,6 @@
 package org.olf.dcb.core.interaction.sierra;
 
+import org.olf.dcb.rules.RulesetNames;
 import org.olf.dcb.core.interaction.VirtualPatronEmail;
 
 import static io.micronaut.core.util.StringUtils.isEmpty;
@@ -565,8 +566,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		if (_lmsBibSuppressionRuleset == null) {
 			
 			_lmsBibSuppressionRuleset = refetchLms()
-				.mapNotNull( HostLms::getSuppressionRulesetName )
-				.filter(name -> !name.isBlank())
+				.mapNotNull( lms -> RulesetNames.named(lms.getSuppressionRulesetName()) )
 				.flatMap( name -> objectRuleService.findByName(name)
 						.doOnSuccess(val -> {
 							if (val == null) {
@@ -590,7 +590,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		if (_lmsBibSuppressionRuleset == null) {
 			
 			_lmsItemSuppressionRuleset = refetchLms()
-				.mapNotNull( HostLms::getItemSuppressionRulesetName )
+				.mapNotNull( lms -> RulesetNames.named(lms.getItemSuppressionRulesetName()) )
 				.flatMap( name -> objectRuleService.findByName(name)
 						.doOnSuccess(val -> {
 							if (val == null) {

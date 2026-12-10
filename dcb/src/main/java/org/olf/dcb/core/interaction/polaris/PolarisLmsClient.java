@@ -1,5 +1,6 @@
 package org.olf.dcb.core.interaction.polaris;
 
+import org.olf.dcb.rules.RulesetNames;
 import static io.micronaut.http.MediaType.APPLICATION_JSON;
 import static java.lang.Boolean.FALSE;
 import static java.lang.Boolean.TRUE;
@@ -873,7 +874,7 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 		if (_lmsItemSuppressionRuleset == null) {
 
 			_lmsItemSuppressionRuleset = refetchLms()
-				.mapNotNull( HostLms::getItemSuppressionRulesetName )
+				.mapNotNull( lms -> RulesetNames.named(lms.getItemSuppressionRulesetName()) )
 				.flatMap( name -> objectRuleService.findByName(name)
 					.doOnSuccess(val -> {
 						if (val == null) {

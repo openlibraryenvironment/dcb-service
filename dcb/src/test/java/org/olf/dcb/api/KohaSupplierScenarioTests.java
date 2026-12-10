@@ -1,7 +1,10 @@
 package org.olf.dcb.api;
 
 import static java.util.UUID.randomUUID;
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.olf.dcb.core.model.PatronRequest.Status.CANCELLED;
@@ -24,6 +27,7 @@ import static org.olf.dcb.devtools.interaction.dummy.responder.DummyConstants.SU
 import static org.olf.dcb.test.matchers.PatronRequestMatchers.hasActiveWorkflow;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -73,11 +77,14 @@ class KohaSupplierScenarioTests {
 	private static final String BORROWING_HOST_LMS_CODE = "koha-dummy-borrower";
 	private static final String LENDING_AGENCY_CODE = "koha-lending-agency";
 	private static final String BORROWING_AGENCY_CODE = "koha-dummy-borrowing-agency";
+	// The barcode the dummy Host LMS gives its patrons
+	private static final String BORROWING_PATRON_BARCODE = "66635556635";
 	private static final String LENDING_BRANCH = "BRANCH-S";
 	private static final String BIBLIO_ID = "3001";
 	private static final String ITEM_ID = "71";
 	private static final String ITEM_BARCODE = "KOHA-0071";
 	private static final String VIRTUAL_PATRON_ID = "90";
+	private static final long ANONYMOUS_PATRON_ID = 1L;
 	private static final String HOLD_ID = "601";
 	private static final String CHECKOUT_ID = "7";
 	private static final String BORROWING_PATRON_LOCAL_ID = "872321";
@@ -106,10 +113,12 @@ class KohaSupplierScenarioTests {
 	private DataHostLms borrowingHostLms;
 	private DataHostLms dummyLenderHostLms;
 	private MockKohaFixture koha;
+	private MockServerClient mockServerClient;
 	private String pickupLocationId;
 
 	@BeforeEach
 	void beforeEach(MockServerClient mockServerClient) {
+		this.mockServerClient = mockServerClient;
 		mockServerClient.reset();
 		patronRequestsFixture.deleteAll();
 		supplierRequestsFixture.deleteAll();
@@ -136,7 +145,7 @@ class KohaSupplierScenarioTests {
 
 		defineMappings();
 		koha = new MockKohaFixture(mockServerClient, KOHA_HOST);
-		mockKohaAsLender();
+		mockKohaAsLender(false);
 	}
 
 	@AfterAll
@@ -239,6 +248,93 @@ class KohaSupplierScenarioTests {
 	}
 
 	@Test
+	void aVirtualPatronKohaAlreadyHasIsLentTheCopyAlthoughItHasNoCard() {
+		// Koha has the virtual patron from an earlier request, and DCB has no identity for it: the
+		// patron is found by userid and, like every Koha virtual patron, carries no card, only the
+		// borrower's barcode in othernames
+		mockServerClient.reset();
+		koha = new MockKohaFixture(mockServerClient, KOHA_HOST);
+		mockKohaAsLender(true);
+		final var clusterRecordId = createClusterRecordWithKohaItem();
+
+		final var requestId = patronRequestApiClient.placePatronRequest(clusterRecordId,
+			BORROWING_PATRON_LOCAL_ID, pickupLocationId, BORROWING_HOST_LMS_CODE, "HOME_LIBRARY_CODE").body().getId();
+		assertRequestIsInExpectedStatus(requestId, REQUEST_PLACED_AT_BORROWING_AGENCY);
+		koha.verifyHoldPlaced("{\"patron_id\": 90, \"item_id\": 71, \"pickup_library_id\": \"DCB-SHARING\"}");
+
+		koha.replaceHold(hold().status("T").build());
+		for (final var state : List.of(PICKUP_TRANSIT_STATE, RECEIVED_AT_PICKUP_STATE, READY_FOR_PICKUP_STATE, LOANED_STATE)) {
+			hostLmsFixture.setDummyState(BORROWING_HOST_LMS_CODE, state, BORROWER_ROLE, RET_STD_RESPONSE_TYPE);
+			patronRequestApiClient.updatePatronRequest(requestId);
+		}
+		assertRequestIsInExpectedStatus(requestId, LOANED);
+
+		// Lending fills the hold in Koha; without it the copy is trapped again when it comes home
+		koha.verifyCheckedOut("{\"patron_id\": 90, \"item_id\": 71}");
+		assertThat(patronRequestsFixture.findById(requestId).getNeedsAttention(), is(not(true)));
+	}
+
+	@Test
+	void aVirtualPatronKohaAlreadyHasWithNoBarcodeAnywhereFlagsTheRequestRatherThanGuessingOne() {
+		// Found by userid but with no card and nothing in othernames: DCB does not guess the
+		// borrower's barcode for it, so the loan at Koha is not made and staff are asked to look
+		mockServerClient.reset();
+		koha = new MockKohaFixture(mockServerClient, KOHA_HOST);
+		final var withNoBarcode = virtualPatron();
+		withNoBarcode.setOtherName(null);
+		mockKohaAsLender(withNoBarcode);
+		final var clusterRecordId = createClusterRecordWithKohaItem();
+
+		final var requestId = patronRequestApiClient.placePatronRequest(clusterRecordId,
+			BORROWING_PATRON_LOCAL_ID, pickupLocationId, BORROWING_HOST_LMS_CODE, "HOME_LIBRARY_CODE").body().getId();
+		assertRequestIsInExpectedStatus(requestId, REQUEST_PLACED_AT_BORROWING_AGENCY);
+
+		koha.replaceHold(hold().status("T").build());
+		for (final var state : List.of(PICKUP_TRANSIT_STATE, RECEIVED_AT_PICKUP_STATE, READY_FOR_PICKUP_STATE, LOANED_STATE)) {
+			hostLmsFixture.setDummyState(BORROWING_HOST_LMS_CODE, state, BORROWER_ROLE, RET_STD_RESPONSE_TYPE);
+			patronRequestApiClient.updatePatronRequest(requestId);
+		}
+
+		assertThat(patronRequestsFixture.findById(requestId).getNeedsAttention(), is(true));
+		koha.verifyNotCheckedOut();
+	}
+
+	@Test
+	void aCopyKohaTrapsForALocalHoldWhenItComesHomeCompletesTheRequest() {
+		koha.mockDeleteHoldGone(HOLD_ID);
+		final var clusterRecordId = createClusterRecordWithKohaItem();
+
+		final var requestId = patronRequestApiClient.placePatronRequest(clusterRecordId,
+			BORROWING_PATRON_LOCAL_ID, pickupLocationId, BORROWING_HOST_LMS_CODE, "HOME_LIBRARY_CODE").body().getId();
+		assertRequestIsInExpectedStatus(requestId, REQUEST_PLACED_AT_BORROWING_AGENCY);
+
+		koha.replaceHold(hold().status("T").build());
+		for (final var state : List.of(PICKUP_TRANSIT_STATE, RECEIVED_AT_PICKUP_STATE, READY_FOR_PICKUP_STATE, LOANED_STATE)) {
+			hostLmsFixture.setDummyState(BORROWING_HOST_LMS_CODE, state, BORROWER_ROLE, RET_STD_RESPONSE_TYPE);
+			patronRequestApiClient.updatePatronRequest(requestId);
+		}
+		assertRequestIsInExpectedStatus(requestId, LOANED);
+
+		log.info("Koha's anonymisation gives the filled hold to AnonymousPatron while the copy is still out");
+		koha.replaceHoldWithOldHold(hold().patronId(ANONYMOUS_PATRON_ID).status("F").build());
+		koha.replaceItemCirculation(BIBLIO_ID, ITEM_ID, loanedItem().build());
+		hostLmsFixture.setDummyState(BORROWING_HOST_LMS_CODE, RETURN_TRANSIT_STATE, BORROWER_ROLE, RET_STD_RESPONSE_TYPE);
+		patronRequestApiClient.updatePatronRequest(requestId);
+		assertRequestIsInExpectedStatus(requestId, RETURN_TRANSIT);
+		patronRequestApiClient.updatePatronRequest(requestId);
+		await().alias("still on its way home").during(3, SECONDS).atMost(5, SECONDS)
+			.until(() -> RETURN_TRANSIT.equals(patronRequestsFixture.findById(requestId).getStatus()));
+
+		log.info("Koha staff check the copy in, and Koha traps it for a local patron's hold");
+		koha.replaceItemCirculation(BIBLIO_ID, ITEM_ID, kohaItem()
+			.firstHold(KohaHoldResponse.builder().holdId(602L).patronId(13L).itemId(Long.valueOf(ITEM_ID)).status("W").build())
+			.build());
+		hostLmsFixture.setDummyState(BORROWING_HOST_LMS_CODE, COMPLETED_STATE, BORROWER_ROLE, RET_STD_RESPONSE_TYPE);
+		patronRequestApiClient.updatePatronRequest(requestId);
+		assertRequestIsInExpectedStatus(requestId, FINALISED);
+	}
+
+	@Test
 	void theBorrowingPatronCancelsAndKohaIsToldToDropTheHold() {
 		koha.mockDeleteHold(HOLD_ID);
 		final var clusterRecordId = createClusterRecordWithKohaItem();
@@ -291,10 +387,18 @@ class KohaSupplierScenarioTests {
 		return supplierRequestsFixture.findFor(patronRequestsFixture.findById(requestId)).getHostLmsCode();
 	}
 
-	private void mockKohaAsLender() {
+	private void mockKohaAsLender(boolean virtualPatronExists) {
+		mockKohaAsLender(virtualPatronExists ? virtualPatron() : null);
+	}
+
+	/** @param existingVirtualPatron the virtual patron Koha already has, or null for none */
+	private void mockKohaAsLender(KohaPatron existingVirtualPatron) {
 		koha.mockItemsPage(BIBLIO_ID, 1, kohaItem().build());
 		koha.mockItemCirculation(BIBLIO_ID, ITEM_ID, kohaItem().build());
 		koha.mockNoActiveHolds();
+		if (existingVirtualPatron != null) {
+			koha.mockPatronsByUserid(BORROWING_PATRON_LOCAL_ID + "@" + BORROWING_AGENCY_CODE, existingVirtualPatron);
+		}
 		koha.mockNoPatronWithAnyIdentifier();
 		koha.mockCreatePatron(virtualPatron());
 		koha.mockPatron(virtualPatron());
@@ -355,6 +459,8 @@ class KohaSupplierScenarioTests {
 			.libraryId("DCB-SHARING")
 			.categoryId("DCB")
 			.expiryDate("2099-12-31")
+			// No card number: DCB keeps the borrower's barcode in othernames, as createPatron does
+			.otherName(BORROWING_PATRON_BARCODE)
 			.build();
 	}
 

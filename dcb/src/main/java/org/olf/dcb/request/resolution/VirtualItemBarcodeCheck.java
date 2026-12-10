@@ -3,6 +3,7 @@ package org.olf.dcb.request.resolution;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 
 import java.time.Duration;
+import java.util.List;
 
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.interaction.HostLmsClient;
@@ -46,10 +47,13 @@ public class VirtualItemBarcodeCheck {
 		}
 
 		return hostLmsService.getClientFor(itemHostLmsCode)
-			.flatMap(supplierClient -> systemsToCheck(borrowingHostLmsCode, pickupAgencyCode)
-				.filter(client -> createsAVirtualItemThere(client, supplierClient))
-				.concatMap(client -> presentAt(client, client.virtualItemBarcodeFor(barcode), item))
-				.any(Boolean::booleanValue))
+			.flatMap(supplierClient -> systemsToCheck(borrowingHostLmsCode, pickupAgencyCode).collectList()
+				.flatMap(systems -> isLocalHold(systems, supplierClient)
+					? Mono.just(false)
+					: Flux.fromIterable(systems)
+						.filter(client -> createsAVirtualItemThere(client, supplierClient, parameters))
+						.concatMap(client -> presentAt(client, client.virtualItemBarcodeFor(barcode), item))
+						.any(Boolean::booleanValue)))
 			.defaultIfEmpty(false)
 			.onErrorResume(error -> {
 				log.warn("Unable to look up supplier copy itemLms={} itemId={} for borrowingLms={} ({}), treating it as absent",
@@ -69,9 +73,22 @@ public class VirtualItemBarcodeCheck {
 			.distinct(HostLmsClient::getHostLmsCode);
 	}
 
-	// The supplier's own server already holds the real copy, so no virtual item is created there
-	private static boolean createsAVirtualItemThere(HostLmsClient client, HostLmsClient supplierClient) {
-		return client.compareTo(supplierClient) != 0 && !client.canHoldTwoVirtualItemsForOneCopy();
+	// Borrowed and collected on the copy's own server: a local hold, so no virtual item anywhere.
+	// Otherwise the copy's own server is asked too, because pickup anywhere creates a virtual item
+	// on it when only the borrower is there, and the copy itself then has the barcode
+	private static boolean isLocalHold(List<HostLmsClient> systems, HostLmsClient supplierClient) {
+		return systems.stream().allMatch(client -> client.compareTo(supplierClient) == 0);
+	}
+
+	// A walk-up lends the copy itself at the lender's desk, so no virtual item is created on its server
+	private static boolean createsAVirtualItemThere(HostLmsClient client, HostLmsClient supplierClient,
+		ItemFilterParameters parameters) {
+
+		if (client.canHoldTwoVirtualItemsForOneCopy()) {
+			return false;
+		}
+
+		return !(Boolean.TRUE.equals(parameters.isExpeditedCheckout()) && client.compareTo(supplierClient) == 0);
 	}
 
 	private Mono<Boolean> presentAt(HostLmsClient client, String barcode, Item item) {

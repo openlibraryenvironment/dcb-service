@@ -103,6 +103,8 @@ class LiveAvailabilityApiTests {
 
 		hostLmsFixture.createSierraHostLms(CATALOGUING_HOST_LMS_CODE, key, secret, baseUrl, "item");
 		hostLmsFixture.createSierraHostLms(CIRCULATING_HOST_LMS_CODE, key, secret, baseUrl, "item");
+		hostLmsFixture.clearRulesetNamesAsTheAdminUiDoes(CATALOGUING_HOST_LMS_CODE);
+		hostLmsFixture.clearRulesetNamesAsTheAdminUiDoes(CIRCULATING_HOST_LMS_CODE);
 	}
 
 	@BeforeEach

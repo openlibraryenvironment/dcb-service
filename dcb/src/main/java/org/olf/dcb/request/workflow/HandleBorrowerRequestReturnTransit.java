@@ -2,6 +2,7 @@ package org.olf.dcb.request.workflow;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import org.olf.dcb.core.interaction.CheckInItemCommand;
 import org.olf.dcb.core.interaction.HostLmsItem;
@@ -64,11 +65,15 @@ public class HandleBorrowerRequestReturnTransit implements PatronRequestStateTra
 			return isPatronRequestStatusApplicable(patronRequest)
 				&& isSupplierLocalItemStatusApplicable(supplierRequest);
 		}
-		else
-		{
-			return isPatronRequestStatusApplicable(patronRequest) &&
-				( isLocalItemStatusApplicable(patronRequest) || isPickupItemStatusApplicable(patronRequest) );
+		// Pickup anywhere is returned at the pickup library, or at the patron's own library once a loan
+		// there was recorded: the borrower's virtual item also reads available when no loan was made
+		if (patronRequest.isUsingPickupAnywhereWorkflow()) {
+			return isPatronRequestStatusApplicable(patronRequest)
+				&& (isPickupItemStatusApplicable(patronRequest) || isReturnedAtPatronLibrary(patronRequest));
 		}
+
+		return isPatronRequestStatusApplicable(patronRequest) &&
+			( isLocalItemStatusApplicable(patronRequest) || isPickupItemStatusApplicable(patronRequest) );
 	}
 
 	private boolean isPatronRequestStatusApplicable(PatronRequest patronRequest) {
@@ -82,6 +87,11 @@ public class HandleBorrowerRequestReturnTransit implements PatronRequestStateTra
 	private boolean isPickupItemStatusApplicable(PatronRequest patronRequest) {
 		return patronRequest.getPickupItemStatus() != null
 			&& getPossibleLocalItemStatus().contains(patronRequest.getPickupItemStatus());
+	}
+
+	private boolean isReturnedAtPatronLibrary(PatronRequest patronRequest) {
+		return Boolean.TRUE.equals(patronRequest.getLoanedAtPatronLibrary())
+			&& isLocalItemStatusApplicable(patronRequest);
 	}
 
 	private boolean isSupplierLocalItemStatusApplicable(SupplierRequest supplierRequest) {
@@ -106,10 +116,13 @@ public class HandleBorrowerRequestReturnTransit implements PatronRequestStateTra
 				});
 		}
 
-		// This assumes that when using the PUA workflow, the item is returned to the pickup location
-		// Some work may need to be done in the future to account for if the item is returned to supplying/borrowing library
+		// The library the copy was not returned to still shows the loan, so DCB closes it there
 		if(ctx.getPatronRequest().isUsingPickupAnywhereWorkflow()) {
-			return checkInAtBorrower(ctx)
+			final Mono<RequestWorkflowContext> checkIn = isPickupItemStatusApplicable(ctx.getPatronRequest())
+				? checkInAtBorrower(ctx)
+				: checkInAtPickup(ctx);
+
+			return checkIn
 				// Explicitly set loaned on success to try and break out of the expedited checkout loop
 				.doOnSuccess(patronRequest -> ctx.getPatronRequest().setStatus(PatronRequest.Status.RETURN_TRANSIT))
 				.doOnError(error -> log.error("HandleBorrowerRequestReturnTransit attempt failed.", error));
@@ -145,7 +158,7 @@ public class HandleBorrowerRequestReturnTransit implements PatronRequestStateTra
 
 	@Override
 	public List<DCBGuardCondition> getGuardConditions() {
-		return List.of( new DCBGuardCondition("DCBPatronRequest state is LOANED and Item at Patron or Pickup Library state is TRANSIT"));
+		return List.of( new DCBGuardCondition("DCBPatronRequest state is LOANED and Item at Pickup Library, or at Patron Library after DCB's loan there, state is TRANSIT/AVAILABLE"));
 	}
 
 	@Override
@@ -154,30 +167,51 @@ public class HandleBorrowerRequestReturnTransit implements PatronRequestStateTra
 	}
 
 	private Mono<RequestWorkflowContext> checkInAtBorrower(RequestWorkflowContext rwc) {
-		if (rwc.getPatronSystemCode() == null) {
-			log.error("Missing patron system code check-in at borrower.");
-			return Mono.error(new IllegalStateException("Cannot perform check-in at borrower: missing critical data."));
-		}
-
 		final PatronRequest patronRequest = rwc.getPatronRequest();
-		final SupplierRequest supplierRequest = rwc.getSupplierRequest();
 
-		final CheckInItemCommand command = CheckInItemCommand.builder()
+		return checkIn(rwc, rwc.getPatronSystemCode(), "borrowing library", () -> CheckInItemCommand.builder()
 			.localRequestId(patronRequest.getLocalRequestId()) // The PATRONS's transaction ID
 			.itemId(patronRequest.getLocalItemId())
-			.itemBarcode(supplierRequest.getLocalItemBarcode())
+			.itemBarcode(rwc.getSupplierRequest().getLocalItemBarcode())
 			.holdingId(patronRequest.getLocalHoldingId())
 			.bibId(patronRequest.getLocalBibId())
-			.build();
+			.build());
+	}
 
-		return hostLmsService.getClientFor(rwc.getPatronSystemCode())
-			.flatMap(hostLmsClient -> hostLmsClient.checkInItem(command))
-			.doOnSuccess(response -> log.debug("Successfully checked in item at borrower lms."))
+	// The pickup library's virtual item was created with the supplier's barcode
+	private Mono<RequestWorkflowContext> checkInAtPickup(RequestWorkflowContext rwc) {
+		final PatronRequest patronRequest = rwc.getPatronRequest();
+
+		return checkIn(rwc, rwc.getPickupSystemCode(), "pickup library", () -> CheckInItemCommand.builder()
+			.localRequestId(patronRequest.getPickupRequestId())
+			.itemId(patronRequest.getPickupItemId())
+			.itemBarcode(rwc.getSupplierRequest().getLocalItemBarcode())
+			.holdingId(patronRequest.getPickupHoldingId())
+			.bibId(patronRequest.getPickupBibId())
+			.build());
+	}
+
+	private Mono<RequestWorkflowContext> checkIn(RequestWorkflowContext rwc, String systemCode, String library,
+		Supplier<CheckInItemCommand> command) {
+
+		if (systemCode == null) {
+			log.error("Missing system code for check-in at the {}.", library);
+			return Mono.error(new IllegalStateException(
+				"Cannot perform check-in at the " + library + ": missing critical data."));
+		}
+
+		return hostLmsService.getClientFor(systemCode)
+			.flatMap(hostLmsClient -> hostLmsClient.checkInItem(command.get()))
+			.doOnSuccess(response -> log.debug("Successfully checked in item at the {}.", library))
 			.thenReturn(rwc)
 			.onErrorResume(error -> {
-				log.error("An error has occurred with the check-in at the borrowing library", error);
+				log.error("An error has occurred with the check-in at the {}", library, error);
+				// The virtual item is still on loan there: cleanup cannot delete it, and that library goes
+				// on treating it as a loan
+				rwc.getPatronRequest().setNeedsAttention(Boolean.TRUE);
+
 				return patronRequestAuditService
-					.addAuditEntry(rwc.getPatronRequest(), "Check-in at borrowing library failed: " + error.getMessage())
+					.addAuditEntry(rwc.getPatronRequest(), "Check-in at " + library + " failed: " + error.getMessage())
 					.thenReturn(rwc);
 			});
 	}

@@ -121,13 +121,56 @@ class VirtualItemBarcodeCheckTests {
 	}
 
 	@Test
-	void shouldNotAskAPickupSystemOnTheSuppliersServer() {
+	void shouldNotAskWhenTheBorrowerAndThePickupAreBothOnTheSuppliersServer() {
+		// A local hold on that server: no virtual item is created anywhere
 		final var suppliersServer = supplier.getClientId();
+		when(borrower.getClientId()).thenReturn(suppliersServer);
 		when(pickup.getClientId()).thenReturn(suppliersServer);
-		when(borrower.getItemByBarcode(BARCODE)).thenReturn(Mono.empty());
 
 		assertThat(present(copy(BARCODE), BORROWER, PICKUP_AGENCY), is(false));
 
+		verify(borrower, never()).getItemByBarcode(anyString());
+		verify(pickup, never()).getItemByBarcode(anyString());
+	}
+
+	@Test
+	void shouldFindTheCopyItselfWhenOnlyTheBorrowerIsOnTheSuppliersServer() {
+		// A shared Koha's patron collecting outside it: pickup anywhere creates the borrower's
+		// virtual item on the server that holds the copy, with the copy's own barcode
+		final var suppliersServer = supplier.getClientId();
+		when(borrower.getClientId()).thenReturn(suppliersServer);
+		when(borrower.getItemByBarcode(BARCODE)).thenReturn(Mono.just(HostLmsItem.builder().build()));
+		when(pickup.getItemByBarcode(BARCODE)).thenReturn(Mono.empty());
+
+		assertThat(present(copy(BARCODE), BORROWER, PICKUP_AGENCY), is(true));
+	}
+
+	@Test
+	void shouldFindTheCopyItselfWhenOnlyThePickupIsOnTheSuppliersServer() {
+		final var suppliersServer = supplier.getClientId();
+		when(pickup.getClientId()).thenReturn(suppliersServer);
+		when(borrower.getItemByBarcode(BARCODE)).thenReturn(Mono.empty());
+		when(pickup.getItemByBarcode(BARCODE)).thenReturn(Mono.just(HostLmsItem.builder().build()));
+
+		assertThat(present(copy(BARCODE), BORROWER, PICKUP_AGENCY), is(true));
+	}
+
+	@Test
+	void shouldNotAskTheSuppliersServerForAWalkUp() {
+		// A walk-up is collected at the lender's desk, which lends the copy itself
+		final var suppliersServer = supplier.getClientId();
+		when(pickup.getClientId()).thenReturn(suppliersServer);
+		when(borrower.getItemByBarcode(BARCODE)).thenReturn(Mono.empty());
+		when(pickup.getItemByBarcode(BARCODE)).thenReturn(Mono.just(HostLmsItem.builder().build()));
+
+		final var present = check.barcodeAlreadyPresent(copy(BARCODE), Parameters.builder()
+				.borrowingHostLmsCode(BORROWER)
+				.pickupAgencyCode(PICKUP_AGENCY)
+				.isExpeditedCheckout(true)
+				.build())
+			.block();
+
+		assertThat(present, is(false));
 		verify(pickup, never()).getItemByBarcode(anyString());
 	}
 

@@ -228,7 +228,7 @@ public class DefaultLifecycleEvidenceProjector
 		PatronRequest patronRequest,
 		LifecycleEvidence evidence) {
 
-		patronRequest.setLocalItemStatus(evidence.status());
+		patronRequest.recordLocalItemStatus(evidence.status());
 
 		if (evidence.rawStatus() != null) {
 			patronRequest.setRawLocalItemStatus(evidence.rawStatus());

@@ -1,4 +1,5 @@
 package org.olf.dcb.graphql;
+import org.olf.dcb.rules.RulesetNames;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
@@ -112,8 +113,8 @@ public class CreateHostLmsDataFetcher implements DataFetcher<CompletableFuture<C
 			.lmsClientClass(lmsClientClass)
 			.ingestSourceClass(ingestSourceClass)
 			.clientConfig(clientConfig) // Needs validating
-			.suppressionRulesetName(suppressionRulesetName) // May also need validating
-			.itemSuppressionRulesetName(itemSuppressionRulesetName)
+			.suppressionRulesetName(RulesetNames.named(suppressionRulesetName))
+			.itemSuppressionRulesetName(RulesetNames.named(itemSuppressionRulesetName))
 			.reason("Adding a new Host LMS")
 			.changeCategory("New Host LMS")
 			.lastEditedBy(userString)

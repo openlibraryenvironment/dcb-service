@@ -1,5 +1,6 @@
 package org.olf.dcb.api;
 
+import static org.awaitility.Awaitility.await;
 import static java.util.UUID.randomUUID;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
@@ -404,7 +405,11 @@ class KohaBorrowerScenarioTests {
 		final var requestId = placed.body().getId();
 		assertRequestIsInExpectedStatus(requestId, ERROR);
 
-		final var request = adminApiClient.getPatronRequestViaAdminApi(requestId);
+		// The Error status commits before its audit entry is written, so a single read can miss it
+		final var request = await().atMost(Duration.ofSeconds(30))
+			.until(() -> adminApiClient.getPatronRequestViaAdminApi(requestId),
+				read -> read.getAudits().stream()
+					.anyMatch(audit -> audit.getData() != null && audit.getData().containsKey("reason")));
 
 		assertThat(request.getStatus().getErrorMessage(), is("Koha refused the hold"));
 

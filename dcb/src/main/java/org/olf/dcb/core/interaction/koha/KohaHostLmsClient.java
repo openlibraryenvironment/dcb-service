@@ -1,5 +1,7 @@
 package org.olf.dcb.core.interaction.koha;
 
+import static org.olf.dcb.core.model.FunctionalSettingType.VIRTUAL_PATRON_NAMES_VISIBLE;
+
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.context.annotation.Parameter;
@@ -22,6 +24,7 @@ import org.olf.dcb.rules.AnnotatedObject;
 import org.olf.dcb.rules.ObjectRuleset;
 import org.olf.dcb.rules.ObjectRulesService;
 import org.olf.dcb.core.interaction.foundation.NcipAdaptor;
+import org.olf.dcb.rules.RulesetNames;
 import org.zalando.problem.Problem;
 import org.zalando.problem.Status;
 import org.zalando.problem.ThrowableProblem;
@@ -383,7 +386,7 @@ public class KohaHostLmsClient implements HostLmsClient {
 
 		return client.getPatronByUserId(uniqueId)
 			.filter(patrons -> patrons.length > 0)
-			.map(patrons -> mapKohaPatronToDcbPatron(patrons[0]))
+			.map(patrons -> virtualPatronWithItsBarcode(patrons[0]))
 			.switchIfEmpty(Mono.error(VirtualPatronNotFound.builder()
 				.withDetail("No Koha patron found")
 				.with("uniqueId", uniqueId)
@@ -575,6 +578,24 @@ public class KohaHostLmsClient implements HostLmsClient {
 			.build();
 	}
 
+	/**
+	 * DCB's virtual patron has no card number (one would let it sign in); createPatron puts the
+	 * borrower's barcode in othernames instead. Read back from there, so DCB records the barcode it
+	 * stored rather than guessing one. Only for the virtual patron: a real patron's othernames is
+	 * whatever the library wrote there.
+	 */
+	private Patron virtualPatronWithItsBarcode(KohaPatron kohaPatron) {
+		final var patron = mapKohaPatronToDcbPatron(kohaPatron);
+
+		if ((patron.getLocalBarcodes() == null || patron.getLocalBarcodes().isEmpty())
+			&& !isBlank(kohaPatron.getOtherName())) {
+
+			patron.setLocalBarcodes(List.of(kohaPatron.getOtherName().trim()));
+		}
+
+		return patron;
+	}
+
 	private Patron mapKohaPatronToDcbPatron(KohaPatron kohaPatron) {
 		return Patron.builder()
 			.localId(List.of(String.valueOf(kohaPatron.getPatronId())))
@@ -641,12 +662,61 @@ public class KohaHostLmsClient implements HostLmsClient {
 		return biblioIdFor(getValueOrNull(hostLmsItem, HostLmsItem::getBibId), itemId)
 			.flatMap(biblioId -> client.getItemCirculation(biblioId, itemId))
 			.filter(items -> items.length > 0)
-			.map(items -> mapKohaItemToHostLmsItem(items[0]))
+			.flatMap(items -> backWithItsOwnerOr(items[0],
+				getValueOrNull(hostLmsItem, HostLmsItem::getLocalRequestId),
+				getValueOrNull(hostLmsItem, HostLmsItem::getLocalPatronId)))
 			.defaultIfEmpty(HostLmsItem.builder()
 				.localId(itemId)
 				.status(HostLmsItem.ITEM_MISSING)
 				.build())
 			.doOnError(e -> log.error("Failed to retrieve Koha item {}: {}", itemId, e.getMessage()));
+	}
+
+	/**
+	 * A copy DCB lent that came home and went straight out again, on loan to or held for another
+	 * patron, never reads available, and the request waited in RETURN_TRANSIT for it. Once DCB's
+	 * hold has ended, a copy circulating for anyone but DCB's virtual patron is back with its
+	 * owner. While DCB's hold is open, or without the virtual patron, the copy reads as it is.
+	 */
+	private Mono<HostLmsItem> backWithItsOwnerOr(KohaItem kohaItem, String dcbHoldId, String virtualPatronId) {
+		final var circulatingFor = circulatingPatron(kohaItem);
+
+		if (isBlank(dcbHoldId) || isBlank(virtualPatronId) || circulatingFor == null
+			|| virtualPatronId.equals(String.valueOf(circulatingFor))) {
+			return Mono.just(mapKohaItemToHostLmsItem(kohaItem));
+		}
+
+		// Not the finished hold's patron: Koha's privacy settings can replace it with AnonymousPatron
+		return client.getCurrentHold(dcbHoldId)
+			.filter(current -> current.length > 0)
+			.map(current -> mapKohaItemToHostLmsItem(kohaItem))
+			.switchIfEmpty(Mono.fromSupplier(() -> {
+				final var item = mapKohaItemToHostLmsItem(kohaItem);
+				log.info("Koha item {} in {} circulates for another patron since DCB's hold {} ended; it is back with its owner",
+					item.getLocalId(), getHostLmsCode(), dcbHoldId);
+				item.setStatus(HostLmsItem.ITEM_AVAILABLE);
+				item.setRawStatus("BACK_WITH_OWNER");
+				return item;
+			}))
+			// The hold read only refines the answer: when it fails, the item is answered as it reads,
+			// as the contract asks when a case cannot be decided, rather than failing the item read
+			.onErrorResume(error -> {
+				log.warn("Could not read DCB's hold {} at {}; answering item {} as it reads",
+					dcbHoldId, getHostLmsCode(), kohaItem.getItemId(), error);
+
+				return Mono.just(mapKohaItemToHostLmsItem(kohaItem));
+			});
+	}
+
+	// The patron a copy is on loan to, or that a hold Koha has filled with it is for
+	private static Long circulatingPatron(KohaItem item) {
+		if (item.getCheckout() != null) {
+			return item.getCheckout().getPatronId();
+		}
+
+		final var firstHold = item.getFirstHold();
+
+		return firstHold != null && firstHold.getStatus() != null ? firstHold.getPatronId() : null;
 	}
 
 	/**
@@ -664,15 +734,15 @@ public class KohaHostLmsClient implements HostLmsClient {
 			.map(String::valueOf);
 	}
 
-	/**
-	 * Helper method to fetch a Koha item by barcode and map it to a DCB HostLmsItem.
-	 * To be replicated across all LMS to provide "lookup by barcode". Not used just yet.
-	 */
 	@Override
 	public boolean canSeeVirtualItemsByBarcode() {
 		return true;
 	}
 
+	/**
+	 * Helper method to fetch a Koha item by barcode and map it to a DCB HostLmsItem.
+	 * To be replicated across all LMS to provide "lookup by barcode". Not used just yet.
+	 */
 	public Mono<HostLmsItem> getItemByBarcode(String barcode) {
 		log.info("Fetching Koha item by barcode: {}", barcode);
 
@@ -937,7 +1007,7 @@ public class KohaHostLmsClient implements HostLmsClient {
 		if (_lmsItemSuppressionRuleset == null) {
 
 			_lmsItemSuppressionRuleset = refetchLms()
-				.mapNotNull(HostLms::getItemSuppressionRulesetName)
+				.mapNotNull(lms -> RulesetNames.named(lms.getItemSuppressionRulesetName()))
 				.defaultIfEmpty(DEFAULT_ITEM_SUPPRESSION_RULESET_NAME)
 				.flatMap(name -> objectRulesService.findByName(name)
 					.doOnSuccess(val -> {

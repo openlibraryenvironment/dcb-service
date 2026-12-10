@@ -86,7 +86,7 @@ public class HostLmsReactions implements TrackingEventSink {
 					return Mono.from(patronRequestRepository.update(pr)).flatMap( spr -> auditEventIndication( context, trackingRecord));
 				case "BorrowerVirtualItem":
 					PatronRequest pr2 = (PatronRequest) sc.getResource();
-					pr2.setLocalItemStatus(sc.getToState());
+					pr2.recordLocalItemStatus(sc.getToState());
 					pr2.setLocalItemLastCheckTimestamp(Instant.now());
 					pr2.setLocalItemStatusRepeat(Long.valueOf(0));
 					pr2.setLocalRenewalCount(sc.getToRenewalCount());
