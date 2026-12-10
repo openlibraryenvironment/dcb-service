@@ -86,10 +86,20 @@ class WeeklyMeasureTests {
 			.fromStatus(PatronRequest.Status.RECEIVED_AT_PICKUP)
 			.toStatus(PatronRequest.Status.READY_FOR_PICKUP)
 			.build()));
+		// A message written while it waits on the shelf is not a second arrival there
+		singleValueFrom(audits.save(PatronRequestAudit.builder()
+			.id(randomUUID())
+			.patronRequest(collected)
+			.briefDescription("weekly-ready-message")
+			.fromStatus(PatronRequest.Status.READY_FOR_PICKUP)
+			.toStatus(PatronRequest.Status.READY_FOR_PICKUP)
+			.build()));
 		// Ready on Tuesday of last week, placed a hundred hours before
 		final var ready = thisWeek.minus(Duration.ofDays(6));
 		execute("UPDATE patron_request_audit SET audit_date = '%s' WHERE brief_description = 'weekly-ready'"
 			.formatted(ready));
+		execute("UPDATE patron_request_audit SET audit_date = '%s' WHERE brief_description = 'weekly-ready-message'"
+			.formatted(ready.plus(Duration.ofHours(50))));
 		execute("UPDATE patron_request SET date_created = '%s' WHERE id = '%s'"
 			.formatted(ready.minus(Duration.ofHours(100)), collected.getId()));
 	}
@@ -114,6 +124,15 @@ class WeeklyMeasureTests {
 		assertThat(stored(OWN, TrendMeasure.MEDIAN_TURNAROUND_HOURS, lastWeek).getFirst().value(), closeTo(100.0, 0.01));
 		assertThat("Nothing reached a sparse library's hold shelf last week, so there is no median",
 			stored(SPARSE, TrendMeasure.MEDIAN_TURNAROUND_HOURS, lastWeek), is(empty()));
+	}
+
+	@Test
+	void theTurnaroundTakesOneSamplePerRequestAtItsFirstArrivalOnTheShelf() {
+		final var figure = singleValueFrom(repository.medianTurnaroundHours(OWN,
+			thisWeek.minus(Duration.ofDays(7)), thisWeek));
+
+		assertThat(figure.samples(), is(1L));
+		assertThat(figure.value(), closeTo(100.0, 0.01));
 	}
 
 	@Test

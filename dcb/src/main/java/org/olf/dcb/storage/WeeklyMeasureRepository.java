@@ -52,18 +52,34 @@ public interface WeeklyMeasureRepository extends GenericRepository<PatronRequest
 	@Query(value = "DELETE FROM library_weekly_measure WHERE week_start < :before", nativeQuery = true)
 	Publisher<Long> deleteBefore(@NonNull LocalDate before);
 
-	/** Median hours from placing to ready for pickup, for the library's patrons' requests ready in the window. */
+	/**
+	 * Median hours from placing to ready for pickup, for the library's patrons' requests first ready in the
+	 * window: one sample per request, its first real change into READY_FOR_PICKUP. A message-only row is
+	 * stamped with the current status as both from and to, so it is not a change.
+	 */
 	@NonNull
 	@SingleResult
 	@Query(value = """
-		SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (a.audit_date - pr.date_created)) / 3600.0) AS value,
+		SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (ready.ready_at - ready.date_created)) / 3600.0) AS value,
 		       count(*) AS samples
-		FROM patron_request_audit a
-		  JOIN patron_request pr ON pr.id = a.patron_request_id
-		  JOIN patron_identity pi ON pi.id = pr.requesting_identity_id
-		  JOIN agency ag ON ag.id = pi.resolved_agency_id
-		WHERE ag.code = :agencyCode AND a.to_status = 'READY_FOR_PICKUP'
-		  AND a.audit_date >= :from AND a.audit_date < :to
+		FROM (
+			SELECT pr.id, pr.date_created, MIN(a.audit_date) AS ready_at
+			FROM patron_request_audit a
+			  JOIN patron_request pr ON pr.id = a.patron_request_id
+			  JOIN patron_identity pi ON pi.id = pr.requesting_identity_id
+			  JOIN agency ag ON ag.id = pi.resolved_agency_id
+			WHERE ag.code = :agencyCode AND a.to_status = 'READY_FOR_PICKUP'
+			  AND a.from_status IS DISTINCT FROM a.to_status
+			  AND a.audit_date >= :from AND a.audit_date < :to
+			GROUP BY pr.id, pr.date_created
+		) ready
+		WHERE NOT EXISTS (
+			SELECT 1 FROM patron_request_audit earlier
+			WHERE earlier.patron_request_id = ready.id
+			  AND earlier.to_status = 'READY_FOR_PICKUP'
+			  AND earlier.from_status IS DISTINCT FROM earlier.to_status
+			  AND earlier.audit_date < :from
+		)
 		""", nativeQuery = true)
 	Publisher<Figure> medianTurnaroundHours(@NonNull String agencyCode, @NonNull Instant from, @NonNull Instant to);
 

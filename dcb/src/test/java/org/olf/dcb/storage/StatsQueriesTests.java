@@ -644,6 +644,23 @@ class StatsQueriesTests {
 			byStatus.get("SUBMITTED_TO_DCB").medianDwellSeconds(), notNullValue());
 	}
 
+	@Test
+	void timeInStatusMeasuresAStayAcrossAMessageOnlyRow() {
+		final var pr = saveRequest(RECEIVED_AT_PICKUP, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		saveAudit(pr, CONFIRMED, PICKUP_TRANSIT, Instant.parse("2025-06-02T00:00:00Z"));
+		saveAudit(pr, PICKUP_TRANSIT, PICKUP_TRANSIT, Instant.parse("2025-06-02T12:00:00Z"));
+		saveAudit(pr, PICKUP_TRANSIT, RECEIVED_AT_PICKUP, Instant.parse("2025-06-03T00:00:00Z"));
+
+		final var transit = manyValuesFrom(patronRequestRepository.findTimeInStatus(null, null, null, null))
+			.stream()
+			.filter(stat -> "PICKUP_TRANSIT".equals(stat.status()))
+			.toList();
+
+		assertThat(transit, hasSize(1));
+		assertThat(transit.get(0).sampleCount(), equalTo(1L));
+		assertThat(transit.get(0).medianDwellSeconds(), closeTo(86400.0, 1.0));
+	}
+
 	// --- supplier-response SLA -----------------------------------------------
 
 	@Test
@@ -1009,6 +1026,22 @@ class StatsQueriesTests {
 		assertThat(manyValuesFrom(patronRequestRepository.findStatusDwellTrend(
 			"month", "RETURN_TRANSIT", null, null,
 			utc("2025-06-01T00:00:00Z"), utc("2025-07-01T00:00:00Z"), 1001)), hasSize(0));
+	}
+
+	@Test
+	void statusDwellTrendMeasuresAStayAcrossAMessageOnlyRow() {
+		final var pr = saveRequest(RECEIVED_AT_PICKUP, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		saveAudit(pr, CONFIRMED, PICKUP_TRANSIT, Instant.parse("2025-06-02T00:00:00Z"));
+		saveAudit(pr, PICKUP_TRANSIT, PICKUP_TRANSIT, Instant.parse("2025-06-02T12:00:00Z"));
+		saveAudit(pr, PICKUP_TRANSIT, RECEIVED_AT_PICKUP, Instant.parse("2025-06-03T00:00:00Z"));
+
+		final var transit = manyValuesFrom(patronRequestRepository.findStatusDwellTrend(
+			"month", "PICKUP_TRANSIT", null, null,
+			utc("2025-06-01T00:00:00Z"), utc("2025-07-01T00:00:00Z"), 1001));
+
+		assertThat(transit, hasSize(1));
+		assertThat(transit.get(0).sampleCount(), equalTo(1L));
+		assertThat(transit.get(0).p50Seconds(), closeTo(86400.0, 1.0));
 	}
 
 	@Test

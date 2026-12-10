@@ -229,7 +229,7 @@ public class StaffNotificationService {
 				}));
 	}
 
-	/** Requests of this library that moved into the measure's status between from and to. */
+	/** Requests of this library that moved into the measure's status between from and to: a message-only row is not a move. */
 	private Mono<Long> transitions(String agencyCode, TrendMeasure measure, Instant from, Instant to) {
 		final var path = measure.scope() == HomeBucket.Scope.BORROWED
 			? QUERY_PATHS.get("patronAgencyCode")
@@ -239,6 +239,7 @@ public class StaffNotificationService {
 		final QuerySpecification<PatronRequestAudit> spec = (root, query, cb) -> cb.and(
 			ofLibrary.toPredicate(root, query, cb),
 			cb.equal(root.get("toStatus"), measure.toStatus()),
+			cb.or(cb.isNull(root.get("fromStatus")), cb.notEqual(root.get("fromStatus"), measure.toStatus())),
 			cb.greaterThanOrEqualTo(root.get("auditDate"), from),
 			cb.lessThan(root.get("auditDate"), to));
 
