@@ -129,7 +129,7 @@ public class ResolveNextSupplierTransition extends AbstractPatronRequestStateTra
 	}
 
 	private Mono<RequestWorkflowContext> cancelRequest(RequestWorkflowContext context, List<Item> excludedItems) {
-		log.debug("cancelRequest({})", context);
+		log.debug("cancelRequest({})", getValueOrNull(context.getPatronRequest(), PatronRequest::getId));
 
 		return cancelLocalBorrowingRequest(context)
 			.flatMap(this::cancelLocalPickupRequest)
@@ -195,7 +195,7 @@ public class ResolveNextSupplierTransition extends AbstractPatronRequestStateTra
 
 	// Main handler for re-resolution logic
 	private Mono<RequestWorkflowContext> resolveNextSupplier(RequestWorkflowContext context) {
-		log.debug("resolveNextSupplier({})", context);
+		log.debug("resolveNextSupplier({})", getValueOrNull(context.getPatronRequest(), PatronRequest::getId));
 
 		final var patronRequest = getPatronRequestFromContext(context);
 
@@ -270,7 +270,7 @@ public class ResolveNextSupplierTransition extends AbstractPatronRequestStateTra
 					"next", "Once a library that refused has changed its configuration, roll the request back from "
 						+ "ERROR. DCB then looks again at every library that refused it before the rollback."))
 				.thenReturn(explained))
-			.map(explained -> context.setPatronRequest(explained.setStatus(ERROR)))
+			.map(explained -> context.setPatronRequest(explained.moveIntoError()))
 			.then();
 	}
 
@@ -303,7 +303,7 @@ public class ResolveNextSupplierTransition extends AbstractPatronRequestStateTra
 	private Mono<Resolution> updatePatronRequest(Resolution resolution,
 		PatronRequest patronRequest) {
 
-		log.debug("updatePatronRequest({}, {})", resolution, patronRequest);
+		log.debug("updatePatronRequest({}, {})", resolution, getValueOrNull(patronRequest, PatronRequest::getId));
 
 		patronRequest.resolve();
 
@@ -335,7 +335,7 @@ public class ResolveNextSupplierTransition extends AbstractPatronRequestStateTra
 	private Mono<Tuple2<Resolution, PatronRequest>> saveSupplierRequest(Resolution resolution,
 		PatronRequest patronRequest) {
 
-		log.debug("saveSupplierRequest({}, {})", resolution, patronRequest);
+		log.debug("saveSupplierRequest({}, {})", resolution, getValueOrNull(patronRequest, PatronRequest::getId));
 
 		final var supplierRequestService = supplierRequestServiceProvider.get();
 

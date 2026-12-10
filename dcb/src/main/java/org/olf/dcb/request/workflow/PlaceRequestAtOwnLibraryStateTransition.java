@@ -36,7 +36,7 @@ public class PlaceRequestAtOwnLibraryStateTransition implements PatronRequestSta
 
 	@Override
 	public Mono<RequestWorkflowContext> attempt(RequestWorkflowContext ctx) {
-			log.info("makeTransition({})", ctx.getPatronRequest());
+			log.info("makeTransition({})", getValueOrNull(ctx.getPatronRequest(), PatronRequest::getId));
 
 			final var supplierRequest = ctx.getSupplierRequest();
 			final var patronRequest = ctx.getPatronRequest();
@@ -50,7 +50,7 @@ public class PlaceRequestAtOwnLibraryStateTransition implements PatronRequestSta
 				.thenReturn(patronRequest)
 				.map(PatronRequest::placedAtSupplyingAgency)
 				.doOnSuccess(pr -> {
-					log.info("Placed singular patron request: {}", pr);
+					log.info("Placed singular patron request: {}", getValueOrNull(pr, PatronRequest::getId));
 					ctx.getWorkflowMessages().add("Placed singular patron request at own library");
 				})
 				.doOnError(error -> {

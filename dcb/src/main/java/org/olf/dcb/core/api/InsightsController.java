@@ -172,8 +172,9 @@ public class InsightsController {
 	}
 
 	/**
-	 * Flow time-series: how many requests transitioned into each status per bucket, from the
-	 * audit trail. Powers the trend charts and the interactive plot-builder. This is a flow
+	 * Flow time-series: how many requests changed into each status per bucket, from the audit
+	 * trail, with SUBMITTED_TO_DCB counted from when each request was created. Powers the trend
+	 * charts and the interactive plot-builder. This is a flow
 	 * (events-per-period) metric; true concurrent "stock" counts are a separate, later concern.
 	 */
 	@Secured({CONSORTIUM_ADMIN, LIBRARY_ADMIN, ADMINISTRATOR})

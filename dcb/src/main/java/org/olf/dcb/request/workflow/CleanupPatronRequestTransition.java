@@ -1,5 +1,7 @@
 package org.olf.dcb.request.workflow;
 
+import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
+
 import io.micronaut.context.annotation.Prototype;
 import io.micronaut.core.annotation.NonNull;
 import org.olf.dcb.core.model.PatronRequest;
@@ -56,7 +58,7 @@ public class CleanupPatronRequestTransition implements PatronRequestStateTransit
 	public Mono<RequestWorkflowContext> attempt(RequestWorkflowContext ctx) {
 
 		PatronRequest patronRequest = ctx.getPatronRequest();
-		log.info("CleanupPatronRequestTransition firing for {}",patronRequest);
+		log.info("CleanupPatronRequestTransition firing for {}", getValueOrNull(patronRequest, PatronRequest::getId));
 
 		// checking cleanup hasn't been actioned incorrectly
 		if (!this.isApplicableFor(ctx)) {

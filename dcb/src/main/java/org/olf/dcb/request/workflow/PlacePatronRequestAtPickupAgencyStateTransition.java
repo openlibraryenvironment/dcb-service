@@ -82,7 +82,8 @@ public class PlacePatronRequestAtPickupAgencyStateTransition implements PatronRe
 	@Override
 	public Mono<RequestWorkflowContext> attempt(RequestWorkflowContext ctx) {
 
-		log.debug("PlacePatronRequestAtPickupAgencyStateTransition firing for {}", ctx.getPatronRequest());
+		log.debug("PlacePatronRequestAtPickupAgencyStateTransition firing for {}",
+			getValueOrNull(ctx.getPatronRequest(), PatronRequest::getId));
 
 		final var patronRequest = getValueOrNull(ctx, RequestWorkflowContext::getPatronRequest);
 		final var resolutionCount = getValueOrNull(patronRequest, PatronRequest::getResolutionCount);
@@ -102,7 +103,7 @@ public class PlacePatronRequestAtPickupAgencyStateTransition implements PatronRe
 			.flatMap(this::checkAndCreatePatronAtPickupAgency)
 			.flatMap(this::placeRequestAtPickupAgency)
 			.doOnSuccess(pr -> {
-				log.debug("Placed patron request at pickup agency: pr={}", pr);
+				log.debug("Placed patron request at pickup agency: pr={}", getValueOrNull(ctx.getPatronRequest(), PatronRequest::getId));
 				ctx.getWorkflowMessages().add("Placed patron request at pickup agency");
 			})
 			.doOnError(error -> {
@@ -140,7 +141,7 @@ public class PlacePatronRequestAtPickupAgencyStateTransition implements PatronRe
 				lr.getRawLocalStatus(), lr.getRequestedItemId(),
 				lr.getRequestedItemBarcode()))
 			.doOnSuccess(pr -> {
-				log.info("Updated patron request at pickup agency: {}", pr);
+				log.info("Updated patron request at pickup agency: {}", getValueOrNull(pr, PatronRequest::getId));
 				ctx.getWorkflowMessages().add("Updated patron request at pickup agency");
 			})
 			.doOnError(error -> {
@@ -427,7 +428,7 @@ public class PlacePatronRequestAtPickupAgencyStateTransition implements PatronRe
 	private Mono<PatronIdentity> updateLocalPatronIdentityForLmsPatron(
 		Patron patron, PatronRequest patronRequest, String hostLmsCode) {
 
-		log.debug("updateLocalPatronIdentityForLmsPatron {}",patron);
+		log.debug("updateLocalPatronIdentityForLmsPatron for request {}", getValueOrNull(patronRequest, PatronRequest::getId));
 
 		String barcodes_as_string = ((patron.getLocalBarcodes() != null)
 			&& (patron.getLocalBarcodes().size() > 0))
@@ -435,7 +436,7 @@ public class PlacePatronRequestAtPickupAgencyStateTransition implements PatronRe
 			: null;
 
 		if (barcodes_as_string == null) {
-			log.warn("Pickup Patron will have no barcodes {}/{}",patronRequest,patron);
+			log.warn("Pickup Patron will have no barcodes for request {}", getValueOrNull(patronRequest, PatronRequest::getId));
 		}
 
 		return checkPatronType( patron.getLocalId().get(0), patron.getLocalPatronType(), patronRequest, hostLmsCode)
@@ -568,7 +569,7 @@ public class PlacePatronRequestAtPickupAgencyStateTransition implements PatronRe
 
 		if (noBarcodes) {
 			log.warn("Pickup patron has no barcodes. Source identity {}. Will be unable to check out to this patron",
-				requestingPatronIdentity);
+				getValueOrNull(requestingPatronIdentity, PatronIdentity::getId));
 		}
 
 		return auditMissingPickupPatronBarcode(patronRequest, noBarcodes)

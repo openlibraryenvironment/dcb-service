@@ -48,7 +48,7 @@ public class PlacePatronRequestAtBorrowingAgencyStateTransition implements Patro
 	 */
 	@Override
 	public Mono<RequestWorkflowContext> attempt(RequestWorkflowContext ctx) {
-		log.info("makeTransition({})", ctx.getPatronRequest());
+		log.info("makeTransition({})", getValueOrNull(ctx.getPatronRequest(), PatronRequest::getId));
 
 		final var patronRequest = getValueOrNull(ctx, RequestWorkflowContext::getPatronRequest);
 		final var resolutionCount = getValueOrNull(patronRequest, PatronRequest::getResolutionCount);
@@ -64,7 +64,7 @@ public class PlacePatronRequestAtBorrowingAgencyStateTransition implements Patro
 				return patronRequestAuditService.addAuditEntry(patronRequest, "Re-resolution: potential re-resolution from RET-LOCAL to RET-STD: attempting to place request at borrower", auditData)
 					.then(borrowingAgencyRequestStrategyService.place(ctx))
 					.doOnSuccess(updatedContext -> log.info("Re-resolution: RET-LOCAL to RET-STD detected, successfully placed request at borrower: {}",
-						updatedContext.getPatronRequest()))
+						getValueOrNull(updatedContext, RequestWorkflowContext::getPatronRequest, PatronRequest::getId)))
 					.doOnError(error -> log.error("Re-resolution: RET-LOCAL to RET-STD, error occurred when placing a patron request at borrowing agency({}@{}): {}",
 						patronRequest.getRequestingIdentity().getLocalId(),
 						patronRequest.getPatronHostlmsCode(),
@@ -75,7 +75,8 @@ public class PlacePatronRequestAtBorrowingAgencyStateTransition implements Patro
 			{
 				return borrowingAgencyRequestStrategyService.revise(ctx)
 					.doOnSuccess(updatedContext -> {
-						log.info("Updated patron request at borrowing agency: {}", updatedContext.getPatronRequest());
+						log.info("Updated patron request at borrowing agency: {}",
+							getValueOrNull(updatedContext, RequestWorkflowContext::getPatronRequest, PatronRequest::getId));
 						ctx.getWorkflowMessages().add("Updated patron request at borrowing agency");
 					})
 					.doOnError(error -> {

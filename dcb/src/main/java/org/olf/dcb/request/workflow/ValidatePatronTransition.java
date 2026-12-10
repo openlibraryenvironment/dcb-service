@@ -1,5 +1,6 @@
 package org.olf.dcb.request.workflow;
 
+import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValue;
 
 import java.time.Instant;
@@ -53,8 +54,8 @@ public class ValidatePatronTransition implements PatronRequestStateTransition {
 
 		// We have a patron id from elsewhere, call the patrons home system to get a record which describes
 		// the patron.
-		log.info("ValidatePatronTransition CIRC validatePatronIdentity by calling out to host LMS - PI is {} host lms client is {}",
-			pi, hostLms);
+		log.info("ValidatePatronTransition CIRC validatePatronIdentity by calling out to host LMS - PI is {} host lms is {}",
+			getValueOrNull(pi, PatronIdentity::getId), getValueOrNull(hostLms, HostLms::getCode));
 
 		// findLocalPatronAndAgency resolves both in one pass. This used to take only the
 		// patron from it and then resolve the agency a second time from the same home
@@ -163,7 +164,7 @@ public class ValidatePatronTransition implements PatronRequestStateTransition {
 
 		PatronRequest patronRequest = ctx.getPatronRequest();
 
-		log.debug("verifyPatron {}", patronRequest);
+		log.debug("verifyPatron {}", getValueOrNull(patronRequest, PatronRequest::getId));
 
 		patronRequest.setStatus(Status.PATRON_VERIFIED);
 
@@ -188,14 +189,14 @@ public class ValidatePatronTransition implements PatronRequestStateTransition {
 				return patronRequest;
 			})
 			.then(validateLocations(patronRequest))
-			.doOnSuccess( pr -> log.debug("Validated patron request: {}", pr))
+			.doOnSuccess( pr -> log.debug("Validated patron request: {}", getValueOrNull(pr, PatronRequest::getId)))
 			.doOnError( error -> log.error( "Error occurred validating a patron request: {}", error.getMessage()))
 			// No error transformer here: the workflow applies one to every transition, and a second audited each failure twice
 			.thenReturn(ctx);
 	}
 
 	private Mono<PatronRequest> validateLocations(PatronRequest patronRequest) {
-		log.debug("validateLocations({})", patronRequest);
+		log.debug("validateLocations({})", getValueOrNull(patronRequest, PatronRequest::getId));
 		return Mono.just(patronRequest);
 	}
 

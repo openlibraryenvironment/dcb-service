@@ -1,5 +1,6 @@
 package org.olf.dcb.request.workflow;
 
+import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 import static java.util.Collections.emptyList;
 import static java.util.UUID.randomUUID;
 import static org.olf.dcb.core.model.PatronRequest.Status.PATRON_VERIFIED;
@@ -66,7 +67,7 @@ public class PatronRequestResolutionStateTransition implements PatronRequestStat
 	public Mono<RequestWorkflowContext> attempt(RequestWorkflowContext ctx) {
 		final var patronRequest = ctx.getPatronRequest();
 
-		log.info("PatronRequestResolutionStateTransition attempt for {}", patronRequest);
+		log.info("PatronRequestResolutionStateTransition attempt for {}", getValueOrNull(patronRequest, PatronRequest::getId));
 
 		return resolve(patronRequest)
 			// Trail switching these so we can set current supplier request on patron request
@@ -109,7 +110,7 @@ public class PatronRequestResolutionStateTransition implements PatronRequestStat
 	}
 
 	private Mono<Void> updatePatronRequest(Resolution resolution, PatronRequest patronRequest) {
-		log.debug("updatePatronRequest({}, {})", resolution, patronRequest);
+		log.debug("updatePatronRequest({}, {})", resolution, getValueOrNull(patronRequest, PatronRequest::getId));
 
 		final var patronRequestService = patronRequestServiceProvider.get();
 
@@ -129,7 +130,7 @@ public class PatronRequestResolutionStateTransition implements PatronRequestStat
 	private Mono<Tuple2<Resolution, PatronRequest>> saveSupplierRequest(Resolution resolution,
 		PatronRequest patronRequest) {
 
-		log.debug("saveSupplierRequest({}, {})", resolution, patronRequest);
+		log.debug("saveSupplierRequest({}, {})", resolution, getValueOrNull(patronRequest, PatronRequest::getId));
 
 		final var chosenItem = resolution.getChosenItem();
 
@@ -145,7 +146,7 @@ public class PatronRequestResolutionStateTransition implements PatronRequestStat
 	}
 
 	private static SupplierRequest mapToSupplierRequest(Item item, PatronRequest patronRequest) {
-		log.debug("mapToSupplierRequest({}, {})", item, patronRequest);
+		log.debug("mapToSupplierRequest({}, {})", item, getValueOrNull(patronRequest, PatronRequest::getId));
 
 		final var supplierRequestId = randomUUID();
 

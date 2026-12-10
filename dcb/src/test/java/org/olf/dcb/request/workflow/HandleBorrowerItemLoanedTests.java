@@ -26,6 +26,7 @@ import org.olf.dcb.core.interaction.CheckoutItemCommand;
 import org.olf.dcb.core.interaction.HostLmsClient;
 import org.olf.dcb.request.fulfilment.PatronRequestAuditService;
 import org.olf.dcb.storage.PatronRequestRepository;
+import org.olf.dcb.test.PatronRequestsFixture;
 import reactor.core.publisher.Mono;
 
 @MockServerMicronautTest
@@ -33,6 +34,12 @@ import reactor.core.publisher.Mono;
 class HandleBorrowerItemLoanedTests {
 	@Inject
 	private HandleBorrowerItemLoaned handleBorrowerItemLoaned;
+
+	@Inject
+	private PatronRequestAuditService patronRequestAuditService;
+
+	@Inject
+	private PatronRequestsFixture patronRequestsFixture;
 
 	@Test
 	void shouldBeApplicableForLocalItemStatusLoaned() {
@@ -152,7 +159,7 @@ class HandleBorrowerItemLoanedTests {
 		final var auditService = mock(PatronRequestAuditService.class);
 		final var transition = new HandleBorrowerItemLoaned(repository, hostLmsService, auditService, mock(BorrowerCheckoutRefusedAlarm.class));
 		final var context = supplierLoanContext(null);
-		when(auditService.addErrorAuditEntry(any(PatronRequest.class), anyString()))
+		when(auditService.addAuditEntry(any(PatronRequest.class), anyString()))
 			.thenReturn(Mono.just(new PatronRequestAudit()));
 		when(repository.saveOrUpdate(any())).thenReturn(Mono.just(context.getPatronRequest()));
 
@@ -160,6 +167,42 @@ class HandleBorrowerItemLoanedTests {
 
 		assertThat(updated.getPatronRequest().getNeedsAttention(), is(true));
 		verifyNoInteractions(hostLmsService);
+	}
+
+	@Test
+	void aVirtualIdentityWithNoBarcodeIsRecordedWithoutAChangeIntoError() {
+		patronRequestsFixture.deleteAll();
+		final var repository = mock(PatronRequestRepository.class);
+		final var transition = new HandleBorrowerItemLoaned(repository, mock(HostLmsService.class),
+			patronRequestAuditService, mock(BorrowerCheckoutRefusedAlarm.class));
+		final var context = supplierLoanContext(null);
+		patronRequestsFixture.savePatronRequest(context.getPatronRequest());
+		when(repository.saveOrUpdate(any())).thenReturn(Mono.just(context.getPatronRequest()));
+
+		singleValueFrom(transition.attempt(context));
+
+		final var audit = patronRequestsFixture.findOnlyAuditEntry(context.getPatronRequest());
+		assertThat(audit.getBriefDescription(), is("NO BARCODE FOR PATRON VIRTUAL IDENTITY. UNABLE TO CHECK OUT"));
+		assertThat(audit.getFromStatus(), is(LOANED));
+		assertThat(audit.getToStatus(), is(LOANED));
+	}
+
+	@Test
+	void missingCheckoutDataIsRecordedWithoutTheVirtualPatronsBarcode() {
+		patronRequestsFixture.deleteAll();
+		final var repository = mock(PatronRequestRepository.class);
+		final var transition = new HandleBorrowerItemLoaned(repository, mock(HostLmsService.class),
+			patronRequestAuditService, mock(BorrowerCheckoutRefusedAlarm.class));
+		final var context = supplierLoanContext("[V-98765]").setLenderSystemCode(null);
+		patronRequestsFixture.savePatronRequest(context.getPatronRequest());
+		when(repository.saveOrUpdate(any())).thenReturn(Mono.just(context.getPatronRequest()));
+
+		singleValueFrom(transition.attempt(context));
+
+		final var audit = patronRequestsFixture.findOnlyAuditEntry(context.getPatronRequest());
+		assertThat(audit.getBriefDescription(), containsString("Missing data attempting to set home item off campus"));
+		assertThat(audit.getBriefDescription(), not(containsString("V-98765")));
+		assertThat(String.valueOf(audit.getAuditData()), not(containsString("V-98765")));
 	}
 
 	@Test

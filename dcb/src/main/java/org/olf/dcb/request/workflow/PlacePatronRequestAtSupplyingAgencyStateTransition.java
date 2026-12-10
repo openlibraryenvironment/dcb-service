@@ -1,5 +1,7 @@
 package org.olf.dcb.request.workflow;
 
+import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
+
 import java.util.List;
 import java.util.Optional;
 
@@ -41,13 +43,14 @@ public class PlacePatronRequestAtSupplyingAgencyStateTransition implements Patro
 	@Override
 	public Mono<RequestWorkflowContext> attempt(RequestWorkflowContext ctx) {
 
-		log.debug("PlacePatronRequestAtSupplyingAgencyStateTransition firing for {}", ctx.getPatronRequest());
+		log.debug("PlacePatronRequestAtSupplyingAgencyStateTransition firing for {}", getValueOrNull(ctx.getPatronRequest(), PatronRequest::getId));
 
 		// Note: the default strategy delegates to SupplyingAgencyService, which will eventually call PatronRequest::placedAtSupplyingAgency
 
 		return supplyingAgencyRequestStrategyService.place(ctx)
 			.doOnSuccess(updatedContext -> {
-				log.debug("Placed patron request to supplier: pr={}", updatedContext.getPatronRequest());
+				log.debug("Placed patron request to supplier: pr={}",
+					getValueOrNull(updatedContext, RequestWorkflowContext::getPatronRequest, PatronRequest::getId));
 				ctx.getWorkflowMessages().add(
 					updatedContext.getPatronRequest().getStatus() == Status.NOT_SUPPLIED_CURRENT_SUPPLIER
 						? "Supplier cannot supply: request not placed"

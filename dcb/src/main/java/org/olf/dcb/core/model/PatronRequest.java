@@ -348,7 +348,6 @@ public Status getNextExpectedStatus(String activeWorkflow) {
 	@Nullable
 	private String localBibId;
 
-	@ToString.Include
 	@Nullable
 	private String description;
 
@@ -378,6 +377,14 @@ public Status getNextExpectedStatus(String activeWorkflow) {
 	@JsonProperty("status")
 	public Status getStatus() {
 		return this.status;
+	}
+
+	/**
+	 * The one way into ERROR: an audit row into ERROR is refused for a request this has not moved,
+	 * and only this class may otherwise set the status to ERROR (ErrorStatusArchitectureTests).
+	 */
+	public PatronRequest moveIntoError() {
+		return setStatus(ERROR);
 	}
 
 	@JsonIgnore

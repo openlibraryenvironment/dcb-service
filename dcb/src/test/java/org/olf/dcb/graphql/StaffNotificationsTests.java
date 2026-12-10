@@ -117,6 +117,9 @@ class StaffNotificationsTests {
 		for (int index = 0; index < 4; index++) {
 			audit(unfilled, "this-week");
 		}
+		for (int index = 0; index < 3; index++) {
+			messageOnly(unfilled, "this-week-message");
+		}
 		for (int index = 0; index < 4; index++) {
 			audit(unfilled, "earlier");
 		}
@@ -163,6 +166,13 @@ class StaffNotificationsTests {
 	}
 
 	@Test
+	void aMessageWrittenWhileARequestStaysUnfilledIsNotAnotherUnfilledRequest() {
+		final var trends = items(feed(OWN, List.of("TREND"), List.of(OWN)));
+
+		assertThat(trends.getFirst(), hasEntry("current", 4.0));
+	}
+
+	@Test
 	void theKindsAskedForAreTheOnlyKindsReturned() {
 		final var items = items(feed(null, List.of("NOTE_ADDED"), List.of(OWN)));
 
@@ -195,6 +205,16 @@ class StaffNotificationsTests {
 			.status(status)
 			.dateUpdated(Instant.now())
 			.build());
+	}
+
+	private void messageOnly(PatronRequest request, String description) {
+		singleValueFrom(audits.save(PatronRequestAudit.builder()
+			.id(randomUUID())
+			.patronRequest(request)
+			.briefDescription(description)
+			.fromStatus(PatronRequest.Status.NO_ITEMS_SELECTABLE_AT_ANY_AGENCY)
+			.toStatus(PatronRequest.Status.NO_ITEMS_SELECTABLE_AT_ANY_AGENCY)
+			.build()));
 	}
 
 	private void audit(PatronRequest request, String description) {

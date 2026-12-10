@@ -65,7 +65,7 @@ public class FinaliseRequestTransition implements PatronRequestStateTransition {
 	@Override
 	public Mono<RequestWorkflowContext> attempt(RequestWorkflowContext ctx) {
 		PatronRequest patronRequest = ctx.getPatronRequest();
-		log.debug("WORKFLOW FinaliseRequestTransition firing for {}", patronRequest);
+		log.debug("WORKFLOW FinaliseRequestTransition firing for {}", getValueOrNull(patronRequest, PatronRequest::getId));
 
 		return cleanupService.cleanup(ctx)
 			.then(Mono.just(patronRequest.setStatus(FINALISED)))

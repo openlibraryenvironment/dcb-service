@@ -31,6 +31,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -402,6 +403,124 @@ class StatsQueriesTests {
 		}
 	}
 
+	@Test
+	void flowTimeSeriesDoesNotCountAMessageOnlyAuditAsAChange() {
+		// "Tracking failed" and the like are written with the current status as both from and to
+		final var pr = saveRequest(LOANED, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+
+		saveAudit(pr, CONFIRMED, LOANED, Instant.parse("2025-01-20T10:00:00Z"));
+		saveAudit(pr, LOANED, LOANED, Instant.parse("2025-01-20T11:00:00Z"));
+
+		final var bySeries = flowCountsBySeries(
+			null, utc("2025-01-20T00:00:00Z"), utc("2025-01-21T00:00:00Z"));
+
+		assertThat(bySeries.get("LOANED"), equalTo(1L));
+	}
+
+	@Test
+	void flowTimeSeriesCountsEachRequestCreatedInTheWindowOnceAsSubmitted() {
+		final var audited = saveRequest(RESOLVED, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		setDateCreated(audited, Instant.parse("2025-02-10T09:00:00Z"));
+		saveAudit(audited, null, SUBMITTED_TO_DCB, Instant.parse("2025-02-10T09:00:00Z"));
+		saveAudit(audited, SUBMITTED_TO_DCB, SUBMITTED_TO_DCB, Instant.parse("2025-02-10T09:05:00Z"));
+
+		final var unaudited = saveRequest(RESOLVED, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		setDateCreated(unaudited, Instant.parse("2025-02-10T12:00:00Z"));
+
+		// Created the day before, audited inside the window: not a submission in this window
+		final var earlier = saveRequest(RESOLVED, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		setDateCreated(earlier, Instant.parse("2025-02-09T23:59:59Z"));
+		saveAudit(earlier, SUBMITTED_TO_DCB, SUBMITTED_TO_DCB, Instant.parse("2025-02-10T08:00:00Z"));
+
+		final var bySeries = flowCountsBySeries(
+			null, utc("2025-02-10T00:00:00Z"), utc("2025-02-11T00:00:00Z"));
+
+		assertThat(bySeries.get("SUBMITTED_TO_DCB"), equalTo(2L));
+	}
+
+	@Test
+	void flowTimeSeriesDoesNotCountARequestCreatedOutsideTheWindow() {
+		final var before = saveRequest(RESOLVED, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		setDateCreated(before, Instant.parse("2025-02-14T23:59:59Z"));
+
+		final var atTheEnd = saveRequest(RESOLVED, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		setDateCreated(atTheEnd, Instant.parse("2025-02-16T00:00:00Z"));
+
+		final var points = manyValuesFrom(patronRequestRepository.findStatusFlowTimeSeries(
+			"day", null, null, utc("2025-02-15T00:00:00Z"), utc("2025-02-16T00:00:00Z"), 1001));
+
+		assertThat(points.stream().map(TimeSeriesPoint::series).toList(),
+			not(hasItem("SUBMITTED_TO_DCB")));
+	}
+
+	@Test
+	void flowTimeSeriesNarrowsSubmissionsToTheLibrarySet() {
+		final var mine = saveRequest(RESOLVED, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		setDateCreated(mine, Instant.parse("2025-02-20T10:00:00Z"));
+
+		final var theirs = saveRequest(RESOLVED, "LIB_Z", "SUP_A", null, STANDARD_WORKFLOW);
+		setDateCreated(theirs, Instant.parse("2025-02-20T10:00:00Z"));
+
+		final var bySeries = flowCountsBySeries(
+			"LIB_A,LIB_B", utc("2025-02-20T00:00:00Z"), utc("2025-02-21T00:00:00Z"));
+
+		assertThat(bySeries.get("SUBMITTED_TO_DCB"), equalTo(1L));
+	}
+
+	@Test
+	void flowTimeSeriesFillsQuietBucketsInTheSubmittedSeries() {
+		final var first = saveRequest(RESOLVED, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		setDateCreated(first, Instant.parse("2025-03-10T10:00:00Z"));
+
+		final var second = saveRequest(RESOLVED, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		setDateCreated(second, Instant.parse("2025-03-12T10:00:00Z"));
+
+		final var counts = manyValuesFrom(patronRequestRepository.findStatusFlowTimeSeries(
+				"day", null, null, utc("2025-03-10T00:00:00Z"), utc("2025-03-13T00:00:00Z"), 1001))
+			.stream()
+			.filter(point -> "SUBMITTED_TO_DCB".equals(point.series()))
+			.collect(Collectors.toMap(TimeSeriesPoint::bucket, TimeSeriesPoint::count));
+
+		assertThat(counts.get(Instant.parse("2025-03-10T00:00:00Z")), equalTo(1L));
+		assertThat(counts.get(Instant.parse("2025-03-11T00:00:00Z")), equalTo(0L));
+		assertThat(counts.get(Instant.parse("2025-03-12T00:00:00Z")), equalTo(1L));
+	}
+
+	@Test
+	void flowTimeSeriesBucketsCreationAndAuditInTheSameFrame() {
+		// A non-UTC JVM zone, so a half read in the JVM's zone would move a day
+		final var original = TimeZone.getDefault();
+		TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));
+
+		try {
+			final var pr = saveRequest(LOANED, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+			setDateCreated(pr, Instant.parse("2025-07-01T23:30:00Z"));
+			saveAudit(pr, CONFIRMED, LOANED, Instant.parse("2025-07-01T23:30:00Z"));
+
+			final var bucketBySeries = manyValuesFrom(patronRequestRepository.findStatusFlowTimeSeries(
+					"day", null, null, utc("2025-07-01T00:00:00Z"), utc("2025-07-03T00:00:00Z"), 1001))
+				.stream()
+				.filter(point -> point.count() > 0)
+				.collect(Collectors.toMap(TimeSeriesPoint::series, TimeSeriesPoint::bucket));
+
+			assertThat(bucketBySeries.get("SUBMITTED_TO_DCB"),
+				equalTo(Instant.parse("2025-07-01T00:00:00Z")));
+			assertThat(bucketBySeries.get("LOANED"), equalTo(Instant.parse("2025-07-01T00:00:00Z")));
+		}
+		finally {
+			TimeZone.setDefault(original);
+		}
+	}
+
+	private Map<String, Long> flowCountsBySeries(String libraryCode,
+		LocalDateTime start, LocalDateTime end) {
+
+		return manyValuesFrom(patronRequestRepository.findStatusFlowTimeSeries(
+				"day", libraryCode, null, start, end, 1001))
+			.stream()
+			.collect(Collectors.toMap(TimeSeriesPoint::series, TimeSeriesPoint::count));
+	}
+
 	private static LocalDateTime utc(String isoInstant) {
 		return LocalDateTime.ofInstant(Instant.parse(isoInstant), ZoneOffset.UTC);
 	}
@@ -523,6 +642,23 @@ class StatsQueriesTests {
 		assertThat(byStatus.get("SUBMITTED_TO_DCB").sampleCount(), equalTo(1L));
 		assertThat(
 			byStatus.get("SUBMITTED_TO_DCB").medianDwellSeconds(), notNullValue());
+	}
+
+	@Test
+	void timeInStatusMeasuresAStayAcrossAMessageOnlyRow() {
+		final var pr = saveRequest(RECEIVED_AT_PICKUP, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		saveAudit(pr, CONFIRMED, PICKUP_TRANSIT, Instant.parse("2025-06-02T00:00:00Z"));
+		saveAudit(pr, PICKUP_TRANSIT, PICKUP_TRANSIT, Instant.parse("2025-06-02T12:00:00Z"));
+		saveAudit(pr, PICKUP_TRANSIT, RECEIVED_AT_PICKUP, Instant.parse("2025-06-03T00:00:00Z"));
+
+		final var transit = manyValuesFrom(patronRequestRepository.findTimeInStatus(null, null, null, null))
+			.stream()
+			.filter(stat -> "PICKUP_TRANSIT".equals(stat.status()))
+			.toList();
+
+		assertThat(transit, hasSize(1));
+		assertThat(transit.get(0).sampleCount(), equalTo(1L));
+		assertThat(transit.get(0).medianDwellSeconds(), closeTo(86400.0, 1.0));
 	}
 
 	// --- supplier-response SLA -----------------------------------------------
@@ -890,6 +1026,22 @@ class StatsQueriesTests {
 		assertThat(manyValuesFrom(patronRequestRepository.findStatusDwellTrend(
 			"month", "RETURN_TRANSIT", null, null,
 			utc("2025-06-01T00:00:00Z"), utc("2025-07-01T00:00:00Z"), 1001)), hasSize(0));
+	}
+
+	@Test
+	void statusDwellTrendMeasuresAStayAcrossAMessageOnlyRow() {
+		final var pr = saveRequest(RECEIVED_AT_PICKUP, "LIB_A", "SUP_A", null, STANDARD_WORKFLOW);
+		saveAudit(pr, CONFIRMED, PICKUP_TRANSIT, Instant.parse("2025-06-02T00:00:00Z"));
+		saveAudit(pr, PICKUP_TRANSIT, PICKUP_TRANSIT, Instant.parse("2025-06-02T12:00:00Z"));
+		saveAudit(pr, PICKUP_TRANSIT, RECEIVED_AT_PICKUP, Instant.parse("2025-06-03T00:00:00Z"));
+
+		final var transit = manyValuesFrom(patronRequestRepository.findStatusDwellTrend(
+			"month", "PICKUP_TRANSIT", null, null,
+			utc("2025-06-01T00:00:00Z"), utc("2025-07-01T00:00:00Z"), 1001));
+
+		assertThat(transit, hasSize(1));
+		assertThat(transit.get(0).sampleCount(), equalTo(1L));
+		assertThat(transit.get(0).p50Seconds(), closeTo(86400.0, 1.0));
 	}
 
 	@Test

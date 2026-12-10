@@ -15,6 +15,7 @@ import org.olf.dcb.core.interaction.HostLmsItem;
 import org.olf.dcb.core.interaction.HostLmsRequest;
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.PatronRequest.Status;
+import org.olf.dcb.core.model.SupplierRequest;
 import org.olf.dcb.request.fulfilment.PatronRequestAuditService;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
 import org.olf.dcb.statemodel.DCBGuardCondition;
@@ -82,7 +83,7 @@ public class HandleSupplierInTransit implements PatronRequestStateTransition {
 
 	public Mono<RequestWorkflowContext> updatePatronItem(RequestWorkflowContext rwc) {
 
-		log.debug("updatePatronItem: {}", rwc);
+		log.debug("updatePatronItem: {}", getValueOrNull(rwc.getPatronRequest(), PatronRequest::getId));
 
 		if (rwc.getPatronRequest().getLocalItemId() != null) {
 			log.debug("Update patron system item: {}", rwc.getPatronRequest().getLocalItemId());
@@ -145,7 +146,7 @@ public class HandleSupplierInTransit implements PatronRequestStateTransition {
 
 		log.debug("Consider HandleSupplierInTransit - status: {}, supplierRequest: {}",
 			ctx.getPatronRequest().getStatus(),
-			ctx.getSupplierRequest());
+			getValueOrNull(ctx.getSupplierRequest(), SupplierRequest::getId));
 
 		boolean hasValidStatus = getPossibleSourceStatus().contains(ctx.getPatronRequest().getStatus());
 		boolean hasSupplierRequest = ctx.getSupplierRequest() != null;
@@ -179,8 +180,12 @@ public class HandleSupplierInTransit implements PatronRequestStateTransition {
 			// This will cause st.setLocalStatus("TRANSIT") above to be saved and mean our local state is aligned with the supplier req
 			.flatMap(this::saveSupplierRequest)
 			.flatMap(this::updatePatronRequest)
-			.doOnError(error -> patronRequestAuditService.addErrorAuditEntry(
-				ctx.getPatronRequest(), "Error attempting to set inTransit state on downstream systems:" + error))
+			// Stamped with the status on entry: the request is already PICKUP_TRANSIT in memory but did not get there.
+			// Not into ERROR: the workflow writes that row if the failure moves the request there
+			.onErrorResume(error -> patronRequestAuditService.addAuditEntry(ctx.getPatronRequest(),
+					ctx.getPatronRequestStateOnEntry(), ctx.getPatronRequestStateOnEntry(),
+					Optional.of("Error attempting to set inTransit state on downstream systems:" + error), Optional.empty())
+				.then(Mono.<RequestWorkflowContext>error(error)))
 			.thenReturn(ctx);
 	}
 

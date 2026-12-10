@@ -1,5 +1,6 @@
 package org.olf.dcb.request.workflow;
 
+import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 import static io.micronaut.core.util.StringUtils.isNotEmpty;
 import static org.olf.dcb.core.interaction.UnexpectedHttpResponseProblem.hasUnknownOutcome;
 import static org.olf.dcb.core.model.PatronRequest.Status.ERROR;
@@ -9,12 +10,14 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.olf.dcb.core.svc.AlarmsService;
 import org.olf.dcb.core.model.PatronRequest;
+import org.olf.dcb.core.model.PatronRequest.Status;
 import org.olf.dcb.core.model.Alarm;
 import org.olf.dcb.request.fulfilment.PatronRequestAuditService;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
@@ -93,7 +96,7 @@ public class PatronRequestWorkflowService {
 	 * Initiate a new request workflow
 	 */
 	public void initiate(PatronRequest patronRequest) {
-		log.info("WORKFLOW initiate({})", patronRequest);
+		log.info("WORKFLOW initiate({})", getValueOrNull(patronRequest, PatronRequest::getId));
 
 		// Inspired by https://blogs.ashrithgn.com/adding-transaction-trace-id-correlation-id-for-each-request-in-micronaut-for-tracing-the-log-easily/
 		MDC.put("prID", patronRequest.getId().toString());
@@ -107,7 +110,7 @@ public class PatronRequestWorkflowService {
 	 * Try to progress the identified patron request. This is the main entry point for trying to progress a patron request.
 	 */
 	public Mono<PatronRequest> progressAll(PatronRequest patronRequest) {
-		log.debug("WORKFLOW progressAll({})", patronRequest);
+		log.debug("WORKFLOW progressAll({})", getValueOrNull(patronRequest, PatronRequest::getId));
 
 		return requestWorkflowContextHelper.fromPatronRequest(patronRequest)
 			.flatMap( ctx -> this.progressUsing(ctx, getApplicableTransitionFor(ctx) ));
@@ -247,16 +250,26 @@ public class PatronRequestWorkflowService {
 	Function<Publisher<RequestWorkflowContext>, Publisher<RequestWorkflowContext>> getErrorTransformerFor(
 		RequestWorkflowContext context) {
 
+		final var patronRequest = context.getPatronRequest();
+
+		// Not the status now: a step can move the request on in memory before the call that fails
+		final var stateOnEntry = Objects.requireNonNullElse(context.getPatronRequestStateOnEntry(),
+			patronRequest.getStatus());
+
 		return publisher -> Mono.from(publisher)
 			.map(RequestWorkflowContext::getPatronRequest)
-			.transform(getErrorTransformerFor(context.getPatronRequest()))
+			.transform(errorTransformerFrom(patronRequest, stateOnEntry))
 			.thenReturn(context);
 	}
 
 	public Function<Publisher<PatronRequest>, Flux<PatronRequest>> getErrorTransformerFor(
 		PatronRequest patronRequest) {
 
-		final var fromState = patronRequest.getStatus();
+		return errorTransformerFrom(patronRequest, patronRequest.getStatus());
+	}
+
+	private Function<Publisher<PatronRequest>, Flux<PatronRequest>> errorTransformerFrom(
+		PatronRequest patronRequest, Status fromState) {
 
 		return pub -> Flux.from(pub)
 			.onErrorResume(throwable -> Mono.defer(() -> {
@@ -264,8 +277,9 @@ public class PatronRequestWorkflowService {
 					return Mono.error(throwable);
 				}
 
-				// If we don't do this, then a subsequent save of the patron request can overwrite the status we explicitly set
-				patronRequest.setStatus(ERROR);
+				// If we don't do this, then a subsequent save of the patron request can overwrite the status we explicitly set.
+				// From fromState, not the status a failed step left in memory: rollback returns to the previous status
+				patronRequest.setStatus(fromState).moveIntoError();
 
 				final var prId = patronRequest.getId();
 
@@ -295,8 +309,8 @@ public class PatronRequestWorkflowService {
 				meterRegistry.counter(ERROR_METRIC, "from", String.valueOf(fromState)).increment();
 
 				return Mono.from(patronRequestRepository.updateStatusWithError(prId, message))
-					.then(patronRequestAuditService.addErrorAuditEntry(
-						patronRequest, fromState, message, auditData))
+					.then(patronRequestAuditService.addAuditEntry(
+						patronRequest, fromState, ERROR, Optional.of(message), Optional.of(auditData)))
 					.then(lenderHoldOnError.settle(patronRequest, fromState, throwable))
 					.onErrorResume(saveError -> {
 						log.error("WORKFLOW Could not update PatronRequest with error state", saveError);

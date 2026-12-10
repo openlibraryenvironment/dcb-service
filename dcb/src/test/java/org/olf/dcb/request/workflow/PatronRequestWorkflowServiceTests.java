@@ -4,7 +4,11 @@ import static java.util.UUID.randomUUID;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.olf.dcb.core.model.PatronRequest.Status.ERROR;
+import static org.olf.dcb.core.model.PatronRequest.Status.PICKUP_TRANSIT;
+import static org.olf.dcb.core.model.PatronRequest.Status.REQUEST_PLACED_AT_BORROWING_AGENCY;
 import static org.olf.dcb.core.model.PatronRequest.Status.RESOLVED;
 import static org.olf.dcb.test.PublisherUtils.singleValueFrom;
 import static org.olf.dcb.test.matchers.PatronRequestAuditMatchers.hasAuditDataDetail;
@@ -18,6 +22,7 @@ import static org.olf.dcb.test.matchers.PatronRequestMatchers.hasStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.olf.dcb.core.model.PatronRequest;
+import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
 import org.olf.dcb.test.DcbTest;
 import org.olf.dcb.test.PatronRequestsFixture;
 import org.zalando.problem.Problem;
@@ -29,6 +34,7 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
+import java.util.Optional;
 
 @DcbTest
 class PatronRequestWorkflowServiceTests {
@@ -264,6 +270,38 @@ class PatronRequestWorkflowServiceTests {
 
 		assertThat(erroredAgain, allOf(hasStatus(ERROR), hasErrorMessage("Something else went wrong")));
 		assertThat(erroredAgain.getCurrentStatusTimestamp(), is(enteredError));
+	}
+
+	@Test
+	void aStepThatFailsAfterMovingTheRequestOnInMemoryEntersErrorFromWhereTheRequestWas() {
+		final var patronRequest = patronRequestsFixture.savePatronRequest(PatronRequest.builder()
+			.id(randomUUID())
+			.status(REQUEST_PLACED_AT_BORROWING_AGENCY)
+			.build());
+
+		final var context = new RequestWorkflowContext()
+			.setPatronRequest(patronRequest)
+			.setPatronRequestStateOnEntry(REQUEST_PLACED_AT_BORROWING_AGENCY);
+
+		final var step = mock(PatronRequestStateTransition.class);
+		when(step.getName()).thenReturn("MovesOnThenFails");
+		when(step.attempt(context)).thenAnswer(invocation -> {
+			context.getPatronRequest().setStatus(PICKUP_TRANSIT);
+			return Mono.error(new IllegalStateException("The borrowing library did not answer"));
+		});
+
+		assertThrows(IllegalStateException.class, () -> singleValueFrom(
+			workflowService.progressUsing(context, Optional.of(step))));
+
+		final var updated = patronRequestsFixture.findById(patronRequest.getId());
+		assertThat(updated, hasStatus(ERROR));
+		assertThat(updated.getPreviousStatus(), is(REQUEST_PLACED_AT_BORROWING_AGENCY));
+
+		final var intoError = patronRequestsFixture.findAuditEntries(updated).stream()
+			.filter(entry -> entry.getToStatus() == ERROR && entry.getFromStatus() != ERROR)
+			.toList();
+		assertThat(intoError, hasSize(1));
+		assertThat(intoError.get(0), hasFromStatus(REQUEST_PLACED_AT_BORROWING_AGENCY));
 	}
 
 	private static Mono<PatronRequest> raiseException(String message) {

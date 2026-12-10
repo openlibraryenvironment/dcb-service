@@ -15,7 +15,9 @@ import io.micronaut.security.config.RedirectConfiguration;
 import io.micronaut.security.config.RedirectService;
 import io.micronaut.security.errors.PriorToLoginPersistence;
 import jakarta.inject.Singleton;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @Singleton
 @Replaces(DefaultAuthorizationExceptionHandler.class)
 public class DcbAuthorizationExceptionHandler extends DefaultAuthorizationExceptionHandler {
@@ -32,7 +34,9 @@ public class DcbAuthorizationExceptionHandler extends DefaultAuthorizationExcept
 	protected MutableHttpResponse<?> httpResponseWithStatus(HttpRequest<?> request, AuthorizationException e) {
 		// 401
 		if (request.getHeaders().contains("Authorization")) {
-			System.out.println("Unauthorized for: " + request);
+			// The path alone: the query string can carry a barcode, and the headers the credential
+			log.warn("Unauthorized for {} {}: {}", request.getMethodName(), request.getPath(),
+				e.getClass().getSimpleName());
 			return HttpResponse.status(UNAUTHORIZED);
 		}
 		// 400

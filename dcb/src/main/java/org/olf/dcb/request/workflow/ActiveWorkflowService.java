@@ -41,7 +41,7 @@ public class ActiveWorkflowService {
 		String borrowingAgencyCode, String supplyingAgencyCode) {
 
 		log.debug("setActiveWorkflow(PatronRequest: {}, BorrowingAgencyCode: {}, SupplyingAgencyCode: {})",
-			patronRequest, borrowingAgencyCode, supplyingAgencyCode);
+			getValueOrNull(patronRequest, PatronRequest::getId), borrowingAgencyCode, supplyingAgencyCode);
 
 		if (supplyingAgencyCode == null) {
 			return Mono.error(new MissingParameterException("Supplying agency code"));

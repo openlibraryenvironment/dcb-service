@@ -10,6 +10,7 @@ import java.util.Objects;
 import io.micronaut.core.annotation.Creator;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
+import lombok.ToString;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -27,10 +28,10 @@ import services.k_int.tests.ExcludeFromGeneratedCoverageReport;
 public class Patron {
 
 	// A patron record fetched from a system like sierra can have many "ID" entries.. record them here
-	private List<String> localId;
-	private List<String> localNames;
-	private List<String> localBarcodes;
-	private List<String> uniqueIds;
+	@ToString.Exclude private List<String> localId;
+	@ToString.Exclude private List<String> localNames;
+	@ToString.Exclude private List<String> localBarcodes;
+	@ToString.Exclude private List<String> uniqueIds;
 	private String localPatronType;
 	private String localHomeLibraryCode;
 	private String hostLmsCode;
@@ -49,9 +50,9 @@ public class Patron {
 
 	private Boolean isDeleted;
 	@Nullable private Boolean isBlocked;
-	private String city;
-	private String postalCode;
-	private String state;
+	@ToString.Exclude private String city;
+	@ToString.Exclude private String postalCode;
+	@ToString.Exclude private String state;
 	private Boolean isActive;
 
 	// Non fatal problems the host LMS client hit while creating or fetching this patron.
