@@ -76,6 +76,16 @@ class DataChangeLogTriggerTests {
 	}
 
 	@Test
+	void aProcessIsRecordedAsItselfNotAsTheRowsLastEditor() {
+		final var person = newPerson("last-editor");
+
+		sql.run(Map.of("dcb.actor_system", "the-import"),
+			"update person set first_name = 'Imported' where id = '%s'".formatted(person));
+
+		assertThat(latest(person).get("last_edited_by"), is("the-import"));
+	}
+
+	@Test
 	void valuesKeepTheirTypes() {
 		final var person = newPerson("last-editor");
 
