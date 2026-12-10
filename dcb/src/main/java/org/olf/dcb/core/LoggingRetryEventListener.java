@@ -40,9 +40,11 @@ public class LoggingRetryEventListener implements RetryEventListener {
 
 		final var source = retry.getSource();
 		final var retryState = retry.getRetryState();
-		final var exhausted = retryState.currentAttempt() == retryState.getMaxAttempts();
-		if (exhausted && retry.getThrowable() instanceof SierraReadTimeoutProblem timeout) {
-			reportSierraReadTimeout(timeout, source.getName(), retryState.currentAttempt());
+		// An event comes before each retry and none after the last attempt, so this one starts the last attempt
+		final var lastAttemptStarting = retryState.currentAttempt() == retryState.getMaxAttempts();
+		if (lastAttemptStarting && retry.getThrowable() instanceof SierraReadTimeoutProblem timeout) {
+			reportSierraReadTimeout(timeout, source.getName(), retryState.currentAttempt(),
+				retryState.getMaxAttempts() + 1);
 			return;
 		}
 		if (!log.isInfoEnabled()) {
@@ -70,24 +72,24 @@ public class LoggingRetryEventListener implements RetryEventListener {
 				source.getName());
 		}
 		
-		if (exhausted) {
+		if (lastAttemptStarting) {
 			retry.getThrowable().printStackTrace();
 			log.atError()
 				.setCause(retry.getThrowable())
-			  .log("Exhausted retry count ({}), for {}::{}", 
-					retryState.currentAttempt(),
+				.log("{}::{} attempt {} of {} failed, making the last attempt",
 					source.getDeclaringType().getSimpleName(),
-					source.getName());
-			
+					source.getName(),
+					retryState.currentAttempt(),
+					retryState.getMaxAttempts() + 1);
 		}
 	}
 
 	private void reportSierraReadTimeout(SierraReadTimeoutProblem timeout, String operation,
-		int attempts) {
+		int failedAttempt, int attempts) {
 
 		final var alarmCode = "ILS." + timeout.getHostLmsCode() + ".SIERRA_READ_TIMEOUT";
-		log.warn("Sierra Host LMS [{}] exhausted {} attempts for {} after read timeout: {} {}",
-			timeout.getHostLmsCode(), attempts, operation, timeout.getRequestMethod(),
+		log.warn("Sierra Host LMS [{}] attempt {} of {} for {} timed out, making the last attempt: {} {}",
+			timeout.getHostLmsCode(), failedAttempt, attempts, operation, timeout.getRequestMethod(),
 			timeout.getRequestPath());
 
 		alarmsService.raiseAccumulating(Alarm.builder()

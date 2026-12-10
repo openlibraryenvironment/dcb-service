@@ -364,6 +364,28 @@ class VirtualPatronRemovalApiTests {
 	}
 
 	@Test
+	void aSierraVirtualPatronCloseToExpiringIsDeletedNotForgotten() {
+		final var sierraId = String.valueOf(generateNumericLocalId());
+		final var borrower = borrower(generateBarcode());
+		final var virtual = virtualAt(borrower, sierraSystem, sierraAgency, sierraId);
+
+		sierra.patronsQueryFoundResponse(borrower.home().getLocalId() + "@" + HOME_AGENCY, sierraId);
+		sierra.mockGetPatronById(sierraId, SierraPatronRecord.builder()
+			.id(Integer.parseInt(sierraId))
+			.patronType(15)
+			.homeLibraryCode("vpr")
+			.expirationDate(LocalDate.now(UTC).plusDays(10).toString())
+			.build());
+		sierra.updatePatron(sierraId);
+		sierra.mockDeletePatron(sierraId);
+
+		assertThat(removeOne(virtual).outcome(), is("DELETED"));
+
+		sierra.verifyDeletePatronRequestMade(sierraId);
+		assertThat(identityIdsOf(borrower), contains(borrower.home().getId()));
+	}
+
+	@Test
 	void expiringAtASystemThatOnlyDeletesIsRefusedBeforeTheLibraryIsAsked() {
 		final var sierraId = String.valueOf(generateNumericLocalId());
 		final var borrower = borrower(generateBarcode());

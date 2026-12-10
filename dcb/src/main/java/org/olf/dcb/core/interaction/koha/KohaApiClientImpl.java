@@ -12,6 +12,7 @@ import io.micronaut.http.uri.UriBuilder;
 import io.micronaut.serde.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.olf.dcb.core.interaction.RelativeUriResolver;
+import org.olf.dcb.core.interaction.UnansweredCalls;
 import org.olf.dcb.core.model.HostLms;
 import org.olf.dcb.core.interaction.koha.dto.KohaAuthResponse;
 import org.olf.dcb.core.interaction.koha.dto.KohaError;
@@ -151,7 +152,9 @@ public class KohaApiClientImpl implements KohaApiClient {
 			.contentType(APPLICATION_FORM_URLENCODED)
 			.accept(APPLICATION_JSON);
 
+		// Not sent through doExchange, which counts every other call
 		return Mono.from(httpClient.retrieve(request, KohaAuthResponse.class))
+			.doOnError(error -> UnansweredCalls.reportIfUnanswered(hostLmsCode, request, error))
 			.onErrorMap(HttpClientResponseException.class, refused -> namingItsSource(request, refused))
 			.doOnError(e -> log.error("Failed to fetch Koha OAuth token", e));
 	}
@@ -259,6 +262,7 @@ public class KohaApiClientImpl implements KohaApiClient {
 		final String finalBodyJson = carriesPersonalData(request.getPath()) ? "[redacted]" : bodyJson;
 
 		return Mono.from(httpClient.exchange(request, argumentType, Argument.of(HttpClientResponseException.class)))
+			.doOnError(error -> UnansweredCalls.reportIfUnanswered(hostLmsCode, request, error))
 			.flatMap(response -> {
 				if (response.getBody().isPresent() || argumentType.equalsType(Argument.of(Void.class))) {
 					return Mono.just(response);

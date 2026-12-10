@@ -10,6 +10,8 @@ import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 import static org.olf.dcb.security.RoleNames.ADMINISTRATOR;
 import static org.olf.dcb.security.RoleNames.CONSORTIUM_ADMIN;
 import static org.olf.dcb.security.RoleNames.DISCOVERY_SERVICE;
+import static org.olf.dcb.security.RoleNames.INTERNAL_API;
+import static org.olf.dcb.security.RoleNames.LIBRARY_ADMIN;
 import static org.olf.dcb.security.RoleNames.LIBRARY_READ_ONLY;
 
 import java.util.List;
@@ -49,6 +51,8 @@ class DiscoveryApiSecurityTests {
 	private static final String ROLELESS_TOKEN = "discovery-tests-roleless-token";
 	private static final String READ_ONLY_TOKEN = "discovery-tests-read-only-token";
 	private static final String CONSORTIUM_ADMIN_TOKEN = "discovery-tests-consortium-admin-token";
+	private static final String LIBRARY_ADMIN_TOKEN = "discovery-tests-library-admin-token";
+	private static final String INTERNAL_API_TOKEN = "discovery-tests-internal-api-token";
 
 	private static final UUID SOME_REQUEST_ID = randomUUID();
 
@@ -82,6 +86,8 @@ class DiscoveryApiSecurityTests {
 		TestStaticTokenValidator.add(READ_ONLY_TOKEN, "front-desk", List.of(LIBRARY_READ_ONLY));
 		TestStaticTokenValidator.add(CONSORTIUM_ADMIN_TOKEN, "a-consortium-admin",
 			List.of(CONSORTIUM_ADMIN));
+		TestStaticTokenValidator.add(LIBRARY_ADMIN_TOKEN, "a-library-admin", List.of(LIBRARY_ADMIN));
+		TestStaticTokenValidator.add(INTERNAL_API_TOKEN, "an-internal-caller", List.of(INTERNAL_API));
 	}
 
 	/**
@@ -355,20 +361,32 @@ class DiscoveryApiSecurityTests {
 		}
 	}
 
-	/**
-	 * The exception is for ONE ADMIN service credential, so the legacy surface admits
-	 * ADMINISTRATOR and nothing else -- not even CONSORTIUM_ADMIN, which reaches the
-	 * current barcode path and has no need of the old one. Pinned because the obvious
-	 * "tidy" is to fold the alias back onto the current method and inherit its wider
-	 * role set, which would quietly widen the exception.
-	 */
+	/** The legacy browse route admits ADMINISTRATOR and nothing else, not even CONSORTIUM_ADMIN. */
 	@Test
-	void theLegacySurfaceIsAdminOnly() {
+	void theLegacyBrowseRouteIsAdminOnly() {
+		assertThat(statusOfGet("/patrons/requests", CONSORTIUM_ADMIN_TOKEN),
+			is(oneOf(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN)));
+	}
+
+	/** The legacy barcode route keeps 8.71.0's roles: CONSORTIUM_ADMIN as well as ADMINISTRATOR. */
+	@Test
+	void theLegacyBarcodeRouteIsOpenToConsortiumAdmins() {
+		final var response = client.toBlocking().exchange(
+			HttpRequest.GET("/patrons/requests/patrons/some-host-lms/requests?barcode=1234")
+				.bearerAuth(CONSORTIUM_ADMIN_TOKEN));
+
+		assertThat(response.getStatus(), is(HttpStatus.OK));
+	}
+
+	@Test
+	void neitherBarcodeRouteAdmitsALibraryAdminOrAnInternalCaller() {
 		for (final var uri : List.of(
 				"/patrons/requests/patrons/some-host-lms/requests?barcode=1234",
-				"/patrons/requests")) {
+				"/patrons/requests/some-host-lms?barcode=1234")) {
 
-			assertThat(uri, statusOfGet(uri, CONSORTIUM_ADMIN_TOKEN),
+			assertThat(uri, statusOfGet(uri, LIBRARY_ADMIN_TOKEN),
+				is(oneOf(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN)));
+			assertThat(uri, statusOfGet(uri, INTERNAL_API_TOKEN),
 				is(oneOf(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN)));
 		}
 	}

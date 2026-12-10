@@ -1,5 +1,6 @@
 package org.olf.dcb.tracking;
 
+import static org.olf.dcb.core.interaction.UnexpectedHttpResponseProblem.hasUnknownOutcome;
 import static org.olf.dcb.request.fulfilment.PatronRequestAuditService.auditThrowable;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 
@@ -7,7 +8,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 import java.util.HashMap;
-import java.util.concurrent.TimeoutException;
 
 import org.olf.dcb.core.model.Alarm;
 import org.olf.dcb.core.model.PatronRequest;
@@ -18,7 +18,6 @@ import org.olf.dcb.storage.SupplierRequestRepository;
 import org.zalando.problem.ThrowableProblem;
 
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
-import io.micronaut.http.client.exceptions.ReadTimeoutException;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
@@ -66,7 +65,7 @@ public class SupplierHoldReadFailures {
 
 		return Mono.from(supplierRequestRepository.updateLocalReadFailingSince(sr.getId(), since))
 			.then(audit(sr, READ_FAILED + " (" + kind + ")", auditData))
-			.then(raiseAlarm(sr))
+			.then(raiseAlarm(sr, kind))
 			.thenReturn(sr.setLocalReadFailingSince(since));
 	}
 
@@ -124,7 +123,8 @@ public class SupplierHoldReadFailures {
 	static String classify(Throwable error) {
 		final var status = statusOf(error);
 
-		if (error instanceof TimeoutException || error instanceof ReadTimeoutException
+		// Sierra and Polaris wrap a timeout in a problem that keeps no cause, only its outcome
+		if (hasUnknownOutcome(error)
 			|| (error.getMessage() != null && error.getMessage().toLowerCase().contains("timeout"))) {
 			return "timeout";
 		}
@@ -166,7 +166,7 @@ public class SupplierHoldReadFailures {
 	}
 
 	// One alarm per lender, listing up to 100 of its supplier requests, however many reads fail
-	private Mono<Void> raiseAlarm(SupplierRequest sr) {
+	private Mono<Void> raiseAlarm(SupplierRequest sr, String kind) {
 		final var alarmCode = "ILS." + sr.getHostLmsCode() + ".SUPPLIER_HOLD_READS_FAILING";
 
 		return alarmsService.raiseAccumulating(Alarm.builder()
@@ -174,7 +174,7 @@ public class SupplierHoldReadFailures {
 				.code(alarmCode)
 				.expires(Instant.now().plus(Duration.ofDays(2)))
 				.build(),
-			"supplierRequests", String.valueOf(sr.getId()))
+			"supplierRequests", sr.getId() + " (" + kind + ")")
 			.onErrorResume(error -> {
 				log.warn("Unable to record failing supplier hold reads against {}", alarmCode, error);
 				return Mono.empty();

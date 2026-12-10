@@ -21,10 +21,12 @@ import org.olf.dcb.core.interaction.folio.MaterialTypeToItemTypeMappingService;
 import org.olf.dcb.core.interaction.koha.KohaApiClient;
 import org.olf.dcb.core.interaction.koha.KohaClientFactory;
 import org.olf.dcb.core.interaction.koha.KohaHostLmsClient;
+import org.olf.dcb.core.interaction.koha.KohaPatronAuthConfig;
 import org.olf.dcb.core.interaction.shared.NumericPatronTypeMapper;
 import org.olf.dcb.core.interaction.sierra.HostLmsSierraApiClientFactory;
 import org.olf.dcb.core.interaction.sierra.SierraItemMapper;
 import org.olf.dcb.core.interaction.sierra.SierraLmsClient;
+import org.olf.dcb.core.interaction.sierra.SierraLocationLoanPolicy;
 import org.olf.dcb.core.interaction.sierra.SierraPatronMapper;
 import org.olf.dcb.core.ProcessStateService;
 import org.olf.dcb.storage.RawSourceRepository;
@@ -37,6 +39,7 @@ import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.events.RulesetCacheInvalidator;
 import org.olf.dcb.core.model.HostLms;
 import org.olf.dcb.rules.ObjectRulesService;
+import org.olf.dcb.core.svc.AlarmsService;
 import org.olf.dcb.core.svc.LocationService;
 import org.olf.dcb.core.svc.LocationToAgencyMappingService;
 import org.olf.dcb.core.svc.ReferenceValueMappingService;
@@ -145,7 +148,8 @@ class HostLmsClientIdentityTests {
 				mock(SierraItemMapper.class), mock(ObjectRulesService.class),
 				mock(PublisherTransformationService.class), mock(SierraPatronMapper.class),
 				mock(R2dbcOperations.class), mock(ObjectMapper.class), new RulesetCacheInvalidator(),
-				mock(HostLmsService.class), mock(ConsortiumService.class));
+				mock(HostLmsService.class), mock(ConsortiumService.class), mock(AlarmsService.class),
+				mock(SierraLocationLoanPolicy.class), mock(PatronNameMatch.class));
 		}
 	}
 
@@ -202,7 +206,8 @@ class HostLmsClientIdentityTests {
 				mock(MaterialTypeToItemTypeMappingService.class),
 				mock(LocationToAgencyMappingService.class),
 				mock(ObjectRulesService.class), new RulesetCacheInvalidator(),
-				mock(HostLmsService.class), mock(ConsortiumService.class));
+				mock(HostLmsService.class), mock(ConsortiumService.class), mock(PatronNameMatch.class),
+				mock(KohaPatronAuthConfig.class));
 		}
 	}
 

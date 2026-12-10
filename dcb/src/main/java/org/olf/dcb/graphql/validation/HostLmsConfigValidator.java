@@ -3,6 +3,10 @@ package org.olf.dcb.graphql.validation;
 import org.olf.dcb.core.interaction.VirtualPatronEmail;
 
 import org.olf.dcb.core.interaction.sierra.HostLmsSierraApiClient;
+import org.olf.dcb.core.interaction.RenewalBlockingHolds;
+import org.olf.dcb.core.interaction.sierra.SierraLmsClient;
+import org.olf.dcb.core.interaction.sierra.SierraLocationLoanPolicy;
+import org.olf.dcb.core.interaction.sierra.SierraRecognisedMessages;
 
 import static org.olf.dcb.core.interaction.HostLmsClient.SHARED_SYSTEM;
 
@@ -10,8 +14,10 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.List;
 import java.util.ArrayList;
+import java.util.function.UnaryOperator;
 
 import org.olf.dcb.core.interaction.polaris.PolarisConfig;
+import org.olf.dcb.core.interaction.LocationLoanPolicyMap;
 import org.olf.dcb.core.model.DerivedLoanPolicy;
 import org.olf.dcb.core.interaction.koha.KohaClientConfig;
 
@@ -62,6 +68,45 @@ public class HostLmsConfigValidator {
 		}
 
 		validateSharedSystem(lmsClientClass, clientConfig);
+
+		if (!CLASS_SIERRA.equals(lmsClientClass) && !CLASS_POLARIS.equals(lmsClientClass)
+			&& clientConfig.containsKey(RenewalBlockingHolds.KEY)) {
+
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+				"'%s' is read only by Sierra and Polaris; this system blocks renewals on item holds only."
+					.formatted(RenewalBlockingHolds.KEY));
+		}
+
+		if (CLASS_POLARIS.equals(lmsClientClass) && clientConfig.containsKey(RenewalBlockingHolds.KEY)
+			&& !RenewalBlockingHolds.VALUES.contains(clientConfig.get(RenewalBlockingHolds.KEY))) {
+
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Polaris '%s' must be one of %s, not '%s'."
+				.formatted(RenewalBlockingHolds.KEY, RenewalBlockingHolds.VALUES, clientConfig.get(RenewalBlockingHolds.KEY)));
+		}
+
+		if (!CLASS_SIERRA.equals(lmsClientClass) && !CLASS_POLARIS.equals(lmsClientClass)
+			&& clientConfig.containsKey(RenewalBlockingHolds.PER_COPY_KEY)) {
+
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+				"'%s' is read only by Sierra and Polaris.".formatted(RenewalBlockingHolds.PER_COPY_KEY));
+		}
+
+		if (!CLASS_SIERRA.equals(lmsClientClass) && !CLASS_POLARIS.equals(lmsClientClass)
+			&& clientConfig.containsKey(RenewalBlockingHolds.COPY_STATUSES_KEY)) {
+
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+				"'%s' is read only by Sierra and Polaris.".formatted(RenewalBlockingHolds.COPY_STATUSES_KEY));
+		}
+
+		if (CLASS_SIERRA.equals(lmsClientClass) || CLASS_POLARIS.equals(lmsClientClass)) {
+			validateTitleHoldsPerCopy(clientConfig);
+			validateCopyStatuses(clientConfig);
+		}
+
+		if (!CLASS_SIERRA.equals(lmsClientClass) && clientConfig.containsKey(SierraRecognisedMessages.SETTING)) {
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+				"'%s' is read only by Sierra.".formatted(SierraRecognisedMessages.SETTING));
+		}
 
 		switch (lmsClientClass) {
 			case CLASS_SIERRA -> validateSierra(clientConfig);
@@ -133,6 +178,36 @@ public class HostLmsConfigValidator {
 		checkPresent(config, "default-agency-code", missing);
 	}
 
+	private static void validateTitleHoldsPerCopy(Map<String, Object> config) {
+		final var renewalBlockingHolds = config.get(RenewalBlockingHolds.KEY);
+
+		if (RenewalBlockingHolds.TITLE_PER_COPY.equals(renewalBlockingHolds)
+			&& RenewalBlockingHolds.titleHoldsPerCopy(config).isEmpty()) {
+
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST, "'%s' of '%s' needs '%s', a whole number from %d to %d, not '%s'."
+				.formatted(RenewalBlockingHolds.KEY, RenewalBlockingHolds.TITLE_PER_COPY, RenewalBlockingHolds.PER_COPY_KEY,
+					RenewalBlockingHolds.MIN_PER_COPY, RenewalBlockingHolds.MAX_PER_COPY, config.get(RenewalBlockingHolds.PER_COPY_KEY)));
+		}
+
+		if (config.containsKey(RenewalBlockingHolds.PER_COPY_KEY)
+			&& !RenewalBlockingHolds.TITLE_PER_COPY.equals(renewalBlockingHolds)) {
+
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST, "'%s' is read only when '%s' is '%s'."
+				.formatted(RenewalBlockingHolds.PER_COPY_KEY, RenewalBlockingHolds.KEY, RenewalBlockingHolds.TITLE_PER_COPY));
+		}
+	}
+
+	private static void validateCopyStatuses(Map<String, Object> config) {
+		if (config.containsKey(RenewalBlockingHolds.COPY_STATUSES_KEY)
+			&& !RenewalBlockingHolds.isCopyStatusList(config.get(RenewalBlockingHolds.COPY_STATUSES_KEY))) {
+
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+				"'%s' must be a list of 1 to %d different statuses, each at most %d characters and not blank."
+					.formatted(RenewalBlockingHolds.COPY_STATUSES_KEY, RenewalBlockingHolds.MAX_COPY_STATUSES,
+						RenewalBlockingHolds.MAX_COPY_STATUS_LENGTH));
+		}
+	}
+
 	private void validateSierra(Map<String, Object> config) {
 		List<String> missing = new ArrayList<>();
 		checkPresent(config, "base-url", missing);
@@ -143,11 +218,48 @@ public class HostLmsConfigValidator {
 		throwIfMissing("Sierra", missing);
 		validateVirtualPatronEmail("Sierra", config);
 
+		if (!HostLmsSierraApiClient.hasHttpsBaseUrl(config)) {
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Sierra 'base-url' must use https, so that "
+				+ "the API key and secret and patrons' PINs are encrypted on the way to Sierra.");
+		}
+
 		final var apiVersion = config.get(HostLmsSierraApiClient.API_VERSION);
 		if (apiVersion != null && !HostLmsSierraApiClient.API_VERSIONS.contains(apiVersion)) {
 			throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Sierra '%s' must be one of %s, not '%s'."
 				.formatted(HostLmsSierraApiClient.API_VERSION, HostLmsSierraApiClient.API_VERSIONS, apiVersion));
 		}
+
+		final var renewalBlockingHolds = config.get(SierraLmsClient.RENEWAL_BLOCKING_HOLDS);
+		if (config.containsKey(SierraLmsClient.RENEWAL_BLOCKING_HOLDS)
+			&& !SierraLmsClient.RENEWAL_BLOCKING_HOLDS_VALUES.contains(renewalBlockingHolds)) {
+
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Sierra '%s' must be one of %s, not '%s'."
+				.formatted(SierraLmsClient.RENEWAL_BLOCKING_HOLDS, SierraLmsClient.RENEWAL_BLOCKING_HOLDS_VALUES,
+					renewalBlockingHolds));
+		}
+
+		final var virtualItemIcode2 = config.get(SierraLmsClient.VIRTUAL_ITEM_ICODE2);
+		if (config.containsKey(SierraLmsClient.VIRTUAL_ITEM_ICODE2) && !isSingleCode(virtualItemIcode2)) {
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Sierra '%s' must be a single character, not '%s'."
+				.formatted(SierraLmsClient.VIRTUAL_ITEM_ICODE2, virtualItemIcode2));
+		}
+
+		refuseInvalidLocationLoanPolicies("Sierra", config, SierraLocationLoanPolicy.SETTING,
+			SierraLocationLoanPolicy.MATCHING_KEY);
+
+		if (config.containsKey(SierraRecognisedMessages.SETTING)) {
+			final var problems = SierraRecognisedMessages.problems(config.get(SierraRecognisedMessages.SETTING));
+
+			if (!problems.isEmpty()) {
+				throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Sierra '%s' %s."
+					.formatted(SierraRecognisedMessages.SETTING, String.join("; ", problems)));
+			}
+		}
+	}
+
+	// Sierra's ICODE2 fixed field holds one character
+	private static boolean isSingleCode(Object value) {
+		return value instanceof String code && code.length() == 1 && !code.isBlank();
 	}
 
 	private void validateAlma(Map<String, Object> config) {
@@ -298,6 +410,14 @@ public class HostLmsConfigValidator {
 				"Polaris 'shelfLocationPolicyMap' contains invalid loan policy values "
 					+ invalidPolicies + ". Allowed values: " + List.of(DerivedLoanPolicy.values()));
 		}
+	}
+
+	private static void refuseInvalidLocationLoanPolicies(String system, Map<String, Object> config,
+		String setting, UnaryOperator<String> matchingKey) {
+
+		LocationLoanPolicyMap.problem(setting, config.get(setting), matchingKey).ifPresent(problem -> {
+			throw new HttpStatusException(HttpStatus.BAD_REQUEST, system + " " + problem);
+		});
 	}
 
 	/**

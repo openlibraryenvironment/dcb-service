@@ -45,9 +45,13 @@ class DcbDrivenCheckoutTests {
 	private HostLmsService hostLmsService;
 	private PatronRequestAuditService auditService;
 	private PatronRequestRepository patronRequestRepository;
+	private BorrowerCheckoutRefusedAlarm refusedCheckoutAlarm;
 
 	@BeforeEach
 	void beforeEach() {
+		refusedCheckoutAlarm = mock(BorrowerCheckoutRefusedAlarm.class);
+		when(refusedCheckoutAlarm.raise(any(), any())).thenReturn(Mono.empty());
+
 		borrowerClient = mock(HostLmsClient.class);
 		supplierClient = mock(HostLmsClient.class);
 
@@ -71,7 +75,7 @@ class DcbDrivenCheckoutTests {
 		when(borrowerClient.checkOutItemToPatron(any())).thenReturn(Mono.just("OK"));
 
 		final var transition = new HandleBorrowerItemLoaned(patronRequestRepository,
-			hostLmsService, auditService);
+			hostLmsService, auditService, refusedCheckoutAlarm);
 
 		transition.checkHomeItemOutToLocalPatron(context()).block();
 
@@ -90,7 +94,7 @@ class DcbDrivenCheckoutTests {
 			.thenReturn(Mono.error(new IllegalArgumentException("Item barcode is required")));
 
 		final var transition = new HandleBorrowerItemLoaned(patronRequestRepository,
-			hostLmsService, auditService);
+			hostLmsService, auditService, refusedCheckoutAlarm);
 
 		final var context = context();
 
@@ -108,7 +112,7 @@ class DcbDrivenCheckoutTests {
 			.thenReturn(Mono.error(new IllegalStateException("Patron block")));
 
 		final var transition = new HandleBorrowerItemLoaned(patronRequestRepository,
-			hostLmsService, auditService);
+			hostLmsService, auditService, refusedCheckoutAlarm);
 
 		final var context = context();
 
@@ -127,7 +131,7 @@ class DcbDrivenCheckoutTests {
 		when(supplierClient.reflectPatronLoanAtSupplier()).thenReturn(true);
 
 		final var transition = new ExpeditedCheckoutTransition(patronRequestRepository,
-			auditService, hostLmsService);
+			auditService, hostLmsService, refusedCheckoutAlarm);
 
 		final var context = context();
 
@@ -150,7 +154,7 @@ class DcbDrivenCheckoutTests {
 			.thenReturn(Mono.error(new IllegalStateException("Alma refused the loan")));
 
 		final var transition = new ExpeditedCheckoutTransition(patronRequestRepository,
-			auditService, hostLmsService);
+			auditService, hostLmsService, refusedCheckoutAlarm);
 
 		final var context = context();
 
@@ -170,7 +174,7 @@ class DcbDrivenCheckoutTests {
 			.thenReturn(Mono.error(new IllegalStateException("Patron blocked")));
 
 		final var transition = new ExpeditedCheckoutTransition(patronRequestRepository,
-			auditService, hostLmsService);
+			auditService, hostLmsService, refusedCheckoutAlarm);
 
 		final var context = context();
 
@@ -183,7 +187,7 @@ class DcbDrivenCheckoutTests {
 	@Test
 	void walkUpCheckoutWaitsForTheExpeditedWorkflowNotJustTheFlag() {
 		final var transition = new ExpeditedCheckoutTransition(patronRequestRepository,
-			auditService, hostLmsService);
+			auditService, hostLmsService, refusedCheckoutAlarm);
 
 		final var expedited = context();
 		assertThat(transition.isApplicableFor(expedited), is(true));

@@ -11,6 +11,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
+import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.JsonBody.json;
 import static org.olf.dcb.security.RoleNames.ADMINISTRATOR;
 import static org.olf.dcb.test.IdentifierGenerator.generateBarcode;
@@ -59,6 +60,7 @@ import services.k_int.test.mockserver.MockServerMicronautTest;
 public class PatronAuthApiTests {
 	private static final String HOST_LMS_CODE = "patron-auth-api-tests";
 	private static final Integer LOCAL_PATRON_TYPE = 22;
+	private static final int REFUSALS_BEFORE_LOCKOUT = 10;
 
 	@Inject
 	private SierraApiFixtureProvider sierraApiFixtureProvider;
@@ -76,12 +78,14 @@ public class PatronAuthApiTests {
 
 	private SierraPatronsAPIFixture sierraPatronsAPIFixture;
 	private SierraTestUtils.MockSierraV6Host mockSierra;
+	private MockServerClient mockServerClient;
 
 	private String accessToken;
 
 
 	@BeforeAll
 	public void beforeAll(MockServerClient mockServerClient) {
+		this.mockServerClient = mockServerClient;
 		final String TOKEN = "test-token";
 		final String BASE_URL = "https://patron-auth-tests.com";
 		final String KEY = "patron-auth-key";
@@ -227,6 +231,133 @@ public class PatronAuthApiTests {
 		assertThat(errors, hasSize(1));
 		assertThat("no stack trace per anonymous attempt", errors.get(0).getThrowableProxy(), nullValue());
 		assertThat(errors.get(0).getFormattedMessage(), containsString("does not support auth profile \"UNKNOWN\""));
+	}
+
+	@Test
+	void shouldAnswerABlankPrincipalAsAWrongPinWithoutAskingTheLibrarySystem() {
+		final var agencyCode = defineAgency("BASIC/BARCODE+PIN");
+		savePatronTypeMappings();
+
+		final var barcode = generateBarcode();
+		pinIsAnswered(barcode, "wrong-pin", 400);
+
+		final var wrongPin = authenticatePatron(agencyCode, barcode, "wrong-pin");
+		assertThat(wrongPin.getStatus(), is(OK));
+		assertThat(wrongPin.getBody().map(VerificationResponse::getStatus).orElse(null), is("INVALID"));
+
+		final var blanks = new java.util.ArrayList<String[]>();
+		blanks.add(new String[] { "", "76trombones" });
+		blanks.add(new String[] { "   ", "76trombones" });
+		blanks.add(new String[] { null, "76trombones" });
+
+		for (var blank : blanks) {
+			final var asked = sierraRequests();
+
+			final var response = authenticatePatron(agencyCode, blank[0], blank[1]);
+
+			assertThat(response.getStatus(), is(wrongPin.getStatus()));
+			assertThat(response.getBody().map(VerificationResponse::getStatus).orElse(null), is("INVALID"));
+			assertThat("the library system was asked", sierraRequests(), is(asked));
+		}
+	}
+
+	@Test
+	void shouldRefuseABlankPinWithoutAskingTheLibrarySystem() {
+		final var agencyCode = defineAgency("BASIC/BARCODE+PIN");
+		savePatronTypeMappings();
+
+		final var barcode = generateBarcode();
+		sierraPatronsAPIFixture.patronFoundResponse("b", barcode,
+			SierraPatronRecord.builder()
+				.id(generateNumericLocalId())
+				.patronType(LOCAL_PATRON_TYPE)
+				.homeLibraryCode("home-location-code")
+				.build());
+		pinIsAnswered(barcode, "", 200);
+		pinIsAnswered(barcode, "   ", 200);
+
+		for (var pin : java.util.Arrays.asList("", "   ", null)) {
+			final var asked = sierraRequests();
+
+			final var response = authenticatePatron(agencyCode, barcode, pin);
+
+			assertThat(response.getStatus(), is(OK));
+			assertThat(response.getBody().map(VerificationResponse::getStatus).orElse(null), is("INVALID"));
+			assertThat("the library system was asked", sierraRequests(), is(asked));
+		}
+	}
+
+	@Test
+	void shouldRefuseABlankNameForANameProfile() {
+		final var agencyCode = defineAgency("BASIC/BARCODE+NAME");
+		savePatronTypeMappings();
+
+		final var barcode = generateBarcode();
+		sierraPatronsAPIFixture.patronFoundResponse("b", barcode,
+			SierraPatronRecord.builder()
+				.id(generateNumericLocalId())
+				.patronType(LOCAL_PATRON_TYPE)
+				.names(List.of("Bloggs, Joe"))
+				.homeLibraryCode("home-location-code")
+				.build());
+
+		for (var name : java.util.Arrays.asList("", "   ", null)) {
+			final var response = authenticatePatron(agencyCode, barcode, name);
+
+			assertThat(response.getStatus(), is(OK));
+			assertThat(response.getBody().map(VerificationResponse::getStatus).orElse(null), is("INVALID"));
+		}
+	}
+
+	@Test
+	void shouldStopAskingTheLibrarySystemAfterTenWrongPinsForOnePatron() {
+		final var agencyCode = defineAgency("BASIC/BARCODE+PIN");
+		savePatronTypeMappings();
+
+		final var barcode = generateBarcode();
+		pinIsAnswered(barcode, "wrong-pin", 400);
+
+		for (var attempt = 0; attempt < REFUSALS_BEFORE_LOCKOUT; attempt++) {
+			assertThat(statusOf(authenticatePatron(agencyCode, barcode, "wrong-pin")), is("INVALID"));
+		}
+
+		final var validations = validateRequests();
+
+		final var lockedOut = authenticatePatron(agencyCode, barcode, "wrong-pin");
+
+		assertThat(lockedOut.getStatus(), is(OK));
+		assertThat(statusOf(lockedOut), is("INVALID"));
+		assertThat("the library system was asked", validateRequests(), is(validations));
+
+		final var anotherBarcode = generateBarcode();
+		pinIsAnswered(anotherBarcode, "wrong-pin", 400);
+
+		assertThat(statusOf(authenticatePatron(agencyCode, anotherBarcode, "wrong-pin")), is("INVALID"));
+		assertThat("another patron is not locked out", validateRequests(), is(validations + 1));
+	}
+
+	private static String statusOf(io.micronaut.http.HttpResponse<VerificationResponse> response) {
+		return response.getBody().map(VerificationResponse::getStatus).orElse(null);
+	}
+
+	private int validateRequests() {
+		return mockServerClient.retrieveRecordedRequests(request()
+			.withPath("/iii/sierra-api/v6/patrons/validate")).length;
+	}
+
+	private void pinIsAnswered(String barcode, String pin, int status) {
+		mockSierra.whenRequest(req -> req
+				.withMethod("POST")
+				.withPath("/iii/sierra-api/v6/patrons/validate")
+				.withBody(json(PatronValidation.builder()
+					.barcode(barcode)
+					.pin(pin)
+					.build())))
+			.respond(HttpResponse.response().withStatusCode(status));
+	}
+
+	private int sierraRequests() {
+		return mockServerClient.retrieveRecordedRequests(request().withPath("/iii/sierra-api/.*")).length;
 	}
 
 	private List<ILoggingEvent> errorsLoggedWhile(Runnable action) {

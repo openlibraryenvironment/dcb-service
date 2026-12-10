@@ -18,6 +18,7 @@ import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.interaction.HostLmsClient;
 import org.olf.dcb.core.interaction.HostLmsItem;
 import org.olf.dcb.core.model.PatronRequest;
+import org.olf.dcb.core.svc.AlarmsService;
 import org.olf.dcb.core.model.SupplierRequest;
 import org.olf.dcb.request.fulfilment.PatronRequestAuditService;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
@@ -72,7 +73,7 @@ class SupplierHoldCountUnknownTests {
 			.setSupplierRequest(supplierRequest);
 
 		new HandleSupplierHoldDetected(patronRequestRepository, supplierRequestRepository,
-			auditService, hostLmsService).attempt(context).block();
+			auditService, hostLmsService, new BorrowerRenewalBlock(patronRequestRepository, auditService, hostLmsService, mock(AlarmsService.class))).attempt(context).block();
 
 		verify(borrowerClient).preventRenewalOnLoan(any());
 		verify(supplierRequestRepository, never()).saveOrUpdate(any());
@@ -126,7 +127,7 @@ class SupplierHoldCountUnknownTests {
 				.build());
 
 		new HandleSupplierHoldDetected(patronRequestRepository, mock(SupplierRequestRepository.class),
-			auditService, hostLmsService).attempt(context).block();
+			auditService, hostLmsService, new BorrowerRenewalBlock(patronRequestRepository, auditService, hostLmsService, mock(AlarmsService.class))).attempt(context).block();
 
 		final var audited = ArgumentCaptor.forClass(String.class);
 		verify(auditService, times(2)).addAuditEntry(any(PatronRequest.class), audited.capture());
@@ -173,7 +174,7 @@ class SupplierHoldCountUnknownTests {
 			.setSupplierRequest(supplierRequest);
 
 		new HandleSupplierHoldDetected(mock(PatronRequestRepository.class), supplierRequestRepository,
-			auditService, hostLmsService).attempt(context).block();
+			auditService, hostLmsService, new BorrowerRenewalBlock(mock(PatronRequestRepository.class), auditService, hostLmsService, mock(AlarmsService.class))).attempt(context).block();
 
 		// An Alma item's requests are read under its bib: without it the call went to bibs/null
 		final var asked = ArgumentCaptor.forClass(HostLmsItem.class);

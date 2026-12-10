@@ -1,5 +1,8 @@
 package org.olf.dcb.core.api;
 
+import org.olf.dcb.request.bulk.BulkActionService;
+import org.olf.dcb.request.workflow.StopRenewalsService;
+import org.olf.dcb.request.review.FailedRequestReviewService;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -25,6 +28,7 @@ import org.olf.dcb.security.PatronRequestAccessGuard;
 import org.olf.dcb.security.StaffClients;
 import org.olf.dcb.storage.PatronRequestRepository;
 import org.olf.dcb.tracking.TrackingService;
+import org.olf.dcb.security.StaffCallerKey;
 
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
@@ -47,7 +51,10 @@ class WalkUpCallerScopeTests {
 			mock(ConfirmItemReturnedService.class),
 			mock(RetryLenderCheckoutService.class),
 			mock(PatronRequestRepository.class), mock(PatronRequestAccessGuard.class),
-			mock(ManualCleanupService.class), mock(TrackingService.class), new StaffClients(List.of("dcb-admin")));
+			mock(ManualCleanupService.class), mock(TrackingService.class), new StaffClients(List.of("dcb-admin")),
+			mock(FailedRequestReviewService.class),
+			mock(BulkActionService.class),
+			mock(StopRenewalsService.class), new StaffActionRateLimiter(new StaffCallerKey()));
 	}
 
 	@Test

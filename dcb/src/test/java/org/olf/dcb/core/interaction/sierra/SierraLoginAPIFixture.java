@@ -1,15 +1,21 @@
 package org.olf.dcb.core.interaction.sierra;
 
 import static io.micronaut.http.HttpHeaderValues.AUTHORIZATION_PREFIX_BASIC;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.mockserver.matchers.Times.once;
 import static org.mockserver.model.NottableString.not;
 import static org.mockserver.model.NottableString.string;
+import static org.olf.dcb.test.MockServerCommonResponses.okJson;
+import static org.olf.dcb.test.MockServerCommonResponses.serverError;
 import static org.olf.dcb.test.MockServerCommonResponses.unauthorised;
 
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 
 import org.mockserver.matchers.Times;
+import org.mockserver.model.HttpRequest;
+import org.mockserver.verify.VerificationTimes;
 import org.olf.dcb.test.MockServer;
 import org.olf.dcb.test.MockServerCommonRequests;
 
@@ -28,17 +34,33 @@ public class SierraLoginAPIFixture {
 	}
 
 	public void successfulLoginFor(String key, String secret, String token, Times times) {
-		final var request = mockServerCommonRequests.post(LOGIN_PATH)
-			.withHeader("Authorization", basicAuthCredentials(key, secret));
+		mockServer.mock(loginRequest(key, secret), tokenResponse(token), times);
+	}
 
-		// Uses map because property names with underscores
-		// are harder to produce with serialisation
-		Map<String, Object> responseBody = Map.of(
+	public void slowSuccessfulLoginFor(String key, String secret, String token, Duration delay) {
+		mockServer.mock(loginRequest(key, secret),
+			okJson(tokenResponse(token)).withDelay(MILLISECONDS, delay.toMillis()), Times.unlimited());
+	}
+
+	public void failedLoginFor(String key, String secret, Times times) {
+		mockServer.mock(loginRequest(key, secret), serverError(), times);
+	}
+
+	public void verifyLogins(VerificationTimes times) {
+		mockServer.verify(mockServerCommonRequests.post(LOGIN_PATH), times);
+	}
+
+	private HttpRequest loginRequest(String key, String secret) {
+		return mockServerCommonRequests.post(LOGIN_PATH)
+			.withHeader("Authorization", basicAuthCredentials(key, secret));
+	}
+
+	// A map because property names with underscores are harder to produce with serialisation
+	private static Map<String, Object> tokenResponse(String token) {
+		return Map.of(
 			"access_token", token,
 			"token_type", "Bearer",
 			"expires_in", 3600);
-
-		mockServer.mock(request, responseBody, times);
 	}
 
 	public void failLoginsForAnyOtherCredentials(String key, String secret) {

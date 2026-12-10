@@ -28,16 +28,19 @@ public class ExpeditedCheckoutTransition implements PatronRequestStateTransition
 	private final PatronRequestRepository patronRequestRepository;
 	private final PatronRequestAuditService patronRequestAuditService;
 	private final HostLmsService hostLmsService;
+	private final BorrowerCheckoutRefusedAlarm borrowerCheckoutRefusedAlarm;
 
 	private static final List<PatronRequest.Status> possibleSourceStatus = List.of(PatronRequest.Status.REQUEST_PLACED_AT_BORROWING_AGENCY, PatronRequest.Status.REQUEST_PLACED_AT_PICKUP_AGENCY);
 
 	public ExpeditedCheckoutTransition(PatronRequestRepository patronRequestRepository,
 																		 PatronRequestAuditService patronRequestAuditService,
-																		 HostLmsService hostLmsService)
+																		 HostLmsService hostLmsService,
+																		 BorrowerCheckoutRefusedAlarm borrowerCheckoutRefusedAlarm)
 	{
 		this.patronRequestRepository = patronRequestRepository;
 		this.patronRequestAuditService = patronRequestAuditService;
 		this.hostLmsService = hostLmsService;
+		this.borrowerCheckoutRefusedAlarm = borrowerCheckoutRefusedAlarm;
 	}
 
 	private static String firstBarcode(String localBarcode) {
@@ -157,6 +160,8 @@ public class ExpeditedCheckoutTransition implements PatronRequestStateTransition
 
 			return patronRequestAuditService
 				.addAuditEntry(rwc.getPatronRequest(), "Expedited checkout at borrower failed: " + error.getMessage())
+				.then(Mono.defer(() -> borrowerCheckoutRefusedAlarm.raise(borrowerSystemCode,
+					rwc.getPatronRequest().getId())))
 				.thenReturn(rwc);
 		});
 	}
@@ -189,6 +194,7 @@ public class ExpeditedCheckoutTransition implements PatronRequestStateTransition
 						.itemBarcode(supplierRequest.getLocalItemBarcode())
 						.patronId(rwc.getPatronVirtualIdentity().getLocalId())
 						.patronBarcode(patronBarcodes[0])
+						.virtualPatron(true)
 						.build();
 
 					return hostLmsClient.checkOutItemToPatron(command);

@@ -1,6 +1,9 @@
 package org.olf.dcb.request.fulfilment;
 
 import static io.micronaut.core.util.CollectionUtils.isNotEmpty;
+import static org.olf.dcb.core.interaction.HostLmsRequest.HOLD_CANCELLED;
+import static org.olf.dcb.request.fulfilment.CleanupStep.Agency.SUPPLYING;
+import static org.olf.dcb.request.fulfilment.CleanupStep.Step.HOLD;
 import static org.olf.dcb.request.fulfilment.PatronRequestAuditService.auditThrowable;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValue;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
@@ -9,6 +12,7 @@ import static services.k_int.utils.StringUtils.parseList;
 
 import java.net.URI;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,13 +22,17 @@ import java.util.function.Function;
 
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.interaction.*;
+import org.olf.dcb.core.model.BaseSupplierRequest;
 import org.olf.dcb.core.model.NoHomeIdentityException;
 import org.olf.dcb.core.model.PatronIdentity;
 import org.olf.dcb.core.model.PatronRequest;
+import org.olf.dcb.core.model.PatronRequestAudit;
 import org.olf.dcb.core.model.SupplierRequest;
 import org.olf.dcb.request.resolution.SupplierRequestService;
 import org.olf.dcb.request.workflow.PatronRequestWorkflowService;
 import org.olf.dcb.storage.AgencyRepository;
+import org.olf.dcb.storage.InactiveSupplierRequestRepository;
+import org.olf.dcb.storage.SupplierRequestRepository;
 import org.zalando.problem.Problem;
 import org.zalando.problem.ThrowableProblem;
 
@@ -38,6 +46,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.function.TupleUtils;
 import reactor.util.function.Tuple2;
@@ -57,6 +66,8 @@ public class SupplyingAgencyService {
 	private final RequestWorkflowContextHelper requestWorkflowContextHelper;
 	private final PatronRequestAuditService patronRequestAuditService;
 	private final AgencyRepository agencyRepository;
+	private final SupplierRequestRepository supplierRequestRepository;
+	private final InactiveSupplierRequestRepository inactiveSupplierRequestRepository;
 
 	// Provider to prevent circular reference exception by allowing lazy access to this singleton.
 	private final BeanProvider<PatronRequestWorkflowService> patronRequestWorkflowServiceProvider;
@@ -66,7 +77,9 @@ public class SupplyingAgencyService {
 		PatronTypeService patronTypeService,
 		BeanProvider<PatronRequestWorkflowService> patronRequestWorkflowServiceProvider,
 		RequestWorkflowContextHelper requestWorkflowContextHelper,
-		PatronRequestAuditService patronRequestAuditService, AgencyRepository agencyRepository) {
+		PatronRequestAuditService patronRequestAuditService, AgencyRepository agencyRepository,
+		SupplierRequestRepository supplierRequestRepository,
+		InactiveSupplierRequestRepository inactiveSupplierRequestRepository) {
 
 		this.hostLmsService = hostLmsService;
 		this.supplierRequestService = supplierRequestService;
@@ -76,6 +89,8 @@ public class SupplyingAgencyService {
 		this.patronRequestWorkflowServiceProvider = patronRequestWorkflowServiceProvider;
 		this.requestWorkflowContextHelper = requestWorkflowContextHelper;
 		this.patronRequestAuditService = patronRequestAuditService;
+		this.supplierRequestRepository = supplierRequestRepository;
+		this.inactiveSupplierRequestRepository = inactiveSupplierRequestRepository;
 	}
 
 	/** Places the hold; {@link SupplierPlacementGate} has already decided this supplier may be placed at. */
@@ -104,117 +119,49 @@ public class SupplyingAgencyService {
 			.map(PatronRequest::placedAtSupplyingAgency);
 	}
 
-	private enum HoldOperation {
-		DELETE("CLEAN UP", "Delete supplier hold : Failed"),
-		CANCEL("CANCEL", "Cancel supplier hold : Failed");
+	private static final String CANCEL_SKIPPED = "Cancel supplier hold : Skipped";
 
-		private final String description;
-		private final String failureMessage;
-
-		HoldOperation(String description, String failureMessage) {
-			this.description = description;
-			this.failureMessage = failureMessage;
-		}
-
-		public String getDescription() {
-			return description;
-		}
-	}
-
-	private Mono<RequestWorkflowContext> handleSupplierHoldOperation(
-		RequestWorkflowContext context,
-		HoldOperation operation) {
-
+	public Mono<RequestWorkflowContext> cancelHold(RequestWorkflowContext context) {
 		final var supplierRequest = getValueOrNull(context, RequestWorkflowContext::getSupplierRequest);
 		final var patronRequest = getValueOrNull(context, RequestWorkflowContext::getPatronRequest);
 		final var hostLmsCode = getValueOrNull(supplierRequest, SupplierRequest::getHostLmsCode);
 		final var localRequestId = getValueOrNull(supplierRequest, SupplierRequest::getLocalId);
 		final var supplierPatronId = getValueOrNull(supplierRequest, SupplierRequest::getVirtualIdentity, PatronIdentity::getLocalId);
 
-		String operationDescription = operation.getDescription();
-		log.info("WORKFLOW attempting to {} local supplier hold :: {}", operationDescription, supplierRequest);
+		log.info("WORKFLOW attempting to CANCEL local supplier hold :: {}", supplierRequest);
 
 		if (hostLmsCode == null || localRequestId == null) {
 
-			log.error("WORKFLOW could not {} supplier hold :: hostLmsCode={} localRequestId={}",
-				operationDescription, hostLmsCode, localRequestId);
+			log.error("WORKFLOW could not CANCEL supplier hold :: hostLmsCode={} localRequestId={}",
+				hostLmsCode, localRequestId);
 
-			final var message = operationDescription + " supplier hold : Skipped";
 			final var auditData = new HashMap<String, Object>();
-			auditData.put("WORKFLOW could not " + operationDescription + " supplier hold because a required value was null", Map.of(
+			auditData.put("WORKFLOW could not CANCEL supplier hold because a required value was null", Map.of(
 				"hostLmsCode", getValue(hostLmsCode, "No value present"),
 				"localRequestId", getValue(localRequestId, "No value present")
 			));
 
-			return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
+			return patronRequestAuditService.addAuditEntry(patronRequest, CANCEL_SKIPPED, auditData)
 				.flatMap(audit -> Mono.just(context));
 		}
 
 		return hostLmsService.getClientFor(hostLmsCode)
 			.flatMap(client -> checkHoldExists(client, localRequestId, context))
 			.flatMap(client -> {
-				switch (operation) {
-					case DELETE:
-						// The context of a cancellation can carry no virtual identity
-						final var virtualLocalId = getValueOrNull(context,
-							RequestWorkflowContext::getPatronVirtualIdentity, PatronIdentity::getLocalId);
-						log.debug("Deleting hold - Supplier patron ID {} and virtual local ID{}", supplierPatronId, virtualLocalId);
-						return client.deleteHold(DeleteCommand.builder()
-							.requestId(localRequestId)
-							// If the original supplier patron ID is not available (Polaris), use the virtual patron's local ID to make sure we delete the hold.
-							.patronId(supplierPatronId ==  null || supplierPatronId.isBlank() ? virtualLocalId : supplierPatronId)
-							.build())
-							.onErrorResume(SupplyingAgencyService::isNotFound, notFound -> Mono.just(ALREADY_DELETED))
-							.flatMap(deleteResult -> {
-							// There are different success variations that we need to handle for some LMS
-							// i.e. if we've not been able to delete the hold but we successfully cancelled it instead, that's worth noting
-							// Polaris is the primary example: it doesn't always let us delete the hold and then it stops us deleting the item
-							final String message;
-							if ("OK_CANCELLED".equals(deleteResult)) {
-								message = "Delete supplier hold request : Success (Fallback Cancel)";
-							} else if ("OK_DELETED".equals(deleteResult)) {
-								message = "Delete supplier hold request : Success (Deleted)";
-							}
-							else if ("OK_CLOSED".equals(deleteResult)) {
-									message = "Delete supplier hold request: mod-dcb transaction also closed";
-							} else if (ALREADY_DELETED.equals(deleteResult)) {
-								// Usually filled already: the lender's system removes a hold once its item is checked out
-								message = "Delete supplier hold : Already deleted";
-							} else if ("ERROR".equals(deleteResult)) {
-								message = "Delete supplier hold : Failed";
-							} else {
-								// For the standard "OK" for systems where we don't need to have the fallback.
-								// This is the most common outcome.
-								message = "Delete supplier hold request : Success";
-							}
-							final var auditData = new HashMap<String, Object>();
-							auditData.put("localRequestId", localRequestId);
-							auditData.put("deleteResult", deleteResult);
-							return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
-								.thenReturn(deleteResult);
-						});
-					case CANCEL:
-						// For cancel operation, we need additional parameters
-						final var localItemId = getValueOrNull(supplierRequest, SupplierRequest::getLocalItemId);
-						final var virtualPatronLocalID = getValueOrNull(supplierRequest, SupplierRequest::getVirtualIdentity, PatronIdentity::getLocalId);
+				final var localItemId = getValueOrNull(supplierRequest, SupplierRequest::getLocalItemId);
 
-						return client.cancelHoldRequest(CancelHoldRequestParameters.builder()
-							.localRequestId(localRequestId)
-							.localItemId(localItemId)
-							.patronId(virtualPatronLocalID)
-							.build());
-					default:
-						return Mono.error(new IllegalArgumentException("Unsupported operation: " + operation));
-				}
+				return client.cancelHoldRequest(CancelHoldRequestParameters.builder()
+					.localRequestId(localRequestId)
+					.localItemId(localItemId)
+					.patronId(supplierPatronId)
+					.build());
 			})
 			// Catch any skipped operations
 			.switchIfEmpty(Mono.defer(() -> Mono.just("OK")))
 			// Genuine error we didn't account for
-			.onErrorResume(logAndReturnErrorString(operation.failureMessage, context))
+			.onErrorResume(logAndReturnErrorString("Cancel supplier hold : Failed", context))
 			.thenReturn(context);
 	}
-
-	private static final String ALREADY_DELETED = "ALREADY_DELETED";
 
 	private static boolean isNotFound(Throwable error) {
 		if (error instanceof HttpClientResponseException responseException) {
@@ -225,12 +172,152 @@ public class SupplyingAgencyService {
 			&& Integer.valueOf(404).equals(problem.getParameters().get("responseStatusCode"));
 	}
 
+	/**
+	 * Deletes the hold of the supplier request in the context, the one active supplier request, and
+	 * records it as a {@link CleanupStep}. Never errors, so the borrowing and pickup cleanup still run.
+	 */
 	public Mono<RequestWorkflowContext> cleanUp(RequestWorkflowContext context) {
-		return handleSupplierHoldOperation(context, HoldOperation.DELETE);
+		final var supplierRequest = getValueOrNull(context, RequestWorkflowContext::getSupplierRequest);
+		final var patronRequest = getValueOrNull(context, RequestWorkflowContext::getPatronRequest);
+
+		log.info("WORKFLOW attempting to delete local supplier hold :: {}", supplierRequest);
+
+		if (getValueOrNull(supplierRequest, SupplierRequest::getHostLmsCode) == null) {
+			return auditNoSupplierCleanup(patronRequest, supplierRequest).thenReturn(context);
+		}
+
+		return deleteActiveHold(new CleanupStepAudit(patronRequestAuditService, patronRequest), supplierRequest, context)
+			.thenReturn(context);
 	}
 
-	public Mono<RequestWorkflowContext> cancelHold(RequestWorkflowContext context) {
-		return handleSupplierHoldOperation(context, HoldOperation.CANCEL);
+	/**
+	 * Deletes every hold DCB placed at a lending library for the request: the active supplier request's
+	 * first, then those of lenders the request moved away from, oldest first. Each is a
+	 * {@link CleanupStep} of its own, made with that lender's client. Never errors, so one lender's
+	 * refusal stops neither the others nor the borrowing and pickup cleanup.
+	 */
+	public Mono<RequestWorkflowContext> cleanUpEveryHold(RequestWorkflowContext context) {
+		final var active = getValueOrNull(context, RequestWorkflowContext::getSupplierRequest);
+		final var patronRequest = getValueOrNull(context, RequestWorkflowContext::getPatronRequest);
+		final var steps = new CleanupStepAudit(patronRequestAuditService, patronRequest);
+
+		final Mono<CleanupStep> activeHold = getValueOrNull(active, SupplierRequest::getHostLmsCode) != null
+			? Mono.defer(() -> deleteActiveHold(steps, active, context))
+			: Mono.empty();
+
+		// One lender at a time: a request has a supplier request for each lender it was placed at, a handful
+		return activeHold
+			.concatWith(earlierSupplierRequests(patronRequest, active)
+				.concatMap(earlier -> deleteEarlierHold(steps, earlier)))
+			// count, not hasElements, which would cancel the deletes after the first
+			.count()
+			.flatMap(recorded -> recorded > 0
+				? Mono.just(context)
+				: auditNoSupplierCleanup(patronRequest, active).thenReturn(context));
+	}
+
+	private Mono<PatronRequestAudit> auditNoSupplierCleanup(PatronRequest patronRequest,
+		@Nullable SupplierRequest supplierRequest) {
+
+		final var auditData = new HashMap<String, Object>();
+		auditData.put("supplierRequest", supplierRequest != null ? "Exists" : "No value present");
+		auditData.put("hostLmsCode", "No value present");
+
+		return patronRequestAuditService.addAuditEntry(patronRequest, "Supplier cleanup : Skipped", auditData);
+	}
+
+	// Apart from the active one, including those re-resolution moved to the inactive table
+	private Flux<BaseSupplierRequest<?>> earlierSupplierRequests(PatronRequest patronRequest,
+		@Nullable SupplierRequest active) {
+
+		final var activeId = getValueOrNull(active, SupplierRequest::getId);
+
+		return Flux.<BaseSupplierRequest<?>>concat(
+				Flux.from(supplierRequestRepository.findAllByPatronRequest(patronRequest))
+					.filter(supplierRequest -> !Objects.equals(supplierRequest.getId(), activeId)),
+				Flux.from(inactiveSupplierRequestRepository.findAllByPatronRequest(patronRequest)))
+			.sort(Comparator.comparing((BaseSupplierRequest<?> supplierRequest) -> supplierRequest.getDateCreated(),
+				Comparator.nullsLast(Comparator.naturalOrder())));
+	}
+
+	private Mono<CleanupStep> deleteActiveHold(CleanupStepAudit steps, SupplierRequest supplierRequest,
+		RequestWorkflowContext context) {
+
+		final var supplierPatronId = getValueOrNull(supplierRequest, SupplierRequest::getVirtualIdentity, PatronIdentity::getLocalId);
+		// The context of a cancellation can carry no virtual identity
+		final var virtualLocalId = getValueOrNull(context,
+			RequestWorkflowContext::getPatronVirtualIdentity, PatronIdentity::getLocalId);
+
+		return deleteHold(steps, supplierRequest.getHostLmsCode(), supplierRequest.getLocalId(),
+			supplierRequest.getLocalStatus(), supplierPatronId, virtualLocalId);
+	}
+
+	// The context's virtual patron is the active lender's, so an earlier lender's hold uses only its own
+	private Mono<CleanupStep> deleteEarlierHold(CleanupStepAudit steps, BaseSupplierRequest<?> supplierRequest) {
+		return virtualPatronIdOf(supplierRequest)
+			.flatMap(patronId -> deleteHold(steps, supplierRequest.getHostLmsCode(), supplierRequest.getLocalId(),
+				supplierRequest.getLocalStatus(), patronId.orElse(null), null));
+	}
+
+	// A supplier request read from the database carries only its virtual identity's id
+	private Mono<Optional<String>> virtualPatronIdOf(BaseSupplierRequest<?> supplierRequest) {
+		final var identity = supplierRequest.getVirtualIdentity();
+
+		if (identity == null || identity.getLocalId() != null || identity.getId() == null
+			|| supplierRequest.getLocalId() == null) {
+
+			return Mono.just(Optional.ofNullable(getValueOrNull(identity, PatronIdentity::getLocalId)));
+		}
+
+		return patronService.getPatronIdentityById(identity.getId())
+			.map(found -> Optional.ofNullable(found.getLocalId()))
+			.onErrorResume(error -> {
+				log.warn("Could not read virtual identity {} for the hold at {}, deleting it without it",
+					identity.getId(), supplierRequest.getHostLmsCode(), error);
+				return Mono.empty();
+			})
+			.defaultIfEmpty(Optional.empty());
+	}
+
+	/**
+	 * @param patronId the lender's virtual patron, when the supplier request names one
+	 * @param fallbackPatronId the virtual patron to delete with when the supplier request does not name one
+	 */
+	private Mono<CleanupStep> deleteHold(CleanupStepAudit steps, @Nullable String hostLmsCode,
+		@Nullable String localRequestId, @Nullable String localStatus, @Nullable String patronId,
+		@Nullable String fallbackPatronId) {
+
+		final var hold = CleanupStep.of(SUPPLYING, HOLD, hostLmsCode, localRequestId);
+
+		final var data = new HashMap<String, Object>();
+		data.put("localRequestId", getValue(localRequestId, "No value present"));
+		data.put("localRequestStatus", getValue(localStatus, "No value present"));
+
+		if (localRequestId == null) {
+			return steps.record(hold.noRecord(), data);
+		}
+
+		// MISSING only says DCB could not find the hold, so the lender is asked again
+		if (HOLD_CANCELLED.equals(localStatus)) {
+			return steps.record(hold.lastFoundCancelled(), data);
+		}
+
+		final var existing = HostLmsRequest.builder().localId(localRequestId).localPatronId(patronId).build();
+
+		final var deleteCommand = DeleteCommand.builder()
+			.requestId(localRequestId)
+			// If the original supplier patron ID is not available (Polaris), use the virtual patron's local ID to make sure we delete the hold.
+			.patronId(patronId == null || patronId.isBlank() ? fallbackPatronId : patronId)
+			.build();
+
+		return steps.withClient(hold, Mono.defer(() -> hostLmsService.getClientFor(hostLmsCode)),
+			client -> steps.deleteIfExists(hold,
+				Mono.defer(() -> client.getRequest(existing)).map(found -> found.getLocalId() != null),
+				// Usually filled already: the lender's system removes a hold once its item is checked out
+				() -> client.deleteHold(deleteCommand)
+					.onErrorResume(SupplyingAgencyService::isNotFound, notFound -> Mono.just(CleanupStep.ALREADY_DELETED)),
+				data, null),
+			data);
 	}
 
 	private Mono<HostLmsClient> checkHoldExists(
@@ -247,23 +334,21 @@ public class SupplyingAgencyService {
 				// if the hold exists a local id will be present
 				if (hostLmsRequest != null && hostLmsRequest.getLocalId() != null) {
 
-					// return the client to proceed with deletion
+					// return the client to proceed with the cancel
 					return Mono.just(client);
 				}
 
-				// no local id to delete, skip delete by passing back an empty
-				final var message = "Delete supplier hold : Skipped";
+				// no local id to cancel, skip the cancel by passing back an empty
 				final var auditData = new HashMap<String, Object>();
 				auditData.put("hold", hostLmsRequest);
-				return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData).then(Mono.<HostLmsClient>empty());
+				return patronRequestAuditService.addAuditEntry(patronRequest, CANCEL_SKIPPED, auditData).then(Mono.<HostLmsClient>empty());
 			})
 			.onErrorResume(error -> {
 
 				// we encountered an error when confirming the hold exists
-				final var message = "Delete supplier hold : Skipped";
 				final var auditData = new HashMap<String, Object>();
 				auditThrowable(auditData, "Throwable", error);
-				return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData).then(Mono.empty());
+				return patronRequestAuditService.addAuditEntry(patronRequest, CANCEL_SKIPPED, auditData).then(Mono.empty());
 			});
 	}
 

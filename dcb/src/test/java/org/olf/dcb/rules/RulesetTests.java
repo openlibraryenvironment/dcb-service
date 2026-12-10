@@ -3,11 +3,13 @@ package org.olf.dcb.rules;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.olf.dcb.test.PublisherUtils.singleValueFrom;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.olf.dcb.core.interaction.koha.dto.KohaItem;
 
@@ -29,10 +32,12 @@ import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import services.k_int.interaction.oaipmh.OaiRecord;
+import services.k_int.interaction.sierra.FixedField;
 import services.k_int.interaction.sierra.bibs.BibResult;
+import services.k_int.interaction.sierra.items.SierraItem;
 
 @Slf4j
-@MicronautTest(propertySources = "rulesetTests.yml", contextBuilder = org.olf.dcb.test.DcbTestContainerContextBuilder.class)
+@MicronautTest(propertySources = { "rulesetTests.yml", "classpath:sierra-suppression-rulesets.yml" }, contextBuilder = org.olf.dcb.test.DcbTestContainerContextBuilder.class)
 public class RulesetTests {
 	
 	private static final String RESOURCE_SUB_PATH = Stream.ofNullable(RulesetTests.class.getPackageName())
@@ -307,5 +312,73 @@ public class RulesetTests {
 		ArrayList<String> details = new ArrayList<>();
 		boolean result = ruleset.test(new AnnotatedObject(br, details));
 		assertEquals(expected, result);
+	}
+
+	@ParameterizedTest
+	@CsvSource({
+		"exclude-n,false",
+		"include-present,true",
+		"include-missing,true",
+		"ff3-listed,false",
+		"ff3-unlisted,true",
+		"ff3-listed-ff31-unlisted,false",
+		"ff3-unlisted-ff31-listed,false"})
+	void sierraBibIsNotSharedWhenFixedField3Or31CarriesASuppressionCode(String propertyName, boolean expected) {
+		assertEquals(expected, sierraBibIsKept("sierra-bib-suppression-codes", propertyName));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"d", "n", "j", "c", "x", "b", "x  ", "b "})
+	void everySuppressionCodeOnFixedField31StopsTheBibBeingShared(String code) {
+		// Sierra pads fixed-field values with trailing spaces: see the "law  " location in sierra-records.json
+		final var bib = BibResult.builder()
+			.id("3201")
+			.fixedFields(Map.of(31, FixedField.builder().label("BCODE3").value(code).build()))
+			.build();
+
+		assertEquals(false, isKept("sierra-bib-suppression-codes", bib), "code [" + code + "]");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"include-missing", "ff3-listed", "ff3-unlisted"})
+	void pinsCurrentBehaviour_oldDisjunctiveField3RulesetAndSuppressionCodesRulesetAgreeWithoutField31(String propertyName) {
+		assertEquals(sierraBibIsKept("sierra-bib-disjunctive-field-3", propertyName),
+			sierraBibIsKept("sierra-bib-suppression-codes", propertyName));
+	}
+
+	@Test
+	void pinsCurrentBehaviour_appendingField31ToTheOldDisjunctiveRulesetStillSharesABibWhoseField31IsListed() {
+		// Absent field 3 satisfies "field 3 not present", and one satisfied condition keeps a DISJUNCTIVE bib
+		assertEquals(true, sierraBibIsKept("sierra-bib-disjunctive-fields-3-and-31", "exclude-n"));
+	}
+
+	@ParameterizedTest
+	@CsvSource({"60,n,false", "60,-,true", "2,n,false"})
+	void sierraItemIsNotSharedWhenFixedField2Or60CarriesASuppressionCode(int field, String code, boolean expected) {
+		final var item = SierraItem.builder()
+			.id("3301")
+			.fixedFields(Map.of(field, FixedField.builder().value(code).build()))
+			.build();
+
+		assertEquals(expected, isKept("sierra-item-suppression-codes", item));
+	}
+
+	@Test
+	void sierraItemWithNoFixedFieldsIsSharedUnderTheSuppressionCodes() {
+		assertEquals(true, isKept("sierra-item-suppression-codes", SierraItem.builder().id("3302").build()));
+	}
+
+	private boolean sierraBibIsKept(String rulesetName, String fixtureName) {
+		final JsonNode json = sierraSources.get(fixtureName);
+		assertNotNull(json, fixtureName);
+
+		return isKept(rulesetName, conversionService.convertRequired(json, BibResult.class));
+	}
+
+	private boolean isKept(String rulesetName, Object subject) {
+		final var ruleset = singleValueFrom(ruleService.findByName(rulesetName));
+		assertNotNull(ruleset, rulesetName);
+
+		return ruleset.test(new AnnotatedObject(subject, new ArrayList<>()));
 	}
 }

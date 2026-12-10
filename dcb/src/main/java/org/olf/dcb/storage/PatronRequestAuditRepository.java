@@ -1,5 +1,6 @@
 package org.olf.dcb.storage;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import org.olf.dcb.core.model.PatronRequest;
@@ -22,6 +23,12 @@ public interface PatronRequestAuditRepository {
 	Publisher<PatronRequestAudit> findAllByPatronRequest(@NotNull @NonNull PatronRequest patronRequest);
 
 	Publisher<PatronRequestAudit> findAllByPatronRequestOrderByAuditDate(@NotNull @NonNull PatronRequest patronRequest);
+
+	// At most 20 rows by construction: enough to reach the failure behind a request's Error
+	Publisher<PatronRequestAudit> findTop20ByPatronRequestOrderByAuditDateDesc(@NotNull @NonNull PatronRequest patronRequest);
+
+	Publisher<PatronRequestAudit> findAllByPatronRequestAndAuditDateGreaterThanEqualsOrderByAuditDate(
+		@NotNull @NonNull PatronRequest patronRequest, @NotNull @NonNull Instant auditDate);
 
 	@NonNull
 	Publisher<PatronRequestAudit> queryAll();

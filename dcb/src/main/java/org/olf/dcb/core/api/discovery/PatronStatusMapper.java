@@ -64,11 +64,17 @@ public class PatronStatusMapper {
 			projection.activeWorkflow(),
 			projection.bibClusterId(),
 			projection.dateCreated(),
-			projection.dateUpdated());
+			projection.dateUpdated(),
+			null);
 	}
 
 	// A status_code the enum does not know is a corrupt row, not a new state: surface it as an error
 	// rather than guessing a friendlier meaning for it.
+	/** The patron-facing status for a raw status code as the database holds it. */
+	public static PatronRequestDiscoveryStatus discoveryStatusOf(String rawStatus) {
+		return toDisplayStatus(parseStatus(rawStatus));
+	}
+
 	private static PatronRequest.Status parseStatus(String rawStatus) {
 		if (rawStatus == null) {
 			return null;

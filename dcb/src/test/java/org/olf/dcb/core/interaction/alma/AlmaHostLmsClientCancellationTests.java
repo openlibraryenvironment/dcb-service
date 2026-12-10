@@ -71,11 +71,13 @@ class AlmaHostLmsClientCancellationTests {
 		when(almaApi.cancelUserRequest("patron-id", "request-id", REASON))
 			.thenReturn(Mono.just("Request deleted"));
 
-		PublisherUtils.singleValueFrom(sut.deleteHold(DeleteCommand.builder()
+		final var result = PublisherUtils.singleValueFrom(sut.deleteHold(DeleteCommand.builder()
 			.patronId("patron-id")
 			.requestId("request-id")
 			.build()));
 
 		verify(almaApi).cancelUserRequest("patron-id", "request-id", REASON);
+		// The answer cleanup recognises, so the delete counts as done
+		assertThat(result, is("OK"));
 	}
 }

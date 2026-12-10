@@ -7,9 +7,11 @@ import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.startsWith;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.oneOf;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 import static org.olf.dcb.core.interaction.HostLmsRequest.HOLD_CANCELLED;
@@ -17,10 +19,15 @@ import static org.olf.dcb.core.interaction.HostLmsRequest.HOLD_MISSING;
 import static org.olf.dcb.core.model.PatronRequest.Status.CONFIRMED;
 import static org.olf.dcb.core.model.PatronRequest.Status.ERROR;
 import static org.olf.dcb.core.model.PatronRequest.Status.REQUEST_PLACED_AT_BORROWING_AGENCY;
+import static org.olf.dcb.core.model.WorkflowConstants.EXPEDITED_WORKFLOW;
+import static org.olf.dcb.core.model.WorkflowConstants.LOCAL_WORKFLOW;
 import static org.olf.dcb.test.IdentifierGenerator.generateBarcode;
 import static org.olf.dcb.test.IdentifierGenerator.generateNumericLocalId;
 import static org.olf.dcb.test.IdentifierGenerator.generateNumericLocalIdAsString;
 import static org.olf.dcb.test.PublisherUtils.singleValueFrom;
+import static org.mockserver.model.HttpResponse.response;
+import static org.olf.dcb.test.MockServerCommonResponses.okJson;
+import static org.olf.dcb.test.matchers.PatronRequestAuditMatchers.briefDescriptionContains;
 import static org.olf.dcb.test.matchers.PatronRequestAuditMatchers.hasBriefDescription;
 import static org.olf.dcb.test.matchers.PatronRequestAuditMatchers.hasFromStatus;
 import static org.olf.dcb.test.matchers.PatronRequestAuditMatchers.hasToStatus;
@@ -29,6 +36,7 @@ import static org.olf.dcb.test.matchers.interaction.HttpResponseProblemMatchers.
 import static org.olf.dcb.test.matchers.interaction.HttpResponseProblemMatchers.hasResponseStatusCode;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,6 +46,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.mockserver.client.MockServerClient;
+import org.mockserver.matchers.Times;
+import org.olf.dcb.core.interaction.HoldPlacementLookup;
+import org.olf.dcb.core.interaction.folio.MockFolioFixture;
 import org.olf.dcb.core.interaction.sierra.SierraApiFixtureProvider;
 import org.olf.dcb.core.interaction.sierra.SierraItem;
 import org.olf.dcb.core.interaction.sierra.SierraItemsAPIFixture;
@@ -49,6 +60,7 @@ import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.SupplierRequest;
 import org.olf.dcb.request.CannotFindSelectedBibException;
 import org.olf.dcb.request.resolution.CannotFindClusterRecordException;
+import org.olf.dcb.request.workflow.LenderHoldOnError;
 import org.olf.dcb.request.workflow.PatronRequestStateTransition;
 import org.olf.dcb.request.workflow.PatronRequestWorkflowService;
 import org.olf.dcb.request.workflow.PlacePatronRequestAtBorrowingAgencyStateTransition;
@@ -81,9 +93,12 @@ import services.k_int.test.mockserver.MockServerMicronautTest;
 class PlaceRequestAtBorrowingAgencyTests {
 	private static final String HOST_LMS_CODE = "borrowing-agency-service-tests";
 	private static final String INVALID_HOLD_POLICY_HOST_LMS_CODE = "invalid-hold-policy";
+	private static final String FOLIO_LENDER_HOST_LMS_CODE = "borrowing-agency-folio-lender";
+	private static final String FOLIO_API_KEY = "eyJzIjoic2FsdCIsInQiOiJ0ZW5hbnQiLCJ1IjoidXNlciJ9";
 
 	private static final String BORROWING_AGENCY_CODE = "borrowing-agency";
 	private static final String SUPPLYING_AGENCY_CODE = "supplying-agency";
+	private static final String FOLIO_LENDING_AGENCY_CODE = "folio-lending-agency";
 
 	private static final String HOME_LIBRARY_CODE = "home-library-code";
 
@@ -111,6 +126,7 @@ class PlaceRequestAtBorrowingAgencyTests {
 
 	private SierraPatronsAPIFixture sierraPatronsAPIFixture;
 	private SierraItemsAPIFixture sierraItemsAPIFixture;
+	private MockFolioFixture mockFolioFixture;
 
 	@Inject
 	private RequestWorkflowContextHelper requestWorkflowContextHelper;
@@ -121,8 +137,11 @@ class PlaceRequestAtBorrowingAgencyTests {
 
 	@Inject
 	private PlacePatronRequestAtBorrowingAgencyStateTransition placePatronRequestAtBorrowingAgencyStateTransition;
+	@Inject
+	private LenderHoldOnError lenderHoldOnError;
 
 	private DataAgency supplyingAgency;
+	private DataAgency folioLendingAgency;
 
 	@BeforeAll
 	public void beforeAll(MockServerClient mockServerClient) {
@@ -148,6 +167,14 @@ class PlaceRequestAtBorrowingAgencyTests {
 		supplyingAgency = agencyFixture.defineAgency(SUPPLYING_AGENCY_CODE,
 			"Supplying Agency", sierraHostLms);
 
+		final var folioLenderHostLms = hostLmsFixture.createFolioHostLms(FOLIO_LENDER_HOST_LMS_CODE,
+			"https://folio-lender-tests", FOLIO_API_KEY, "", "");
+
+		folioLendingAgency = agencyFixture.defineAgency(FOLIO_LENDING_AGENCY_CODE,
+			"FOLIO Lending Agency", folioLenderHostLms);
+
+		mockFolioFixture = new MockFolioFixture(mockServerClient, "folio-lender-tests", FOLIO_API_KEY);
+
 		sierraPatronsAPIFixture = sierraApiFixtureProvider.patrons(mockServerClient, null);
 		sierraItemsAPIFixture = sierraApiFixtureProvider.items(mockServerClient, null);
 
@@ -165,6 +192,9 @@ class PlaceRequestAtBorrowingAgencyTests {
 
 		sierraItemsAPIFixture.successResponseForCreateItem(7916921,
 			SUPPLYING_AGENCY_CODE, "9849123490", "7916922");
+
+		sierraItemsAPIFixture.successResponseForCreateItem(7916921,
+			FOLIO_LENDING_AGENCY_CODE, "9849123490", "7916922");
 
 		sierraItemsAPIFixture.mockGetItemById("7916922",
 			SierraItem.builder()
@@ -402,9 +432,12 @@ class PlaceRequestAtBorrowingAgencyTests {
 		sierraPatronsAPIFixture.verifyDeleteHoldRequestMade(supplierHoldId);
 
 		assertThat(patronRequestsFixture.findAuditEntries(patronRequest),
-			hasItem(hasBriefDescription("Borrower hold not placed: cancelling the supplier hold")));
+			hasItem(briefDescriptionContains("cancelled the hold at")));
 
 		assertThat(patronRequestsFixture.findById(patronRequest.getId()).getStatus(), is(ERROR));
+
+		assertThat("nothing is left for staff: the hold is gone",
+			patronRequestsFixture.findById(patronRequest.getId()).getNeedsAttention(), is(not(true)));
 
 		assertThat("recorded, so a rollback moves on to the next supplier instead of placing the borrower hold again",
 			supplierRequestsFixture.findFor(patronRequest).getLocalStatus(), is(HOLD_MISSING));
@@ -459,7 +492,9 @@ class PlaceRequestAtBorrowingAgencyTests {
 			"Unexpected response from: POST /iii/sierra-api/v6/patrons/972323/holds/requests"));
 
 		assertThat(patronRequestsFixture.findAuditEntries(patronRequest),
-			hasItem(hasBriefDescription("Cancel supplier hold : Failed")));
+			hasItem(briefDescriptionContains("could not cancel the hold at")));
+
+		assertThat(patronRequestsFixture.findById(patronRequest.getId()).getNeedsAttention(), is(true));
 
 		assertThat("the hold is still at the supplier, so a rollback can wait on it",
 			supplierRequestsFixture.findFor(patronRequest).getLocalStatus(),
@@ -467,15 +502,103 @@ class PlaceRequestAtBorrowingAgencyTests {
 	}
 
 	@Test
-	void shouldKeepTheSupplierHoldWhenTheBorrowerHoldRequestTimesOut() {
+	void shouldCancelTheSupplierHoldWhenNoBorrowerHoldIsFoundAfterATimeout() {
 		// Arrange
 		final var supplierHoldId = "8475814";
 		final var localPatronId = "972324";
 
 		final var patronRequest = requestWithSupplierHold(localPatronId, supplierHoldId);
 
-		// Well past the read timeout this class sets
+		// Well past the read timeout this class sets; the patron's holds list stays empty
 		sierraPatronsAPIFixture.patronHoldRequestDelayedResponse(localPatronId, "b", 4000);
+		sierraPatronsAPIFixture.mockDeleteHold(supplierHoldId);
+
+		// Act
+		final var problem = assertThrows(ThrowableProblem.class, () -> placeRequestAtBorrowingAgency(patronRequest));
+
+		// Assert
+		assertThat(problem.getTitle(), is(HoldPlacementLookup.NOT_PLACED_TITLE));
+
+		sierraPatronsAPIFixture.verifyDeleteHoldRequestMade(supplierHoldId);
+
+		assertThat(patronRequestsFixture.findAuditEntries(patronRequest), hasItem(
+			briefDescriptionContains("cancelled the hold at")));
+	}
+
+	@Test
+	void shouldCarryOnWhenTheBorrowerHoldIsFoundAfterATimeout() {
+		// Arrange
+		final var supplierHoldId = "8475818";
+		final var localPatronId = "972328";
+
+		final var patronRequest = requestWithSupplierHold(localPatronId, supplierHoldId);
+
+		sierraPatronsAPIFixture.patronHoldRequestDelayedThenHoldListed(localPatronId, "b", 4000,
+			"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/864918",
+			"Consortial Hold. tno=" + patronRequest.getId(), localPatronId);
+
+		sierraItemsAPIFixture.mockGetItemById(localPatronId, SierraItem.builder()
+			.id(localPatronId)
+			.barcode("6736256")
+			.statusCode("-")
+			.build());
+
+		// Act
+		final var placed = placeRequestAtBorrowingAgency(patronRequest);
+
+		// Assert: the transition moves the request in memory; the engine saves it
+		assertThat(placed.getStatus(), is(REQUEST_PLACED_AT_BORROWING_AGENCY));
+		assertThat(placed.getLocalRequestId(), is("864918"));
+
+		sierraPatronsAPIFixture.verifyNoDeleteHoldRequestMade(supplierHoldId);
+	}
+
+	@Test
+	void shouldCarryOnWhenTheBorrowerHoldIsListedOnlyAfterSierrasDelay() {
+		// Arrange
+		final var supplierHoldId = "8475822";
+		final var localPatronId = "972333";
+
+		final var patronRequest = requestWithSupplierHold(localPatronId, supplierHoldId);
+
+		// The first look comes just before the hold request, whose answer the 2s read timeout gives up
+		// on: a look straight after the timeout misses the hold, and one after a 1s listing delay finds it
+		sierraPatronsAPIFixture.patronHoldRequestDelayedThenHoldListedLate(localPatronId, "b", 4000,
+			"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/864922",
+			"Consortial Hold. tno=" + patronRequest.getId(), localPatronId, Duration.ofMillis(2500));
+		hostLmsFixture.setClientConfigValue(HOST_LMS_CODE, "get-hold-delay", 1);
+
+		sierraItemsAPIFixture.mockGetItemById(localPatronId, SierraItem.builder()
+			.id(localPatronId)
+			.barcode("6736257")
+			.statusCode("-")
+			.build());
+
+		// Act
+		final PatronRequest placed;
+		try {
+			placed = assertDoesNotThrow(() -> placeRequestAtBorrowingAgency(patronRequest),
+				() -> "looks at " + SierraPatronsAPIFixture.HoldListedLate.looks());
+		} finally {
+			hostLmsFixture.setClientConfigValue(HOST_LMS_CODE, "get-hold-delay", 0);
+		}
+
+		// Assert
+		assertThat(placed.getStatus(), is(REQUEST_PLACED_AT_BORROWING_AGENCY));
+		assertThat(placed.getLocalRequestId(), is("864922"));
+
+		sierraPatronsAPIFixture.verifyNoDeleteHoldRequestMade(supplierHoldId);
+	}
+
+	@Test
+	void shouldKeepTheSupplierHoldWhenTheBorrowerHoldCannotBeLookedForAfterATimeout() {
+		// Arrange
+		final var supplierHoldId = "8475819";
+		final var localPatronId = "972329";
+
+		final var patronRequest = requestWithSupplierHold(localPatronId, supplierHoldId);
+
+		sierraPatronsAPIFixture.patronHoldRequestDelayedAndHoldsUnreadable(localPatronId, "b", 4000);
 
 		// Act
 		assertThrows(ThrowableProblem.class, () -> placeRequestAtBorrowingAgency(patronRequest));
@@ -483,14 +606,161 @@ class PlaceRequestAtBorrowingAgencyTests {
 		// Assert
 		sierraPatronsAPIFixture.verifyNoDeleteHoldRequestMade(supplierHoldId);
 
-		assertThat(patronRequestsFixture.findAuditEntries(patronRequest), hasItem(hasBriefDescription(
-			PlacePatronRequestAtBorrowingAgencyStateTransition.BORROWER_OUTCOME_UNKNOWN)));
+		assertThat(patronRequestsFixture.findAuditEntries(patronRequest), hasItem(
+			briefDescriptionContains("the step that failed may have completed")));
 
 		assertThat("the borrower hold may exist, so the supplier hold must too",
 			supplierRequestsFixture.findFor(patronRequest).getLocalStatus(),
 			is(not(oneOf(HOLD_CANCELLED, HOLD_MISSING))));
 
-		assertThat(patronRequestsFixture.findById(patronRequest.getId()).getStatus(), is(ERROR));
+		final var updated = patronRequestsFixture.findById(patronRequest.getId());
+
+		assertThat(updated.getStatus(), is(ERROR));
+		assertThat(updated.getNeedsAttention(), is(true));
+	}
+
+	@Test
+	void shouldKeepTheSupplierHoldAndFlagTheRequestWhenTheItemHasAlreadyLeft() {
+		// Arrange
+		final var supplierHoldId = "8475816";
+		final var localPatronId = "972326";
+
+		// Sierra "t": in transit, so the copy is on its way to the borrowing library
+		final var patronRequest = requestWithSupplierHold(localPatronId, supplierHoldId, "t");
+
+		sierraPatronsAPIFixture.patronHoldRequestErrorResponse(localPatronId, "b");
+
+		// Act
+		assertThrows(ThrowableProblem.class, () -> placeRequestAtBorrowingAgency(patronRequest));
+
+		// Assert
+		sierraPatronsAPIFixture.verifyNoDeleteHoldRequestMade(supplierHoldId);
+
+		assertThat(patronRequestsFixture.findAuditEntries(patronRequest), hasItem(
+			briefDescriptionContains("the item has already left")));
+
+		final var updated = patronRequestsFixture.findById(patronRequest.getId());
+
+		assertThat(updated.getStatus(), is(ERROR));
+		assertThat(updated.getNeedsAttention(), is(true));
+	}
+
+	@Test
+	void shouldKeepTheSupplierHoldAndFlagTheRequestWhenTheLenderCannotBeRead() {
+		// Arrange
+		final var supplierHoldId = "8475817";
+		final var localPatronId = "972327";
+
+		// No item status: the lender's item read fails
+		final var patronRequest = requestWithSupplierHold(localPatronId, supplierHoldId, null);
+
+		sierraPatronsAPIFixture.patronHoldRequestErrorResponse(localPatronId, "b");
+
+		// Act
+		assertThrows(ThrowableProblem.class, () -> placeRequestAtBorrowingAgency(patronRequest));
+
+		// Assert
+		sierraPatronsAPIFixture.verifyNoDeleteHoldRequestMade(supplierHoldId);
+
+		assertThat(patronRequestsFixture.findAuditEntries(patronRequest), hasItem(
+			briefDescriptionContains("could not read")));
+
+		assertThat(patronRequestsFixture.findById(patronRequest.getId()).getNeedsAttention(), is(true));
+	}
+
+	@Test
+	void shouldCancelAFolioLenderTransactionWhenTheBorrowerHoldCannotBePlaced() {
+		// Arrange
+		final var lenderTransactionId = randomUUID().toString();
+		final var localPatronId = "972330";
+
+		final var patronRequest = createPatronRequest(localPatronId, "home-library",
+			clusterRecordWithBib());
+
+		createSupplierRequest(patronRequest, "647246", folioLendingAgency, lenderTransactionId,
+			randomUUID().toString(), FOLIO_LENDER_HOST_LMS_CODE);
+
+		sierraPatronsAPIFixture.patronHoldRequestErrorResponse(localPatronId, "b");
+
+		// mod-dcb keeps a lender transaction CREATED until the copy is checked in to be sent:
+		// both reads of the lender see CREATED, and the read after the cancel sees CANCELLED
+		mockFolioFixture.mockGetTransactionStatus(lenderTransactionId, "CREATED", Times.exactly(2));
+		mockFolioFixture.mockGetTransactionStatus(lenderTransactionId, "CANCELLED");
+		mockFolioFixture.mockUpdateTransactionStatus(lenderTransactionId, "CANCELLED",
+			okJson(Map.of("status", "CANCELLED")));
+
+		// Act
+		assertThrows(ThrowableProblem.class, () -> placeRequestAtBorrowingAgency(patronRequest));
+
+		// Assert
+		mockFolioFixture.verifyUpdateTransactionStatus(lenderTransactionId, "CANCELLED");
+
+		assertThat(patronRequestsFixture.findAuditEntries(patronRequest),
+			hasItem(briefDescriptionContains("cancelled the hold at")));
+
+		final var updated = patronRequestsFixture.findById(patronRequest.getId());
+
+		assertThat(updated.getStatus(), is(ERROR));
+		assertThat(updated.getNeedsAttention(), is(not(true)));
+
+		assertThat(supplierRequestsFixture.findFor(patronRequest).getLocalStatus(), is(HOLD_CANCELLED));
+	}
+
+	@Test
+	void shouldLeaveThePatronsOwnHoldAloneWhenALocalRequestEntersError() {
+		// Arrange
+		final var supplierHoldId = "8475820";
+
+		// A hold the item has not left for: on any other workflow it would be cancelled
+		final var patronRequest = requestWithSupplierHold("972331", supplierHoldId)
+			.setActiveWorkflow(LOCAL_WORKFLOW);
+
+		sierraPatronsAPIFixture.mockDeleteHold(supplierHoldId);
+
+		// Act
+		singleValueFrom(lenderHoldOnError.settle(patronRequest, CONFIRMED, new RuntimeException("refused"))
+			.thenReturn(true));
+
+		// Assert
+		sierraPatronsAPIFixture.verifyNoDeleteHoldRequestMade(supplierHoldId);
+
+		assertThat(patronRequestsFixture.findAuditEntries(patronRequest), is(empty()));
+		assertThat(patronRequestsFixture.findById(patronRequest.getId()).getNeedsAttention(), is(not(true)));
+	}
+
+	@Test
+	void shouldKeepTheLendersHoldWhenAWalkUpRequestEntersError() {
+		// Arrange
+		final var supplierHoldId = "8475821";
+
+		// A hold the item has not left for: on a request that is not a walk-up it would be cancelled
+		final var patronRequest = requestWithSupplierHold("972332", supplierHoldId)
+			.setActiveWorkflow(EXPEDITED_WORKFLOW)
+			.setIsExpeditedCheckout(true);
+
+		sierraPatronsAPIFixture.mockDeleteHold(supplierHoldId);
+
+		// Act
+		singleValueFrom(lenderHoldOnError.settle(patronRequest, CONFIRMED, new RuntimeException("checkout refused"))
+			.thenReturn(true));
+
+		// Assert
+		sierraPatronsAPIFixture.verifyNoDeleteHoldRequestMade(supplierHoldId);
+
+		assertThat(supplierRequestsFixture.findFor(patronRequest).getLocalStatus(),
+			is(not(oneOf(HOLD_CANCELLED, HOLD_MISSING))));
+	}
+
+	private UUID clusterRecordWithBib() {
+		final var clusterRecordId = randomUUID();
+		final var bibRecordId = randomUUID();
+
+		final var clusterRecord = clusterRecordFixture.createClusterRecord(clusterRecordId, bibRecordId);
+
+		bibRecordFixture.createBibRecord(bibRecordId,
+			hostLmsFixture.findByCode(HOST_LMS_CODE).getId(), "798473", clusterRecord);
+
+		return clusterRecordId;
 	}
 
 	private PatronRequest requestWhoseBorrowerHoldFails(String localPatronId, String supplierHoldId) {
@@ -502,6 +772,12 @@ class PlaceRequestAtBorrowingAgencyTests {
 	}
 
 	private PatronRequest requestWithSupplierHold(String localPatronId, String supplierHoldId) {
+		return requestWithSupplierHold(localPatronId, supplierHoldId, "-");
+	}
+
+	private PatronRequest requestWithSupplierHold(String localPatronId, String supplierHoldId,
+		String supplierItemStatusCode) {
+
 		final var clusterRecordId = randomUUID();
 		final var bibRecordId = randomUUID();
 
@@ -514,9 +790,20 @@ class PlaceRequestAtBorrowingAgencyTests {
 		final var patronRequest = createPatronRequest(localPatronId,
 			"home-library", clusterRecordId);
 
-		createSupplierRequest(patronRequest, "647246", supplyingAgency, supplierHoldId);
+		final var supplierItemId = "5" + supplierHoldId;
+
+		createSupplierRequest(patronRequest, "647246", supplyingAgency, supplierHoldId, supplierItemId);
 
 		sierraPatronsAPIFixture.mockGetHoldById(supplierHoldId, supplierHold(supplierHoldId));
+
+		if (supplierItemStatusCode == null) {
+			sierraItemsAPIFixture.mockGetItemById(supplierItemId, response().withStatusCode(500));
+		} else {
+			sierraItemsAPIFixture.mockGetItemById(supplierItemId, SierraItem.builder()
+				.id(supplierItemId)
+				.statusCode(supplierItemStatusCode)
+				.build());
+		}
 
 		return patronRequest;
 	}
@@ -833,17 +1120,30 @@ class PlaceRequestAtBorrowingAgencyTests {
 	private void createSupplierRequest(PatronRequest patronRequest,
 		String localBibId, DataAgency supplyingAgency, String supplierHoldId) {
 
+		createSupplierRequest(patronRequest, localBibId, supplyingAgency, supplierHoldId, "localItemId");
+	}
+
+	private void createSupplierRequest(PatronRequest patronRequest,
+		String localBibId, DataAgency supplyingAgency, String supplierHoldId, String supplierItemId) {
+
+		createSupplierRequest(patronRequest, localBibId, supplyingAgency, supplierHoldId, supplierItemId,
+			HOST_LMS_CODE);
+	}
+
+	private void createSupplierRequest(PatronRequest patronRequest, String localBibId,
+		DataAgency supplyingAgency, String supplierHoldId, String supplierItemId, String supplierHostLmsCode) {
+
 		supplierRequestsFixture.saveSupplierRequest(SupplierRequest
 			.builder()
 			.id(randomUUID())
 			.patronRequest(patronRequest)
 			.localId(supplierHoldId)
 			.localBibId(localBibId)
-			.localItemId("localItemId")
+			.localItemId(supplierItemId)
 			.canonicalItemType("ebook")
 			.localItemLocationCode(SUPPLYING_AGENCY_CODE)
 			.localItemBarcode("9849123490")
-			.hostLmsCode(HOST_LMS_CODE)
+			.hostLmsCode(supplierHostLmsCode)
 			.resolvedAgency(supplyingAgency)
 			.isActive(true)
 			.build());

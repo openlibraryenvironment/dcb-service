@@ -102,7 +102,7 @@ class AlmaRecordGoneTests {
 			.requestId("request-1")
 			.build()).block();
 
-		assertThat(result, is("Request not found in Alma"));
+		assertThat(result, is("OK"));
 	}
 
 	@Test

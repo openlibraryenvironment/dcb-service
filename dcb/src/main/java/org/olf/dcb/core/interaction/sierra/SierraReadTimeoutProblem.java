@@ -1,7 +1,9 @@
 package org.olf.dcb.core.interaction.sierra;
 
+import org.olf.dcb.core.interaction.UnansweredCalls;
 import org.olf.dcb.core.interaction.UnexpectedHttpResponseProblem;
 
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.client.exceptions.ReadTimeoutException;
 
@@ -19,7 +21,13 @@ public class SierraReadTimeoutProblem extends UnexpectedHttpResponseProblem {
 	public SierraReadTimeoutProblem(ReadTimeoutException timeout, HttpRequest<?> request,
 		String hostLmsCode) {
 
-		super(timeout, request, hostLmsCode);
+		this(timeout, request, hostLmsCode, null);
+	}
+
+	public SierraReadTimeoutProblem(ReadTimeoutException timeout, HttpRequest<?> request,
+		String hostLmsCode, @Nullable UnansweredCalls.Attempts call) {
+
+		super(timeout, request, hostLmsCode, call);
 		this.hostLmsCode = hostLmsCode;
 		this.requestMethod = request.getMethodName();
 		this.requestPath = request.getPath();

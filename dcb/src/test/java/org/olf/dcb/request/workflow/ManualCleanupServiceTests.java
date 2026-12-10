@@ -4,11 +4,13 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -17,23 +19,35 @@ import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.PatronRequest.Status;
 import org.olf.dcb.request.fulfilment.PatronRequestAuditService;
 import org.olf.dcb.request.fulfilment.PatronRequestService;
+import org.olf.dcb.storage.PatronRequestAuditRepository;
+import org.olf.dcb.storage.PatronRequestRepository;
 import org.zalando.problem.ThrowableProblem;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 class ManualCleanupServiceTests {
 	private PatronRequestService patronRequestService;
 	private PatronRequestWorkflowService workflowService;
+	private PatronRequestAuditRepository auditRepository;
 	private ManualCleanupService manualCleanupService;
+	private PatronRequestRepository patronRequestRepository;
 
 	@BeforeEach
 	void beforeEach() {
 		patronRequestService = mock(PatronRequestService.class);
 		workflowService = mock(PatronRequestWorkflowService.class);
+		auditRepository = mock(PatronRequestAuditRepository.class);
+		when(auditRepository.findAllByPatronRequestAndAuditDateGreaterThanEqualsOrderByAuditDate(
+			any(PatronRequest.class), any(Instant.class))).thenReturn(Flux.empty());
+
+		patronRequestRepository = mock(PatronRequestRepository.class);
+		when(patronRequestRepository.updateNeedsAttention(any(), anyBoolean())).thenReturn(Mono.empty());
 
 		manualCleanupService = new ManualCleanupService(patronRequestService, workflowService,
-			new CleanupPatronRequestTransition(mock(PatronRequestAuditService.class)));
+			new CleanupPatronRequestTransition(mock(PatronRequestAuditService.class)), auditRepository,
+			patronRequestRepository);
 	}
 
 	@Test
@@ -83,8 +97,24 @@ class ManualCleanupServiceTests {
 			.thenReturn(Mono.empty());
 
 		StepVerifier.create(manualCleanupService.cleanup(request.getId(), false))
-			.expectNext(request.getId())
+			.assertNext(result -> assertThat(result.id(), is(request.getId())))
 			.verifyComplete();
+	}
+
+	@Test
+	void aCompleteCleanupClearsNeedsAttention() {
+		final var request = request(Status.ERROR).setNeedsAttention(true);
+		final var finalised = request(Status.FINALISED).setId(request.getId());
+		when(patronRequestService.findById(request.getId()))
+			.thenReturn(Mono.just(request), Mono.just(finalised));
+		when(workflowService.progressUsing(any(PatronRequest.class), any(PatronRequestStateTransition.class)))
+			.thenReturn(Mono.just(finalised));
+
+		StepVerifier.create(manualCleanupService.cleanup(request.getId(), false))
+			.assertNext(result -> assertThat(result.complete(), is(true)))
+			.verifyComplete();
+
+		verify(patronRequestRepository).updateNeedsAttention(request.getId(), false);
 	}
 
 	@Test
@@ -97,7 +127,7 @@ class ManualCleanupServiceTests {
 			.thenReturn(Mono.just(completed));
 
 		StepVerifier.create(manualCleanupService.cleanup(request.getId(), true))
-			.expectNext(request.getId())
+			.assertNext(result -> assertThat(result.id(), is(request.getId())))
 			.verifyComplete();
 	}
 
@@ -113,7 +143,7 @@ class ManualCleanupServiceTests {
 			.progressUsing(any(PatronRequest.class), any(PatronRequestStateTransition.class));
 	}
 
-	private static void expectProblem(Mono<UUID> result, int statusCode) {
+	private static void expectProblem(Mono<CleanupResult> result, int statusCode) {
 		StepVerifier.create(result)
 			.expectErrorSatisfies(error -> {
 				assertThat(error, instanceOf(ThrowableProblem.class));

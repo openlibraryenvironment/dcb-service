@@ -1,0 +1,43 @@
+dcb:
+  rulesets:
+    sierra-bib-shared-unless-bcode3-z:
+      type: DISJUNCTIVE
+      conditions:
+        - operation: propertyValueAnyOf
+          property: "fixedFields.31.value"
+          values: ["z"]
+          negated: true
+
+    sierra-item-shared-unless-reference:
+      type: DISJUNCTIVE
+      conditions:
+        - operation: propertyValueAnyOf
+          property: "location.code"
+          values: ["ref"]
+          negated: true
+
+    sierra-bib-suppression-codes:
+      type: CONJUNCTIVE
+      conditions:
+        - operation: propertyValueAnyOf
+          property: "fixedFields.3.value"
+          values: ["d", "n", "j", "c", "x", "b"]
+          negated: true
+
+        - operation: propertyValueAnyOf
+          property: "fixedFields.31.value"
+          values: ["d", "n", "j", "c", "x", "b"]
+          negated: true
+
+    sierra-item-suppression-codes:
+      type: CONJUNCTIVE
+      conditions:
+        - operation: propertyValueAnyOf
+          property: "fixedFields.2.value"
+          values: ["n", "r", "z", "a", "g", "t", "c", "l", "#"]
+          negated: true
+
+        - operation: propertyValueAnyOf
+          property: "fixedFields.60.value"
+          values: ["n", "r", "z", "a", "g", "t", "c", "l", "#"]
+          negated: true

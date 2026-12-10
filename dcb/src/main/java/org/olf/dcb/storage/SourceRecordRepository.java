@@ -60,6 +60,21 @@ public interface SourceRecordRepository {
 	@NonNull
 	Publisher<Integer> updateById (@NonNull UUID id, @NonNull Instant lastProcessed, @NonNull ProcessingStatus processingState, @Nullable String processingInformation);
 
+	/**
+	 * Records the outcome of processing the version of a source record fetched at {@code lastFetched}.
+	 * Updates nothing, and answers 0, when a newer version has been harvested since.
+	 */
+	@Vetoed
+	@SingleResult
+	@NonNull
+	Publisher<Integer> updateProcessingIfNotRefetched(@NonNull UUID id, @NonNull Instant lastFetched,
+		@NonNull Instant lastProcessed, @NonNull String processingState, @Nullable String processingInformation);
+
+	/** The stored {@code last_fetched}, read under a row lock that holds until the transaction ends. */
+	@Vetoed
+	@SingleResult
+	Publisher<Instant> lockLastFetched(@NonNull UUID id);
+
 	@SingleResult
 	@NonNull
 	Publisher<Integer> updateProcessingStateById (@NonNull UUID id, @NonNull ProcessingStatus processingState);

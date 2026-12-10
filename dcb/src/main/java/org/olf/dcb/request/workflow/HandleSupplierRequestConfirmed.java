@@ -1,6 +1,7 @@
 package org.olf.dcb.request.workflow;
 
 import static org.olf.dcb.core.interaction.HostLmsRequest.HOLD_CONFIRMED;
+import static org.olf.dcb.core.interaction.HostLmsRequest.HOLD_READY;
 import static org.olf.dcb.core.interaction.HostLmsRequest.HOLD_TRANSIT;
 import static org.olf.dcb.core.model.PatronRequest.Status.CONFIRMED;
 import static org.olf.dcb.core.model.PatronRequest.Status.REQUEST_PLACED_AT_SUPPLYING_AGENCY;
@@ -51,9 +52,10 @@ public class HandleSupplierRequestConfirmed extends AbstractPatronRequestStateTr
 		final var localHoldStatus = getValue(context, RequestWorkflowContext::getSupplierRequest,
 			SupplierRequest::getLocalStatus, "");
 
-		// The local request may go into transit before DCB has a chance to detect confirmation
-		// when that happens, infer that confirmation has happened
-		return (localHoldStatus.equals(HOLD_CONFIRMED) || localHoldStatus.equals(HOLD_TRANSIT));
+		// The local request may go into transit, or onto the hold shelf, before DCB has a chance to
+		// detect confirmation; when that happens, infer that confirmation has happened
+		return localHoldStatus.equals(HOLD_CONFIRMED) || localHoldStatus.equals(HOLD_TRANSIT)
+			|| localHoldStatus.equals(HOLD_READY);
 	}
 
 	@Override

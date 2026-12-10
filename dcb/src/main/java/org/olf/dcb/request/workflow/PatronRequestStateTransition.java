@@ -31,6 +31,16 @@ public interface PatronRequestStateTransition {
 	@NonNull
 	String getName();
 
+	/**
+	 * Whether a call that gets no answer may leave the request where it is, to be tried again at its
+	 * next check. Only true when every call the step makes, at every library system, is a read or a
+	 * write that sets a state, so running it twice ends where running it once does. Each such step has
+	 * a twice-run test per system: see {@code RepeatableStepsArchitectureTests}.
+	 */
+	default boolean isRepeatable() {
+		return false;
+	}
+
 	@NonNull
 	default List<DCBGuardCondition> getGuardConditions() {
 		return List.of();

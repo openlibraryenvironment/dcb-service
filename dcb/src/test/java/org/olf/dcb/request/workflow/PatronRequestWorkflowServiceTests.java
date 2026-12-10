@@ -26,6 +26,8 @@ import org.zalando.problem.ThrowableProblem;
 import jakarta.inject.Inject;
 import reactor.core.publisher.Mono;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 
 @DcbTest
@@ -216,6 +218,52 @@ class PatronRequestWorkflowServiceTests {
 			hasStatus(ERROR),
 			hasErrorMessage("e".repeat(255))
 		));
+	}
+
+	@Test
+	void shouldStampTheTimeARequestEntersError() {
+		final var patronRequest = PatronRequest.builder()
+			.id(randomUUID())
+			.status(RESOLVED)
+			.currentStatusTimestamp(Instant.parse("2026-01-05T10:00:00Z"))
+			.build();
+
+		patronRequestsFixture.savePatronRequest(patronRequest);
+
+		final var before = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+		assertThrows(RuntimeException.class, () -> singleValueFrom(
+			Mono.just(patronRequest)
+				.flatMap(pr -> raiseException("Something went wrong"))
+				.transform(workflowService.getErrorTransformerFor(patronRequest))));
+
+		final var errored = patronRequestsFixture.findById(patronRequest.getId());
+
+		assertThat(errored, hasStatus(ERROR));
+		assertThat(errored.getCurrentStatusTimestamp(), is(greaterThanOrEqualTo(before)));
+	}
+
+	@Test
+	void shouldKeepTheTimeARequestEnteredErrorWhenItErrorsAgain() {
+		final var enteredError = Instant.parse("2026-01-05T10:00:00Z");
+
+		final var patronRequest = PatronRequest.builder()
+			.id(randomUUID())
+			.status(ERROR)
+			.currentStatusTimestamp(enteredError)
+			.build();
+
+		patronRequestsFixture.savePatronRequest(patronRequest);
+
+		assertThrows(RuntimeException.class, () -> singleValueFrom(
+			Mono.just(patronRequest)
+				.flatMap(pr -> raiseException("Something else went wrong"))
+				.transform(workflowService.getErrorTransformerFor(patronRequest))));
+
+		final var erroredAgain = patronRequestsFixture.findById(patronRequest.getId());
+
+		assertThat(erroredAgain, allOf(hasStatus(ERROR), hasErrorMessage("Something else went wrong")));
+		assertThat(erroredAgain.getCurrentStatusTimestamp(), is(enteredError));
 	}
 
 	private static Mono<PatronRequest> raiseException(String message) {

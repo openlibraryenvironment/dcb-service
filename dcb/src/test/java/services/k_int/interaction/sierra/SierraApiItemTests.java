@@ -2,6 +2,7 @@ package services.k_int.interaction.sierra;
 
 import static org.hamcrest.CoreMatchers.allOf;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -259,7 +260,7 @@ class SierraApiItemTests {
 		assertThat(problem, allOf(
 			hasMessageForRequest("GET", "/iii/sierra-api/v6/items/56737658"),
 			hasResponseStatusCode(400),
-			hasJsonResponseBodyProperty("message", "something went wrong"),
+			not(hasJsonResponseBodyProperty("message", "something went wrong")),
 			hasRequestMethod("GET")
 		));
 	}

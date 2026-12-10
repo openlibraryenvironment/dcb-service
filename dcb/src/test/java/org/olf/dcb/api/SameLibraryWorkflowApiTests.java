@@ -123,7 +123,8 @@ class SameLibraryWorkflowApiTests {
 		final UUID clusterRecordId = createClusterRecordWithOneAvailableItem();
 
 		final var localSupplyingHoldId = "407557";
-		final var localSupplyingItemId = "2745326";
+		// The library's own copy, which the local hold is placed on
+		final var localSupplyingItemId = "1000002";
 		final var localSupplyingHoldUrl = "https://borrower-patron-request-api-tests.com/iii/sierra-api/v6/patrons/holds/" + localSupplyingHoldId;
 
 		// Act

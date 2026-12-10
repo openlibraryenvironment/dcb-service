@@ -1,5 +1,8 @@
 package org.olf.dcb.core.interaction;
 
+import java.time.Instant;
+
+import io.micronaut.core.annotation.Nullable;
 import lombok.Builder;
 import lombok.Value;
 
@@ -16,4 +19,6 @@ public class HostLmsRenewal {
 	String localPatronId;
 	/** The barcode of the patron */
 	String localPatronBarcode;
+	/** The loan's due date after the renewal, where the library system reports it; null when unknown */
+	@Nullable Instant dueDate;
 }

@@ -14,6 +14,7 @@ import org.olf.dcb.core.model.Role;
 import org.olf.dcb.security.RoleNames;
 import org.olf.dcb.storage.AgencyRepository;
 import org.olf.dcb.storage.HostLmsRepository;
+import io.micronaut.core.util.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,12 +49,14 @@ public class PatronAuthController {
 	private final AgencyRepository agencyRepository;
 	private final HostLmsService hostLmsService;
 	private final HostLmsRepository hostLmsRepository;
+	private final PatronSignInAttempts signInAttempts;
 
 	public PatronAuthController(AgencyRepository agencyRepository, HostLmsService hostLmsService,
-			HostLmsRepository hostLmsRepository) {
+			HostLmsRepository hostLmsRepository, PatronSignInAttempts signInAttempts) {
 		this.agencyRepository = agencyRepository;
 		this.hostLmsService = hostLmsService;
 		this.hostLmsRepository = hostLmsRepository;
+		this.signInAttempts = signInAttempts;
 	}
 	
 	@Secured(SecurityRule.IS_ANONYMOUS)
@@ -91,9 +94,15 @@ public class PatronAuthController {
 	private Mono<LocalPatronDetails> patronAuth(PatronCredentials creds, DataAgency agency) {
 		log.info("patronAuth({},{}) {}", creds, agency, agency.getAuthProfile());
 
+		if (!StringUtils.hasText(creds.patronPrinciple) || !StringUtils.hasText(creds.secret)
+			|| signInAttempts.isLockedOut(agency.getCode(), creds.patronPrinciple)) {
+			return Mono.empty();
+		}
+
 		return hostLmsService.getClientFor(agency.getHostLms().code)
 				.flatMap(
 						hostLmsClient -> hostLmsClient.patronAuth(agency.getAuthProfile(), creds.patronPrinciple, creds.secret))
+				.switchIfEmpty(Mono.fromRunnable(() -> signInAttempts.refused(agency.getCode(), creds.patronPrinciple)))
 				.map(patron -> LocalPatronDetails.builder()
 					.status(VALID)
 					.localPatronId(patron.getLocalId())

@@ -276,8 +276,10 @@ public class ORSApplianceHostLMS extends AbstractHostLmsClient {
 			patronPrinciple,
 			secret));
 
+		// No patron is how a sign-in says the credentials were refused; any other problem is still an error
 		return postLookupUser(payload)
-			.map(ORSApplianceHostLMS::lookupUserResponseToPatron);
+			.map(ORSApplianceHostLMS::lookupUserResponseToPatron)
+			.onErrorResume(NcipUnknownUserException.class, unknownUser -> Mono.empty());
 	}
 
 	@Override

@@ -18,7 +18,7 @@ import static org.olf.dcb.test.matchers.LocalRequestMatchers.hasNoRequestedItemI
 import static org.olf.dcb.test.matchers.LocalRequestMatchers.hasRequestedItemBarcode;
 import static org.olf.dcb.test.matchers.LocalRequestMatchers.hasRequestedItemId;
 import static org.olf.dcb.test.matchers.ThrowableMatchers.messageContains;
-import static org.olf.dcb.test.matchers.interaction.HttpResponseProblemMatchers.hasRequestBody;
+import static org.olf.dcb.test.matchers.interaction.HttpResponseProblemMatchers.hasNoRequestBody;
 import static org.olf.dcb.test.matchers.interaction.HttpResponseProblemMatchers.hasRequestMethod;
 import static org.olf.dcb.test.matchers.interaction.HttpResponseProblemMatchers.hasRequestUrl;
 
@@ -46,6 +46,7 @@ import services.k_int.test.mockserver.MockServerMicronautTest;
 @TestInstance(PER_CLASS)
 class SierraHostLmsClientPlaceRequestTests {
 	private static final String HOST_LMS_CODE = "sierra-place-hold-tests";
+	private static final String ITEM_HOST_LMS_CODE = "sierra-place-item-hold-tests";
 
 	@Inject
 	private HostLmsFixture hostLmsFixture;
@@ -74,6 +75,7 @@ class SierraHostLmsClientPlaceRequestTests {
 		hostLmsFixture.deleteAll();
 
 		hostLmsFixture.createSierraHostLms(HOST_LMS_CODE, KEY, SECRET, BASE_URL, "title");
+		hostLmsFixture.createSierraHostLms(ITEM_HOST_LMS_CODE, KEY, SECRET, BASE_URL, "item");
 
 		sierraPatronsAPIFixture = sierraApiFixtureProvider.patrons(mockServerClient, null);
 		sierraItemsAPIFixture = sierraApiFixtureProvider.items(mockServerClient, null);
@@ -115,6 +117,43 @@ class SierraHostLmsClientPlaceRequestTests {
 			hasRequestedItemBarcode("38275735"),
 			hasLocalStatus("CONFIRMED")
 		));
+	}
+
+	@Test
+	void anItemHoldPlacedAtTheSupplierReportsTheCopyItIsOn() {
+		// Arrange
+		final var patronRequestId = UUID.randomUUID().toString();
+		final var localPatronId = generateNumericLocalIdAsString();
+		final var localItemId = generateNumericLocalIdAsString();
+
+		sierraPatronsAPIFixture.mockPlacePatronHoldRequest(localPatronId, "i", Integer.valueOf(localItemId));
+
+		sierraPatronsAPIFixture.mockGetHoldsForPatronReturningSingleItemHold(localPatronId,
+			"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/864908",
+			"Consortial Hold. tno=" + patronRequestId, localItemId);
+
+		sierraItemsAPIFixture.mockGetItemById(localItemId, SierraItem.builder()
+			.id(localItemId)
+			.barcode("38275737")
+			.statusCode("-")
+			.build());
+
+		// Act
+		final var client = hostLmsFixture.createClient(ITEM_HOST_LMS_CODE);
+
+		final var placedRequest = singleValueFrom(client.placeHoldRequestAtSupplyingAgency(
+			PlaceHoldRequestParameters.builder()
+				.localItemId(localItemId)
+				.localPatronId(localPatronId)
+				.patronRequestId(patronRequestId)
+				.build()));
+
+		// Assert
+		assertThat(placedRequest, allOf(
+			hasLocalId("864908"),
+			hasRequestedItemId(localItemId),
+			hasRequestedItemBarcode("38275737"),
+			hasLocalStatus("CONFIRMED")));
 	}
 
 	@Test
@@ -195,6 +234,7 @@ class SierraHostLmsClientPlaceRequestTests {
 		final var localBibId = 23423423;
 		final var localItemId = "6721574";
 
+		sierraPatronsAPIFixture.mockNoHoldsForPatron(localPatronId);
 		sierraPatronsAPIFixture.thisRecordIsNotAvailableResponse(localPatronId, "b");
 
 		sierraItemsAPIFixture.mockGetItemById("23423423",
@@ -218,14 +258,206 @@ class SierraHostLmsClientPlaceRequestTests {
 		assertThat(problem, allOf(
 			hasRequestMethod("POST"),
 			hasRequestUrl("https://supplying-agency-service-tests.com/iii/sierra-api/v6/patrons/%s/holds/requests".formatted(localPatronId)),
-			hasRequestBody(is("PatronHoldPost(recordType=b, recordNumber=23423423, pickupLocation=null, " +
-				"neededBy=null, numberOfCopies=null, note=null)"))
+			hasNoRequestBody()
 		));
 
 		assertThat(problem.toString(), containsString("sierra-place-hold-tests XCirc Error: This record is not available"));
 		assertThat(problem.toString(), containsString("responseBody"));
 		assertThat(problem.toString(), containsString("additionalData"));
-		assertThat(problem.toString(), containsString("id=6721574"));
+		// A bib-level hold names a bib: it is reported as one, and no item is read by its number
+		assertThat(problem.toString(), containsString("bib={id=23423423}"));
+		sierraItemsAPIFixture.verifyNoGetItemRequestMade("23423423");
+	}
+
+	@Test
+	void aRefusedItemHoldKeepsItsReasonWhenSierraHasNoSuchItem() {
+		// Arrange
+		final var patronRequestId = UUID.randomUUID().toString();
+		final var localPatronId = generateNumericLocalIdAsString();
+		final var localItemId = generateNumericLocalIdAsString();
+
+		sierraPatronsAPIFixture.mockNoHoldsForPatron(localPatronId);
+		sierraPatronsAPIFixture.thisRecordIsNotAvailableResponse(localPatronId, "i");
+		sierraItemsAPIFixture.mockGetItemByIdReturnNoRecordsFound(localItemId);
+
+		// Act
+		final var client = hostLmsFixture.createClient(ITEM_HOST_LMS_CODE);
+
+		final var problem = assertThrows(ThrowableProblem.class,
+			() -> singleValueFrom(client.placeHoldRequestAtSupplyingAgency(
+				PlaceHoldRequestParameters.builder()
+					.localItemId(localItemId)
+					.localPatronId(localPatronId)
+					.patronRequestId(patronRequestId)
+					.build())));
+
+		// Assert
+		assertThat(problem.toString(), allOf(
+			containsString("XCirc Error: This record is not available"),
+			containsString("item={lookup=record not found}")));
+	}
+
+	@Test
+	void aRefusedHoldKeepsItsReasonWhenSierraCannotReadThePatron() {
+		// Arrange
+		final var patronRequestId = UUID.randomUUID().toString();
+		final var localPatronId = generateNumericLocalIdAsString();
+		final var localBibId = generateNumericLocalIdAsString();
+
+		sierraPatronsAPIFixture.mockNoHoldsForPatron(localPatronId);
+		sierraPatronsAPIFixture.problemWithLibraryRecordResponse(localPatronId, "b");
+		sierraPatronsAPIFixture.noRecordsFoundWhenGettingPatronByLocalId(localPatronId);
+
+		// Act
+		final var client = hostLmsFixture.createClient(HOST_LMS_CODE);
+
+		final var problem = assertThrows(SupplierRefusedRequestProblem.class,
+			() -> singleValueFrom(client.placeHoldRequestAtSupplyingAgency(
+				PlaceHoldRequestParameters.builder()
+					.localBibId(localBibId)
+					.localPatronId(localPatronId)
+					.localPatronType("15")
+					.patronRequestId(patronRequestId)
+					.build())));
+
+		// Assert
+		assertThat(problem.toString(), allOf(
+			containsString("There is a problem with the patron's library record"),
+			containsString("patron={lookup=record not found}")));
+	}
+
+	@Test
+	void aHoldThisRequestAlreadyPlacedIsUsedInsteadOfPlacingAnother() {
+		// Arrange
+		final var patronRequestId = UUID.randomUUID().toString();
+		final var localPatronId = generateNumericLocalIdAsString();
+		final var localItemId = generateNumericLocalIdAsString();
+
+		sierraPatronsAPIFixture.mockItemHoldAlreadyPlaced(localPatronId,
+			"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/864907",
+			"Consortial Hold. tno=" + patronRequestId, localItemId);
+		sierraPatronsAPIFixture.mockPlacePatronHoldRequest(localPatronId, "i", Integer.valueOf(localItemId));
+
+		sierraItemsAPIFixture.mockGetItemById(localItemId, SierraItem.builder()
+			.id(localItemId)
+			.barcode("38275736")
+			.statusCode("-")
+			.build());
+
+		// Act
+		final var client = hostLmsFixture.createClient(ITEM_HOST_LMS_CODE);
+
+		final var placedRequest = singleValueFrom(client.placeHoldRequestAtSupplyingAgency(
+			PlaceHoldRequestParameters.builder()
+				.localItemId(localItemId)
+				.localPatronId(localPatronId)
+				.patronRequestId(patronRequestId)
+				.build()));
+
+		// Assert
+		assertThat(placedRequest, allOf(
+			hasLocalId("864907"),
+			hasRequestedItemId(localItemId)));
+
+		sierraPatronsAPIFixture.verifyNoPlaceHoldRequestMade(localPatronId);
+	}
+
+	@Test
+	void aHoldAnEarlierSupplierOnThisSierraLeftIsNotUsedForTheNewCopy() {
+		// Arrange
+		final var patronRequestId = UUID.randomUUID().toString();
+		final var localPatronId = generateNumericLocalIdAsString();
+		final var earlierItemId = generateNumericLocalIdAsString();
+		final var localItemId = generateNumericLocalIdAsString();
+
+		sierraPatronsAPIFixture.mockEarlierSupplierHoldThenNewHold(localPatronId,
+			"Consortial Hold. tno=" + patronRequestId,
+			"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/864910", earlierItemId,
+			"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/864911", localItemId);
+		sierraPatronsAPIFixture.mockPlacePatronHoldRequest(localPatronId, "i", Integer.valueOf(localItemId));
+
+		sierraItemsAPIFixture.mockGetItemById(localItemId, SierraItem.builder()
+			.id(localItemId)
+			.barcode("38275738")
+			.statusCode("-")
+			.build());
+
+		// Act
+		final var client = hostLmsFixture.createClient(ITEM_HOST_LMS_CODE);
+
+		final var placedRequest = singleValueFrom(client.placeHoldRequestAtSupplyingAgency(
+			PlaceHoldRequestParameters.builder()
+				.localItemId(localItemId)
+				.localPatronId(localPatronId)
+				.patronRequestId(patronRequestId)
+				.build()));
+
+		// Assert
+		// The new hold: placed, and found among the two that carry this request's id
+		assertThat(placedRequest, allOf(
+			hasLocalId("864911"),
+			hasRequestedItemId(localItemId)));
+	}
+
+	@Test
+	void anEarlierSuppliersHoldIsNotTakenWhileSierraHasYetToListTheNewOne() {
+		// Arrange: the request moved between two lenders on this Sierra. After placing, Sierra lists
+		// only the earlier lender's hold at first; it must not be taken for the new copy
+		final var patronRequestId = UUID.randomUUID().toString();
+		final var localPatronId = generateNumericLocalIdAsString();
+		final var earlierItemId = generateNumericLocalIdAsString();
+		final var localItemId = generateNumericLocalIdAsString();
+
+		// Two reads see only the earlier hold: the look before placing, and the first after it
+		sierraPatronsAPIFixture.mockEarlierSupplierHoldThenNewHold(localPatronId,
+			"Consortial Hold. tno=" + patronRequestId,
+			"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/864912", earlierItemId,
+			"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/864913", localItemId, 2);
+		sierraPatronsAPIFixture.mockPlacePatronHoldRequest(localPatronId, "i", Integer.valueOf(localItemId));
+
+		sierraItemsAPIFixture.mockGetItemById(localItemId, SierraItem.builder()
+			.id(localItemId)
+			.barcode("38275739")
+			.statusCode("-")
+			.build());
+
+		// Act
+		final var client = hostLmsFixture.createClient(ITEM_HOST_LMS_CODE);
+
+		final var placedRequest = singleValueFrom(client.placeHoldRequestAtSupplyingAgency(
+			PlaceHoldRequestParameters.builder()
+				.localItemId(localItemId)
+				.localPatronId(localPatronId)
+				.patronRequestId(patronRequestId)
+				.build()));
+
+		// Assert: the look after placing tried again, and took the hold on the new copy
+		assertThat(placedRequest, allOf(
+			hasLocalId("864913"),
+			hasRequestedItemId(localItemId)));
+	}
+
+	@Test
+	void noHoldIsPlacedWhenThePatronsHoldsCannotBeRead() {
+		// Placing blind would post a hold the read-back, the same read, would likely miss: the
+		// request would then error with a hold in Sierra that DCB has no record of
+		final var patronRequestId = UUID.randomUUID().toString();
+		final var localPatronId = generateNumericLocalIdAsString();
+		final var localItemId = generateNumericLocalIdAsString();
+
+		sierraPatronsAPIFixture.mockGetHoldsForPatronServerError(localPatronId);
+		sierraPatronsAPIFixture.mockPlacePatronHoldRequest(localPatronId, "i", Integer.valueOf(localItemId));
+
+		final var client = hostLmsFixture.createClient(ITEM_HOST_LMS_CODE);
+
+		assertThrows(RuntimeException.class, () -> singleValueFrom(client.placeHoldRequestAtSupplyingAgency(
+			PlaceHoldRequestParameters.builder()
+				.localItemId(localItemId)
+				.localPatronId(localPatronId)
+				.patronRequestId(patronRequestId)
+				.build())));
+
+		sierraPatronsAPIFixture.verifyNoPlaceHoldRequestMade(localPatronId);
 	}
 
 	@Test

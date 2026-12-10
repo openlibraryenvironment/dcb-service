@@ -527,6 +527,8 @@ public class InteropTestService {
 					.patronId((String) testCtx.getValues().get("remotePatronId"))
 					.localRequestId((String) testCtx.getValues().get("hold_id"))
 					.libraryCode(TEST_PICKUP_LOCATION_CODE)
+					// patronCreateTest made this patron as DCB makes its virtual patrons
+					.virtualPatron(true)
 					.build()
 			)
 			.map(checkout -> createSuccessResult("setup", "patron checkout",

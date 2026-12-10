@@ -19,6 +19,7 @@ public class ItemPatch {
 	String location;
 	String status;
 	String itemMessage;
+	@Nullable String itemCode2;
 	List<String> messages;
 	List<String> barcodes;
 	List<String> owningLocations;

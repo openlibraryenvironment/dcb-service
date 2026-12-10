@@ -37,7 +37,7 @@ import reactor.core.publisher.Mono;
 
 @MicronautTest(contextBuilder = DcbTestContainerContextBuilder.class, transactional = false)
 class SierraTimeoutAlarmPersistenceTests {
-	private static final String ALARM_CODE = "ILS.JEFFERSON_COUNTY.SIERRA_READ_TIMEOUT";
+	private static final String ALARM_CODE = "ILS.EXAMPLE_SIERRA.SIERRA_READ_TIMEOUT";
 
 	@Inject
 	private LoggingRetryEventListener retryEventListener;
@@ -135,6 +135,6 @@ class SierraTimeoutAlarmPersistenceTests {
 
 		return new RetryEvent(invocation, retryState,
 			new SierraReadTimeoutProblem(ReadTimeoutException.TIMEOUT_EXCEPTION,
-				HttpRequest.POST("/iii/sierra-api/v6/token", ""), "JEFFERSON_COUNTY"));
+				HttpRequest.POST("/iii/sierra-api/v6/token", ""), "EXAMPLE_SIERRA"));
 	}
 }

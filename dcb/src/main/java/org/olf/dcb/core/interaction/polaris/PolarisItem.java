@@ -96,12 +96,16 @@ class PolarisItem {
 	}
 
 	// A production Polaris sends "In-Repair" where the documentation writes "In Repair"
-	private static String normalisedStatus(String status) {
+	static String normalisedStatus(String status) {
 		return status == null ? "" : status.replaceAll("[^A-Za-z]", "").toLowerCase(Locale.ROOT);
 	}
 
 	private static Set<String> normalised(String... statuses) {
-		return Stream.of(statuses).map(PolarisItem::normalisedStatus).collect(Collectors.toUnmodifiableSet());
+		return normalised(Set.of(statuses));
+	}
+
+	static Set<String> normalised(Set<String> statuses) {
+		return statuses.stream().map(PolarisItem::normalisedStatus).collect(Collectors.toUnmodifiableSet());
 	}
 }
 

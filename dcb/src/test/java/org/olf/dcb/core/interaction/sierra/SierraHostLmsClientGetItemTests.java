@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockserver.client.MockServerClient;
 import org.olf.dcb.core.interaction.HostLmsItem;
 import org.olf.dcb.test.HostLmsFixture;
@@ -100,6 +101,27 @@ class SierraHostLmsClientGetItemTests {
 			hasRawStatus("-"),
 			hasRenewalCount(1)
 		));
+	}
+
+	@Test
+	@SneakyThrows
+	void shouldNotReportDcbsOwnRenewalBlockAsRenewals() {
+		final var localItemId = sierraItemsAPIFixture.generateLocalItemId();
+
+		sierraItemsAPIFixture.mockGetItemById(localItemId,
+			SierraItem.builder()
+				.id(localItemId)
+				.barcode("23646537")
+				.statusCode("-")
+				.dueDate(Instant.now().plus(5, DAYS))
+				.fixedFields(Map.of(71, FixedField.builder().label("No. of Renewals").value("255").build()))
+				.build());
+
+		final var client = hostLmsFixture.createClient(HOST_LMS_CODE);
+
+		final var item = singleValueFrom(client.getItem(HostLmsItem.builder().localId(localItemId).build()));
+
+		assertThat(item, hasRenewalCount(null));
 	}
 
 	@Test
@@ -205,6 +227,29 @@ class SierraHostLmsClientGetItemTests {
 			hasLocalId(localItemId),
 			hasBarcode(localItemBarcode),
 			hasStatus(expectedStatus),
+			hasRawStatus(statusCode)
+		));
+	}
+
+	@ParameterizedTest
+	@SneakyThrows
+	@ValueSource(strings = {"$", "n", "z", "w", "p"})
+	void anItemWhoseSierraStatusDcbDoesNotKnowIsTrackedAsUnknownWithItsCodeKept(String statusCode) {
+		final var localItemId = sierraItemsAPIFixture.generateLocalItemId();
+
+		sierraItemsAPIFixture.mockGetItemById(localItemId,
+			SierraItem.builder()
+				.id(localItemId)
+				.barcode("0184573766")
+				.statusCode(statusCode)
+				.build());
+
+		final var client = hostLmsFixture.createClient(HOST_LMS_CODE);
+
+		final var item = singleValueFrom(client.getItem(HostLmsItem.builder().localId(localItemId).build()));
+
+		assertThat(item, allOf(
+			hasStatus("UNKNOWN"),
 			hasRawStatus(statusCode)
 		));
 	}

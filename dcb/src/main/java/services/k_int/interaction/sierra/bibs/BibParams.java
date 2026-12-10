@@ -1,5 +1,6 @@
 package services.k_int.interaction.sierra.bibs;
 
+import java.time.Instant;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -23,6 +24,10 @@ public class BibParams {
 	@Nullable
 	Integer offset;
 
+	// A list or a range of bib ids, such as "[1001000,]"
+	@Nullable
+	String id;
+
 	@Nullable
 	@Singular
 	Set<String> fields;
@@ -45,6 +50,21 @@ public class BibParams {
 	@Nullable
 	@Singular
 	Set<String> locations;
+
+	// Harvest checkpoint state, not Sierra query parameters: SierraApiClient sends only the fields above
+	@Nullable
+	Instant walkStartedAt;
+
+	@Nullable
+	Integer unreadablePageAttempts;
+
+	// The highest bib id the walk has read; the next page starts after it
+	@Nullable
+	Long lastId;
+
+	// Set once a walk finds this Sierra ignores the id range; the rest of that walk pages by offset
+	@Nullable
+	Boolean idRangeIgnored;
 
 	public static BibParams build(Consumer<BibParamsBuilder> consumer) {
 		BibParamsBuilder builder = builder();

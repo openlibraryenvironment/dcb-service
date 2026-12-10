@@ -55,6 +55,8 @@ import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.ProcessStateService;
 import org.olf.dcb.core.events.RulesetCacheInvalidator;
 import org.olf.dcb.core.interaction.Bib;
+import org.olf.dcb.core.interaction.HoldPlacementLookup;
+import org.olf.dcb.core.interaction.RenewalBlockingHolds;
 import org.olf.dcb.core.interaction.CancelHoldRequestParameters;
 import org.olf.dcb.core.interaction.CheckInItemCommand;
 import org.olf.dcb.core.interaction.CheckoutItemCommand;
@@ -79,6 +81,7 @@ import org.olf.dcb.core.interaction.PingResponse;
 import org.olf.dcb.core.interaction.PlaceHoldRequestParameters;
 import org.olf.dcb.core.interaction.PreventRenewalCommand;
 import org.olf.dcb.core.interaction.RelativeUriResolver;
+import org.olf.dcb.core.interaction.UnexpectedHttpResponseProblem;
 import org.olf.dcb.core.interaction.UnsupportedAuthProfileException;
 import org.olf.dcb.core.interaction.VirtualPatronRemoval;
 import org.olf.dcb.core.interaction.VirtualPatronNotFound;
@@ -123,6 +126,7 @@ import org.zalando.problem.ThrowableProblem;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.context.annotation.Parameter;
 import io.micronaut.context.annotation.Prototype;
 import io.micronaut.core.annotation.Creator;
@@ -160,6 +164,12 @@ import services.k_int.utils.UUIDUtils;
 @Slf4j
 @Prototype
 public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsPagedRow>, HostLmsClient, SourceRecordDataSource {
+	// Status names of a copy that can fill a hold soon, unless the library sets RenewalBlockingHolds.COPY_STATUSES_KEY
+	private static final Set<String> COPY_STATUSES_THAT_COUNT = Set.of(PolarisConstants.AVAILABLE,
+		PolarisConstants.CHECKED_OUT, PolarisConstants.ON_HOLD_SHELF, PolarisConstants.TRANSFERRED,
+		PolarisConstants.IN_TRANSIT, PolarisConstants.SHELVING, PolarisConstants.ROUTED, PolarisConstants.IN_PROCESS,
+		PolarisConstants.E_CONTENT_EXTERNAL_LOAN);
+
 	private final URI defaultBaseUrl;
 	private final URI applicationServicesOverrideURL;
 	private final HostLms lms;
@@ -475,10 +485,35 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 					.build();
 			})
 			.doOnNext(hr -> log.debug("Attempt to place hold... {}", hr))
-			.flatMap(ApplicationServices::createHoldRequestWorkflow)
-			.doOnNext(__ -> log.info("Hold paced, attempting to get hold.. "))
-			.doOnError(error -> log.error("Failed to place hold.. ", error))
-			.flatMap(function(this::getLocalHoldRequestId));
+			.flatMap(hr -> {
+				final Mono<LocalRequest> lookForIt = Mono.defer(() -> openHoldPlacedFor(hr));
+
+				final Mono<LocalRequest> place = ApplicationServices.createHoldRequestWorkflow(hr)
+					.doOnNext(__ -> log.info("Hold paced, attempting to get hold.. "))
+					.doOnError(error -> log.error("Failed to place hold.. ", error))
+					.flatMap(function(this::getLocalHoldRequestId));
+
+				return lookForIt.switchIfEmpty(Mono.defer(() ->
+					HoldPlacementLookup.lookAfterUnknownOutcome(place, lookForIt, getHostLmsCode())));
+			});
+	}
+
+	// Polaris lists cancelled and expired holds with the open ones; only these can still be filled: Inactive,
+	// Active, Pending, Shipped, Held, Unclaimed (8) and Located (18)
+	private static final Set<Integer> OPEN_HOLD_STATUSES = Set.of(1, 3, 4, 5, 6, 8, 18);
+
+	/** The open hold DCB placed for this request, found by its transaction note, or empty. */
+	private Mono<LocalRequest> openHoldPlacedFor(HoldRequestParameters hr) {
+		return ApplicationServices.listPatronLocalHolds(hr.getLocalPatronId())
+			.flatMapMany(Flux::fromIterable)
+			.filter(hold -> hold.getSysHoldStatusID() != null && OPEN_HOLD_STATUSES.contains(hold.getSysHoldStatusID())
+				&& Objects.equals(hold.getBibliographicRecordID(), hr.getBibliographicRecordID())
+				&& hasMatchingTransactionNote(hold, hr.getNote()))
+			.collectList()
+			.filter(holds -> !holds.isEmpty())
+			.flatMap(this::chooseHold)
+			.doOnNext(hold -> log.info("Hold {} for patron request {} is already in {}; not placing another",
+				hold.getLocalId(), hr.getDcbPatronRequestId(), getHostLmsCode()));
 	}
 
 	public Mono<LocalRequest> getLocalHoldRequestId(
@@ -915,6 +950,7 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 				// Set based on material type in Polaris. We need to first understand if we are at the renewal limit, and then understand if we are not renewable for another reason
 				// e.g. are we at the renewal limit, and can we even renew this item at all? (regardless of limit)
 				final var isItemRenewable = getValue(bibInfo, BibInfo::getCanItemBeRenewed, false);
+				final var bibId = getValueOrNull(bibInfo, BibInfo::getBibliographicRecordID);
 
 				return HostLmsItem.builder()
 					.localId(String.valueOf(itemRecord.getItemRecordID()))
@@ -924,6 +960,7 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 					// As such we will need to re-work the above.
 					.barcode(itemRecord.getBarcode())
 					.renewalCount(renewalCount)
+					.bibId(bibId == null ? null : String.valueOf(bibId))
 					.dueDate(DueDates.parse(getValue(itemRecord, ItemRecordFull::getCirculationData,
 						CirculationData::getDueDate, null)))
 					// If the item is renewable at the top level AND we're not at the renewal limit
@@ -944,7 +981,7 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 		Integer currentHoldCount = item.getHoldCount();
 		String barcode = item.getBarcode();
 
-		return enrichHoldCount(localId, currentHoldCount, barcode, false)
+		return enrichHoldCount(localId, currentHoldCount, barcode, false, null)
 			.map(updatedHoldCount -> {
 				item.setHoldCount(updatedHoldCount);
 				return item;
@@ -958,19 +995,110 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 		Integer currentHoldCount = item.getHoldCount();
 		String barcode = item.getBarcode();
 
-		return enrichHoldCount(localId, currentHoldCount, barcode, true)
-			.map(updatedHoldCount -> {
-				item.setHoldCount(updatedHoldCount);
-				return item;
+		// Title holds matter only to a renewal, so only on a copy out on loan
+		final var titleHolds = HostLmsItem.ITEM_LOANED.equals(item.getStatus()) && countsTitleHolds()
+			? new AtomicInteger() : null;
+
+		return enrichHoldCount(localId, currentHoldCount, barcode, true, titleHolds)
+			.flatMap(updatedHoldCount -> {
+				if (titleHolds == null) {
+					item.setHoldCount(updatedHoldCount);
+					return Mono.just(item);
+				}
+
+				return titleHoldsThatBlock(item, titleHolds.get())
+					.map(blocking -> {
+						item.setHoldCount(updatedHoldCount - titleHolds.get() + blocking);
+						item.setTitleHoldCount(blocking);
+						return item;
+					});
 			});
+	}
+
+	private boolean countsTitleHolds() {
+		final var setting = polarisConfig.getRenewalBlockingHolds();
+
+		return RenewalBlockingHolds.TITLE.equals(setting) || RenewalBlockingHolds.TITLE_UNFILLED.equals(setting)
+			|| RenewalBlockingHolds.TITLE_PER_COPY.equals(setting);
+	}
+
+	/**
+	 * The title holds in this copy's queue that block its renewal, by the library's choice: all of them; those
+	 * the title's other holdable copies on the shelf cannot fill; or those beyond its number for each holdable
+	 * copy whose status is one that counts. Copies are judged by status name, as libraries rename the
+	 * descriptions PAPI returns. If the copies cannot be read, every title hold counts.
+	 */
+	private Mono<Integer> titleHoldsThatBlock(HostLmsItem item, int titleHolds) {
+		final var setting = polarisConfig.getRenewalBlockingHolds();
+		final var unfilled = RenewalBlockingHolds.TITLE_UNFILLED.equals(setting);
+		final var titlePerCopy = RenewalBlockingHolds.TITLE_PER_COPY.equals(setting);
+		final var perCopy = titlePerCopy
+			? RenewalBlockingHolds.titleHoldsPerCopyFrom(polarisConfig.getRenewalBlockingTitleHoldsPerCopy())
+			: java.util.OptionalInt.empty();
+		final var statusesThatCount = RenewalBlockingHolds.copyStatusesFrom(
+				polarisConfig.getRenewalBlockingCopyStatuses(), COPY_STATUSES_THAT_COUNT)
+			.map(PolarisItem::normalised);
+
+		if (titlePerCopy && (perCopy.isEmpty() || statusesThatCount.isEmpty())) {
+			log.warn("{} on {} has no valid {} or {}; counting every title hold", RenewalBlockingHolds.TITLE_PER_COPY,
+				getHostLmsCode(), RenewalBlockingHolds.PER_COPY_KEY, RenewalBlockingHolds.COPY_STATUSES_KEY);
+
+			return Mono.just(titleHolds);
+		}
+
+		if (titleHolds == 0 || item.getBibId() == null || !(unfilled || titlePerCopy)) {
+			return Mono.just(titleHolds);
+		}
+
+		return Mono.zip(PAPIService.synch_ItemGetByBibID(item.getBibId()), fetchItemStatusesFromApi())
+			.map(copiesAndStatuses -> {
+				final var statuses = copiesAndStatuses.getT2();
+				final var copies = copiesAndStatuses.getT1().stream()
+					.map(copy -> new CopyStatus(String.valueOf(copy.getItemRecordID()), statusNameOf(copy, statuses),
+						TRUE.equals(copy.getHoldable())))
+					.toList();
+
+				final int theCopiesTake = unfilled
+					? (int) copies.stream()
+						.filter(copy -> !Objects.equals(copy.itemId(), item.getLocalId()))
+						.filter(copy -> copy.holdable() && AVAILABLE.equals(copy.statusName()))
+						.count()
+					: perCopy.getAsInt() * (int) copies.stream()
+						.filter(copy -> copy.holdable() && copy.statusName() != null
+							&& statusesThatCount.get().contains(PolarisItem.normalisedStatus(copy.statusName())))
+						.count();
+
+				return Math.max(0, titleHolds - theCopiesTake);
+			})
+			.defaultIfEmpty(titleHolds)
+			.onErrorResume(error -> {
+				log.warn("Could not read the copies of bib {} on {}; counting every title hold", item.getBibId(),
+					getHostLmsCode(), error);
+				return Mono.just(titleHolds);
+			});
+	}
+
+	private record CopyStatus(String itemId, @Nullable String statusName, boolean holdable) { }
+
+	@Nullable
+	private static String statusNameOf(PAPIClient.ItemGetRow copy, List<PolarisItemStatus> statuses) {
+		return statuses.stream()
+			.filter(status -> stringEquals(copy.getCircStatus(), status.getDescription()))
+			.map(PolarisItemStatus::getName)
+			.findFirst()
+			.orElse(null);
 	}
 
 	/**
 	 // Make calls to get any holds on the item, or on the title
 	 */
 
+	/**
+	 * {@code titleHolds}, when given, counts the title-level holds in this copy's queue as well: the holds
+	 * the copy itself could fill, so not those another copy will.
+	 */
 	private Mono<Integer> enrichHoldCount(String localId, Integer currentHoldCount, String itemBarcode,
-		boolean unreadableHoldCounts) {
+		boolean unreadableHoldCounts, @Nullable AtomicInteger titleHolds) {
 		// prevent NPEs
 		final int currentCount = currentHoldCount != null ? currentHoldCount : 0;
 		if (localId == null) return Mono.just(currentCount);
@@ -1027,6 +1155,12 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 						if (holdItemId != null && holdItemId.equals(itemId)) {
 							return true;
 						}
+
+						if (holdItemId == null && titleHolds != null) {
+							titleHolds.incrementAndGet();
+							return true;
+						}
+
 						return false;
 					})
 					.defaultIfEmpty(unreadableHoldCounts)
@@ -1134,8 +1268,16 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 			.flatMap(statusId -> updateItem(itemId, statusId));
 	}
 
+	// A second check-in would route the copy afresh, so a copy already routed or out is left alone; this is
+	// what lets the in-transit step be repeated after a call that got no answer
 	private Mono<Void> updateItemToPickupTransit(String itemId) {
-		return ApplicationServices.checkIn(itemId, polarisConfig.getIllLocationId()).then();
+		return getItem(HostLmsItem.builder().localId(itemId).build())
+			.map(item -> getValue(item.getStatus(), "Unknown"))
+			.defaultIfEmpty("Unknown")
+			.flatMap(status -> ROUTED_ON_CHECK_IN.contains(status) || HostLmsItem.ITEM_LOANED.equals(status)
+				? Mono.<Void>empty().doOnSubscribe(s -> log.info("Polaris item {} on {} is already {}; not checking it in again",
+					itemId, getHostLmsCode(), status))
+				: ApplicationServices.checkIn(itemId, polarisConfig.getIllLocationId()).then());
 	}
 
 	private Mono<Void> updateItem(String itemId, Integer toStatus) {
@@ -1727,6 +1869,11 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 					// we want to manually handle HttpClientResponseExceptions
 					else if (error instanceof HttpClientResponseException) { // useGenericHttpClientResponseExceptionHandler == false
 						return raiseError(error);
+					}
+
+					// Already counted where it was built, such as a sign-in behind this call; wrapping counts it again
+					if (error instanceof UnexpectedHttpResponseProblem) {
+						return Mono.error(error);
 					}
 
 					// an error happened before we got a response

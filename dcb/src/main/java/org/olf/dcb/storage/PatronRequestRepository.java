@@ -25,7 +25,6 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.UUID;
 
-import static org.olf.dcb.core.model.PatronRequest.Status.ERROR;
 import static services.k_int.utils.StringUtils.truncate;
 
 
@@ -175,8 +174,20 @@ public interface PatronRequestRepository {
 	@SingleResult
 	default Publisher<Void> updateStatusWithError(@Id UUID id, String errorMessage) {
 		// Truncate message to length shorter than database column
-		return updateStatusAndErrorMessage(id, ERROR, truncate(errorMessage, 255));
+		return Mono.from(updateToError(id, truncate(errorMessage, 255), Instant.now())).then();
 	}
+
+	// One write, so the status and the time it was entered cannot disagree; a request erring again keeps its time
+	@NonNull
+	@SingleResult
+	@Query(value = """
+		UPDATE patron_request
+		SET status_code = 'ERROR',
+			error_message = :errorMessage,
+			current_status_timestamp = CASE WHEN status_code = 'ERROR' THEN current_status_timestamp ELSE :now END,
+			date_updated = :now
+		WHERE id = :id""", nativeQuery = true)
+	Publisher<Long> updateToError(UUID id, String errorMessage, Instant now);
 
 	@NonNull
 	@SingleResult
@@ -504,6 +515,46 @@ public interface PatronRequestRepository {
           AND pi.home_identity = true
     """, nativeQuery = true)
 	Publisher<Page<PatronRequestSummaryProjection>> findSummariesForPatron(String patronSystem, String patronId, Pageable pageable);
+
+	// Keyset paging on (date_updated, id), at most :size rows. No index on date_updated yet (awaiting
+	// schema approval), so each page reads patron_request in full
+	@Query(value = """
+        SELECT pr.id,
+            CAST(pr.status_code AS VARCHAR) as status,
+            pr.error_message,
+            pr.date_updated
+        FROM patron_request pr
+        WHERE (pr.date_updated, pr.id) > (:since, :afterId)
+        ORDER BY pr.date_updated, pr.id
+        LIMIT :size
+    """, nativeQuery = true)
+	Publisher<RequestChangeProjection> findChangedSince(Instant since, UUID afterId, int size);
+
+	// Loans only, so a few thousand rows at most consortium-wide; paged, one page per call
+	@Query(value = """
+        SELECT pr.id,
+            cr.title AS title,
+            sr.local_agency AS lender_agency,
+            pr.patron_hostlms_code AS borrower_system,
+            sr.local_hold_count AS hold_count,
+            pr.renewal_status,
+            sr.date_updated AS hold_count_read_at
+        FROM patron_request pr
+        JOIN supplier_request sr ON sr.patron_request_id = pr.id AND sr.is_active = true
+        LEFT JOIN cluster_record cr ON cr.id = pr.bib_cluster_id
+        WHERE pr.status_code = 'LOANED'
+          AND sr.local_hold_count > 0
+          AND (:agencyCodes IS NULL OR sr.local_agency = ANY(string_to_array(:agencyCodes, ',')))
+        ORDER BY sr.local_hold_count DESC, pr.id
+    """, countQuery = """
+        SELECT count(*)
+        FROM patron_request pr
+        JOIN supplier_request sr ON sr.patron_request_id = pr.id AND sr.is_active = true
+        WHERE pr.status_code = 'LOANED'
+          AND sr.local_hold_count > 0
+          AND (:agencyCodes IS NULL OR sr.local_agency = ANY(string_to_array(:agencyCodes, ',')))
+    """, nativeQuery = true)
+	Publisher<Page<LentWithHoldsRow>> findLentWithHoldsWaiting(@Nullable String agencyCodes, Pageable pageable);
 
 	// What the patron currently has OUT through DCB. Same ownership predicate as
 	// findSummariesForPatron above, narrowed to LOANED, and selecting the borrowing
@@ -878,6 +929,29 @@ public interface PatronRequestRepository {
 		@Nullable String agencyCodes,
 		@Nullable Instant startDate,
 		@Nullable Instant endDate
+	);
+
+	// At most :maxRows requests in Error, newest first, in the same scope as the failure taxonomy above
+	@Query(
+		value = """
+			SELECT pr.id, pr.error_message, pr.patron_hostlms_code AS borrower_system,
+				pr.local_item_hostlms_code AS lender_system
+			FROM patron_request pr
+			WHERE pr.status_code = 'ERROR'
+			  AND (:libraryCode IS NULL OR (pr.patron_hostlms_code = ANY(string_to_array(:libraryCode, ',')) AND (:agencyCodes IS NULL OR EXISTS (SELECT 1 FROM patron_identity scope_pi JOIN agency scope_a ON scope_a.id = scope_pi.resolved_agency_id WHERE scope_pi.id = pr.requesting_identity_id AND scope_a.code = ANY(string_to_array(:agencyCodes, ','))))))
+			  AND (:startDate IS NULL OR pr.date_created >= :startDate)
+			  AND (:endDate IS NULL OR pr.date_created <= :endDate)
+			ORDER BY pr.date_created DESC
+			LIMIT :maxRows
+		""",
+		nativeQuery = true
+	)
+	Flux<FailedRequestRow> findFailedRequests(
+		@Nullable String libraryCode,
+		@Nullable String agencyCodes,
+		@Nullable Instant startDate,
+		@Nullable Instant endDate,
+		int maxRows
 	);
 
 	// Per-supplier reliability: fulfilled vs failed for each supplying library.

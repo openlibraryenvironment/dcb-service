@@ -1,6 +1,7 @@
 package org.olf.dcb.security;
 
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -23,6 +24,9 @@ public class TestStaticTokenValidator<T> implements TokenValidator<T> {
 
 	private static final Logger log = LoggerFactory.getLogger(TestStaticTokenValidator.class);
   private static final Map<String, Authentication> validTokens = new ConcurrentHashMap<>();
+	public static final String TEST_ISSUER = "https://idp.test.invalid/realms/test";
+	private static final String ISSUER_CLAIM = "iss";
+	private static final String SUBJECT_CLAIM = "sub";
   
   public TestStaticTokenValidator(Environment env) {
 		if (!env.getActiveNames().contains(Environment.TEST)) {
@@ -50,14 +54,29 @@ public class TestStaticTokenValidator<T> implements TokenValidator<T> {
 	@NonNull
 	public static Authentication add(@NonNull String token, @NonNull String username, @Nullable Collection<String> roles,
 			@Nullable Map<String, Object> attributes) {
-		
+
+		// Every real token names its issuer and subject; a test that needs one without a subject says so
+		final var claims = new HashMap<String, Object>(attributes == null ? Map.of() : attributes);
+		claims.putIfAbsent(ISSUER_CLAIM, TEST_ISSUER);
+		claims.putIfAbsent(SUBJECT_CLAIM, "subject-of-" + username);
+
+		return put(token, Authentication.build(username, roles, claims));
+	}
+
+	/** A token naming its issuer but no subject, which a real identity provider never issues. */
+	@NonNull
+	public static Authentication addWithoutSubject(@NonNull String token, @NonNull String username,
+			@Nullable Collection<String> roles) {
+
+		return put(token, Authentication.build(username, roles, Map.of(ISSUER_CLAIM, TEST_ISSUER)));
+	}
+
+	private static Authentication put(String token, Authentication auth) {
 		if (validTokens.containsKey(token)) {
 			throw new IllegalStateException("Static test token [%s] already added. Either call invalidate first or use a different token value."
 				.formatted(token));
 		}
-		
-		// Add new token.
-		var auth = Authentication.build(username, roles, attributes);
+
 		validTokens.put(token, auth);
 		return auth;
 	}

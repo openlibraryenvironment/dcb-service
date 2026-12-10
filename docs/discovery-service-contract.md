@@ -244,11 +244,24 @@ ignores.) Always send `size`: without it DCB applies its server-wide maximum of 
 response is a page envelope, with the rows in `content`.
 Each carries `id`, raw `status`, `discoveryStatus`, `statusDescription`, `outcome`,
 `nextExpectedStatus`, `timeInState`, `title`, `pickupLocationCode`, `pickupLocationName`,
-`activeWorkflow`, `bibClusterId`, `dateCreated`, `dateUpdated`. `activeWorkflow` of `RET-LOCAL`
-means a same-library hold, which you will usually want to present separately from consortial
-requests.
+`activeWorkflow`, `bibClusterId`, `dateCreated`, `dateUpdated`, and `failure` (§9). `activeWorkflow`
+of `RET-LOCAL` means a same-library hold, which you will usually want to present separately from
+consortial requests.
 
 **`POST /discovery/requests/{patronRequestId}/cancel`** cancels the patron's own request.
+
+**`GET /discovery/request-changes?since=<instant>&afterId=<uuid>&size=<n>`** lists every request
+changed after `since`, oldest change first, for the discovery service's own sign-in (no patron
+assertion). Each row carries `id`, raw `status`, `discoveryStatus`, `failureCode` (on a request in
+Error, as in §9; it may be absent there too when DCB cannot classify the failure) and `dateUpdated`; nothing identifies a patron, library or title, so match the ids
+you placed. `size` defaults to 100 and is at most 200. When a page is full, `next` holds the
+`since` and `afterId` to send for the following page; on the last page it is absent. Poll it no
+more than once a minute, keeping the last cursor you were given. DCB sends no patron notices: this
+is what a discovery service that wants to send its own would read. **The route exists only when
+`dcb.discovery.request-changes.enabled` is `true`; it is off by default.** It shows every request in
+the consortium to every trusted discovery service, with nothing that identifies a patron, library or
+title. It has no index yet, so each page reads the request table in full: leave it off until a release
+adds the index on `(date_updated, id)`.
 
 **`GET /discovery/loans`** returns what the patron currently has out through DCB. Each entry
 carries `id` (the request id, which is the only handle any patron action takes), `title`,
@@ -408,6 +421,19 @@ machine gains states, and your integration should not break when it does. The
 
 `errorMessage` is not returned to a discovery service. It is raw internal exception text, which a
 patron can act on none of.
+
+A request whose raw `status` is `ERROR` also carries **`failure`**, worked out when the list is read
+(it is absent on every other request):
+
+| Field | Meaning |
+|---|---|
+| `code` | Why it failed, from a fixed set: `LIBRARY_LIMIT_REACHED` (the patron's library refused because of its own request limit), `LIBRARY_SYSTEM_UNAVAILABLE` (a library's system did not answer), `LENDER_UNABLE_TO_SUPPLY` (the lending library could not supply its copy), `NOT_AVAILABLE` (no library could supply it), `OTHER`. A new code is a contract change and is announced. |
+| `message` | Plain English for the patron, with no library system detail. Translate by `code` if you prefer your own wording. |
+| `failedAt` | When the request failed. Absent when DCB has no record of the moment. |
+| `libraryIsLooking` | `true` once library staff have reviewed the request since it failed. |
+
+DCB sends no patron notices for a failure. A discovery service that wants to tell patrons can do so
+from these fields.
 
 ## 10. Cancellation
 

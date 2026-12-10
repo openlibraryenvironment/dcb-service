@@ -9,9 +9,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.micronaut.json.tree.JsonNode;
 import services.k_int.interaction.auth.BasicAuthClient;
+import services.k_int.interaction.sierra.bibs.BibHoldCount;
 import services.k_int.interaction.sierra.bibs.BibParams;
 import services.k_int.interaction.sierra.bibs.BibParams.BibParamsBuilder;
 import services.k_int.interaction.sierra.bibs.BibPatch;
+import services.k_int.interaction.sierra.bibs.BibResult;
 import services.k_int.interaction.sierra.bibs.BibResultSet;
 import services.k_int.interaction.sierra.configuration.BranchResultSet;
 import services.k_int.interaction.sierra.configuration.PatronMetadata;
@@ -38,13 +40,14 @@ public interface SierraApiClient extends BasicAuthClient {
 
 	@SingleResult
 	Publisher<JsonNode> bibsRawResponse(@Nullable final Integer limit, @Nullable final Integer offset,
-			@Nullable final String createdDate, @Nullable final String updatedDate, @Nullable final Iterable<String> fields,
+			@Nullable final String id, @Nullable final String createdDate, @Nullable final String updatedDate, @Nullable final Iterable<String> fields,
 			@Nullable final Boolean deleted, @Nullable final String deletedDate, @Nullable final Boolean suppressed,
 			@Nullable final Iterable<String> locations);
 
 	@SingleResult
 	default Publisher<JsonNode> bibsRawResponse( BibParams params ) {
-		return bibsRawResponse(params.getLimit(), params.getOffset(), Objects.toString(params.getCreatedDate(), null),
+		return bibsRawResponse(params.getLimit(), params.getOffset(), params.getId(),
+				Objects.toString(params.getCreatedDate(), null),
 				Objects.toString(params.getUpdatedDate(), null), nullIfEmpty(params.getFields()), params.getDeleted(),
 				Objects.toString(params.getDeletedDate(), null), params.getSuppressed(), nullIfEmpty(params.getLocations()));
 	}	
@@ -98,6 +101,13 @@ public interface SierraApiClient extends BasicAuthClient {
 
 	@SingleResult
 	Publisher<SierraItem> getItem(final String itemId, @Nullable final String fields);
+
+	@SingleResult
+	Publisher<BibHoldCount> getBibHoldCount(final String bibId);
+
+	/** Empty when Sierra has no bib with this id. */
+	@SingleResult
+	Publisher<BibResult> getBib(final String bibId);
 
 	@SingleResult
 	Publisher<LinkResult> patrons(final PatronPatch patronPatch);

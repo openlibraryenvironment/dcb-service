@@ -1,10 +1,10 @@
 package org.olf.dcb.core.interaction.sierra;
 
+import org.olf.dcb.core.interaction.UnansweredCalls;
 import org.olf.dcb.rules.RulesetNames;
 import org.olf.dcb.core.interaction.VirtualPatronEmail;
 
 import static io.micronaut.core.util.StringUtils.isEmpty;
-import static io.micronaut.core.util.StringUtils.isNotEmpty;
 import static java.lang.Boolean.FALSE;
 import static java.lang.Boolean.TRUE;
 import static java.lang.Integer.parseInt;
@@ -12,16 +12,7 @@ import static java.util.Calendar.YEAR;
 import static java.util.Objects.nonNull;
 import static org.olf.dcb.core.Constants.UUIDs.NAMESPACE_DCB;
 import static org.olf.dcb.core.interaction.HostLmsClient.CanonicalItemState.AVAILABLE;
-import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_AVAILABLE;
 import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_LOANED;
-import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_MISSING;
-import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_OFFSITE;
-import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_ON_HOLDSHELF;
-import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_RECEIVED;
-import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_REQUESTED;
-import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_RETURNED;
-import static org.olf.dcb.core.interaction.HostLmsItem.ITEM_TRANSIT;
-import static org.olf.dcb.core.interaction.HostLmsItem.LIBRARY_USE_ONLY;
 import static org.olf.dcb.core.interaction.HostLmsPropertyDefinition.booleanPropertyDefinition;
 import static org.olf.dcb.core.interaction.HostLmsPropertyDefinition.integerPropertyDefinition;
 import static org.olf.dcb.core.interaction.HostLmsPropertyDefinition.stringPropertyDefinition;
@@ -34,13 +25,16 @@ import static services.k_int.interaction.sierra.QueryEntry.buildPatronQuery;
 import static services.k_int.interaction.sierra.items.SierraItem.SIERRA_ITEM_FIELDS;
 import static services.k_int.utils.MapUtils.getAsOptionalString;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.text.SimpleDateFormat;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
@@ -52,9 +46,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
 
 import org.marc4j.marc.Record;
 import org.olf.dcb.configuration.BranchRecord;
@@ -71,12 +68,14 @@ import org.olf.dcb.core.interaction.HostLmsPropertyDefinition.IntegerHostLmsProp
 import org.olf.dcb.core.interaction.shared.MissingParameterException;
 import org.olf.dcb.core.interaction.shared.NumericPatronTypeMapper;
 import org.olf.dcb.core.interaction.shared.PublisherState;
+import org.olf.dcb.core.model.Alarm;
 import org.olf.dcb.core.model.BibRecord;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.core.model.HostLms;
 import org.olf.dcb.core.model.Item;
 import org.olf.dcb.core.model.Location;
 import org.olf.dcb.core.model.ReferenceValueMapping;
+import org.olf.dcb.core.svc.AlarmsService;
 import org.olf.dcb.core.svc.ReferenceValueMappingService;
 import org.olf.dcb.dataimport.job.SourceRecordDataSource;
 import org.olf.dcb.dataimport.job.SourceRecordImportChunk;
@@ -99,6 +98,7 @@ import org.zalando.problem.Problem;
 import io.micronaut.context.annotation.Parameter;
 import io.micronaut.context.annotation.Prototype;
 import io.micronaut.core.annotation.NonNull;
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.data.r2dbc.operations.R2dbcOperations;
@@ -111,7 +111,9 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.function.TupleUtils;
 import reactor.util.function.Tuples;
+import reactor.util.retry.Retry;
 import services.k_int.interaction.sierra.*;
+import services.k_int.interaction.sierra.bibs.BibHoldCount;
 import services.k_int.interaction.sierra.bibs.BibParams;
 import services.k_int.interaction.sierra.bibs.BibParams.BibParamsBuilder;
 import services.k_int.interaction.sierra.bibs.BibPatch;
@@ -161,6 +163,63 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	private static final HostLmsPropertyDefinition PATRON_SEARCH_TAG = stringPropertyDefinition(
 		"patron-search-tag", "VarFieldTag to search for patron by", FALSE);
 
+	public static final String RENEWAL_BLOCKING_HOLDS = RenewalBlockingHolds.KEY;
+	public static final String ITEM_HOLDS = RenewalBlockingHolds.ITEM;
+	public static final String TITLE_HOLDS = RenewalBlockingHolds.TITLE;
+	public static final List<String> RENEWAL_BLOCKING_HOLDS_VALUES = RenewalBlockingHolds.VALUES;
+
+	private static final HostLmsPropertyDefinition RENEWAL_BLOCKING_HOLDS_PROPERTY = stringPropertyDefinition(
+		RENEWAL_BLOCKING_HOLDS, "Holds at this library that stop a consortial borrower renewing its copy: "
+			+ "item (the default); title, which adds every title hold to the copy's; title-unfilled, which adds only "
+			+ "the title holds this library's free copies on the shelf cannot fill; or title-per-copy, which adds only "
+			+ "the title holds beyond " + RenewalBlockingHolds.PER_COPY_KEY + " for each copy this library has", FALSE);
+
+	private static final IntegerHostLmsPropertyDefinition RENEWAL_BLOCKING_TITLE_HOLDS_PER_COPY_PROPERTY =
+		integerPropertyDefinition(RenewalBlockingHolds.PER_COPY_KEY, "With title-per-copy: how many title holds "
+			+ "each copy takes, from " + RenewalBlockingHolds.MIN_PER_COPY + " to " + RenewalBlockingHolds.MAX_PER_COPY
+			+ ", before the next one stops a renewal. Only copies whose status is in "
+			+ RenewalBlockingHolds.COPY_STATUSES_KEY + " are counted", FALSE);
+
+	// Sierra's standard codes for a copy that can fill a hold soon: available, in transit, on holdshelf
+	private static final Set<String> COPY_STATUSES_THAT_COUNT = Set.of("-", "t", "!");
+
+	// Copies beyond this on one bib are not read; that only under-counts capacity, so a renewal is blocked sooner
+	private static final int TITLE_COPIES_READ_LIMIT = 500;
+
+	private static final HostLmsPropertyDefinition COPY_STATUSES_PROPERTY = new HostLmsPropertyDefinition(
+		RenewalBlockingHolds.COPY_STATUSES_KEY, "With title-per-copy: the item status codes of the copies counted, "
+			+ "which replace the default " + COPY_STATUSES_THAT_COUNT.stream().sorted().toList(), FALSE, "List");
+
+	public static final String VIRTUAL_ITEM_ICODE2 = "virtual-item-icode2";
+
+	private static final HostLmsPropertyDefinition VIRTUAL_ITEM_ICODE2_PROPERTY = stringPropertyDefinition(
+		VIRTUAL_ITEM_ICODE2, "ICODE2 given to the virtual items DCB creates, for example a code this library "
+			+ "suppresses from its catalogue. When absent, Sierra's default applies", FALSE);
+
+	private static final HostLmsPropertyDefinition LOCATION_LOAN_POLICIES_PROPERTY = new HostLmsPropertyDefinition(
+		SierraLocationLoanPolicy.SETTING, "Loan policy for the copies at each Sierra location, as a map from location "
+			+ "code to one of " + LocationLoanPolicyMap.ALLOWED + ". An unmapped location lends under GENERAL", FALSE, "Map");
+
+	private static final HostLmsPropertyDefinition RECOGNISED_MESSAGES_PROPERTY = new HostLmsPropertyDefinition(
+		SierraRecognisedMessages.SETTING, "Wording this library's Sierra uses in place of its standard messages, as a map "
+			+ "from one of " + SierraRecognisedMessages.NAMES + " to a list of phrases. Each list adds to the built-in "
+			+ "phrase: \"too soon to renew\" and \"problem with your library record\"", FALSE, "Map");
+
+	// Written into item fixed field 71 to exceed every loan rule's renewal limit
+	private static final int DCB_RENEWAL_BLOCK = 255;
+
+	// Sierra answers a create with the new record's link before the record can be read, by an unmeasured lag.
+	// Five retries backing off from 250 ms to at most 2 s wait about 6 s in all before the step fails
+	private static final int CREATED_RECORD_READ_BACK_RETRIES = 5;
+	private static final Duration CREATED_RECORD_READ_BACK_FIRST_DELAY = Duration.ofMillis(250);
+	private static final Duration CREATED_RECORD_READ_BACK_MAX_DELAY = Duration.ofSeconds(2);
+
+	private static final Retry CREATED_RECORD_READ_BACK = Retry
+		.backoff(CREATED_RECORD_READ_BACK_RETRIES, CREATED_RECORD_READ_BACK_FIRST_DELAY)
+		.maxBackoff(CREATED_RECORD_READ_BACK_MAX_DELAY)
+		.filter(CreatedRecordNotReadableException.class::isInstance)
+		.onRetryExhaustedThrow((spec, signal) -> signal.failure());
+
 	private static final String UUID5_PREFIX = "ingest-source:sierra-lms";
 	private static final Integer FIXED_FIELD_158 = 158;
 
@@ -183,6 +242,9 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	private final RulesetCacheInvalidator cacheInvalidator;
 	private final HostLmsService hostLmsService;
 	private final ConsortiumService consortiumService;
+	private final AlarmsService alarmsService;
+	private final SierraLocationLoanPolicy locationLoanPolicy;
+	private final PatronNameMatch patronNameMatch;
 
 	public SierraLmsClient(@Parameter HostLms lms,
 		HostLmsSierraApiClientFactory clientFactory,
@@ -196,7 +258,8 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		PublisherTransformationService publisherTransformationService,
 		SierraPatronMapper sierraPatronMapper, R2dbcOperations r2dbcOperations,
 	 	ObjectMapper objectMapper, RulesetCacheInvalidator cacheInvalidator, HostLmsService hostLmsService,
-		ConsortiumService consortiumService) {
+		ConsortiumService consortiumService, AlarmsService alarmsService,
+		SierraLocationLoanPolicy locationLoanPolicy, PatronNameMatch patronNameMatch) {
 
 		this.lms = lms;
 		this.objectMapper = objectMapper;
@@ -217,6 +280,9 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		this.cacheInvalidator = cacheInvalidator;
 		this.hostLmsService = hostLmsService;
 		this.consortiumService = consortiumService;
+		this.alarmsService = alarmsService;
+		this.locationLoanPolicy = locationLoanPolicy;
+		this.patronNameMatch = patronNameMatch;
 	}
 
 	public static final int DEFAULT_GET_HOLDS_RETRY_ATTEMPTS = 25;
@@ -225,7 +291,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 	private Integer getGetHoldsRetryAttempts(Map<String, Object> clientConfig) {
 		final var retries = GET_HOLDS_RETRY_ATTEMPTS_PROPERTY.getOptionalValueFrom(clientConfig, DEFAULT_GET_HOLDS_RETRY_ATTEMPTS);
-		log.info("Get holds retry attempts set to {} retries for HostLMS {}", retries, lms.getName());
+		log.debug("Get holds retry attempts set to {} retries for HostLMS {}", retries, lms.getName());
 		return retries;
 	}
 
@@ -270,6 +336,12 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 			GET_FETCHING_HOLD_DELAY_PROPERTY,
 			VIRTUAL_PATRON_PIN,
 			VIRTUAL_PATRON_EMAIL,
+			RENEWAL_BLOCKING_HOLDS_PROPERTY,
+			RENEWAL_BLOCKING_TITLE_HOLDS_PER_COPY_PROPERTY,
+			COPY_STATUSES_PROPERTY,
+			VIRTUAL_ITEM_ICODE2_PROPERTY,
+			LOCATION_LOAN_POLICIES_PROPERTY,
+			RECOGNISED_MESSAGES_PROPERTY,
 			stringPropertyDefinition(HostLmsSierraApiClient.API_VERSION,
 				"Sierra REST API version, one of " + HostLmsSierraApiClient.API_VERSIONS, FALSE));
 	}
@@ -317,78 +389,243 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 			final BibParams apiParams = mergeApiParameters(optParams);
 	  	
 	  	final Instant now = Instant.now();
+			final Instant walkStartedAt = walkStartOf(apiParams, now);
 			return Mono.just( apiParams )
-				.flatMap( params -> Mono.from( client.bibsRawResponse(params) ))
-				.mapNotNull( itemPage -> itemPage.get("entries") )
-				.filter( entries -> {
-					if (entries.isArray()) {
-						return true;
-					}
-					
-					log.debug("[.entries] property received from sierra is not an array");
-					return false;
-				})
-				.cast( JsonArray.class )
-				.flatMap( jsonArr -> {
-					
-					try {
-						
-						boolean lastChunk = jsonArr.size() != apiParams.getLimit();
-						BibParamsBuilder paramsBuilder;
-						if (lastChunk) {
-							LocalDateTime fromLdt = now.atZone(ZoneId.of("UTC")).toLocalDateTime();
-							log.trace("Setting from date for {} to {}", lms.getName(), fromLdt);
-
-							paramsBuilder = BibParams.builder()
-								.updatedDate(DateTimeRange.builder()
-										.fromDate(fromLdt)
-										.build());
-						} else {
-							int previous_offset = apiParams.getOffset() != null ? apiParams.getOffset().intValue() : 0;
-							paramsBuilder = apiParams.toBuilder().offset( previous_offset + jsonArr.size());
-						}
-
-						
-						// We return the current data with the Checkpoint that will return the next chunk.
-						final JsonNode newCheckpoint = objectMapper.writeValueToTree(paramsBuilder.build());
-						
-						final var builder = SourceRecordImportChunk.builder()
-								.lastChunk( lastChunk )
-								.checkpoint( newCheckpoint );
-						
-						jsonArr.values().forEach(rawJson -> {
-							
-							try {
-								builder.dataEntry( SourceRecord.builder()
-				  				.hostLmsId( lms.getId() )
-				  				.lastFetched( now )
-				  				.remoteId( rawJson.get("id").coerceStringValue() )
-				  				.sourceRecordData( rawJson )
-				  				.build());
-			  			} catch (Throwable t) {  				
-			  				if (log.isDebugEnabled()) {
-			    				log.error( "Error creating SourceRecord from JSON '{}' \ncause: {}", rawJson, t);
-			  				} else {
-			  					log.error( "Error creating SourceRecord from JSON", t );
-			  				}
-			  			}
-						});
-						
-						return Mono.just( builder.build() );
-						
-					} catch (Exception e) {
-						return Mono.error( e );
-					}
-				});
+				.flatMap( params -> asOneCall(client.bibsRawResponse(pageRequest(params))))
+				.map( page -> Optional.ofNullable( page.get("entries") ))
+				// The client reads Sierra's 107 past the last bib as empty: the end of the walk
+				.defaultIfEmpty( Optional.of( JsonNode.createArrayNode(List.of()) ))
+				.flatMap( entries -> entries
+					.filter( JsonNode::isArray )
+					.map( jsonArr -> pageChunk(apiParams, (JsonArray) jsonArr, now, walkStartedAt) )
+					.orElseGet( () -> unreadablePageChunk(apiParams, walkStartedAt) ));
 		} catch (Exception e) {
 			return Mono.error( e );
 		}
   	
   }
 	
+	private Mono<SourceRecordImportChunk> pageChunk(BibParams apiParams, JsonArray jsonArr,
+		Instant now, Instant walkStartedAt) {
+
+		final boolean lastChunk = jsonArr.size() != apiParams.getLimit();
+		final BibParams nextParams;
+		boolean firstPageRepeated = false;
+
+		if (lastChunk) {
+			LocalDateTime fromLdt = walkStartedAt.minus(HARVEST_OVERLAP).atZone(ZoneOffset.UTC).toLocalDateTime();
+			log.trace("Setting from date for {} to {}", lms.getName(), fromLdt);
+
+			nextParams = BibParams.builder()
+				.updatedDate(DateTimeRange.builder()
+					.fromDate(fromLdt)
+					.build())
+				.build();
+		} else {
+			final OptionalLong highestId = highestIdOn(jsonArr);
+			final boolean walkingByOffset = Boolean.TRUE.equals(apiParams.getIdRangeIgnored());
+			// A Sierra that ignores the id range answers the first page to every id range: the rest of
+			// this walk pages by offset, or it would ask for the id range again after each offset page
+			firstPageRepeated = !walkingByOffset && apiParams.getLastId() != null && highestId.isPresent()
+				&& highestId.getAsLong() <= apiParams.getLastId();
+
+			nextParams = (walkingByOffset
+					? apiParams.toBuilder().lastId(null).offset(offsetOf(apiParams) + apiParams.getLimit())
+					: firstPageRepeated
+						? apiParams.toBuilder().lastId(null).offset(apiParams.getLimit()).idRangeIgnored(true)
+						: highestId.isPresent()
+							? apiParams.toBuilder().offset(null).lastId(highestId.getAsLong())
+							: pastPage(apiParams))
+				.walkStartedAt(walkStartedAt)
+				.unreadablePageAttempts(null)
+				.build();
+		}
+
+		final var builder = SourceRecordImportChunk.builder()
+			.lastChunk(lastChunk)
+			.checkpoint(checkpointFrom(nextParams));
+
+		int withoutId = 0;
+
+		for (final JsonNode rawJson : jsonArr.values()) {
+			final JsonNode id = rawJson.get("id");
+
+			if (id == null || !(id.isString() || id.isNumber()) || StringUtils.isEmpty(id.coerceStringValue())) {
+				withoutId++;
+				continue;
+			}
+
+			builder.dataEntry(SourceRecord.builder()
+				.hostLmsId(lms.getId())
+				.lastFetched(now)
+				.remoteId(id.coerceStringValue())
+				.sourceRecordData(rawJson)
+				.build());
+		}
+
+		final Mono<Void> rangeAlarm = firstPageRepeated
+			? raiseHarvestAlarm("SIERRA_HARVEST_ID_RANGE_IGNORED", "walks", windowOf(apiParams))
+			: Mono.empty();
+
+		if (withoutId == 0) {
+			return rangeAlarm.thenReturn(builder.build());
+		}
+
+		// The walk moves past these, so they are not harvested until Sierra changes them again
+		log.error("SIERRA_HARVEST_UNSTAGED :: Host: {} {} of {} bibs {} had no id and were not harvested",
+			lms.getCode(), withoutId, jsonArr.size(), positionOf(apiParams));
+
+		return rangeAlarm.then(raiseHarvestAlarm("SIERRA_HARVEST_UNSTAGED", "bibsWithoutId",
+				"%d %s of %s".formatted(withoutId, positionOf(apiParams), windowOf(apiParams))))
+			.thenReturn(builder.build());
+	}
+
+	// Asked for again on the next runs, then skipped, so one bad page cannot hold the walk for ever
+	private static final int UNREADABLE_PAGE_ATTEMPTS = 3;
+
+	private Mono<SourceRecordImportChunk> unreadablePageChunk(BibParams apiParams, Instant walkStartedAt) {
+		final String position = positionOf(apiParams);
+		final int attempts = Objects.requireNonNullElse(apiParams.getUnreadablePageAttempts(), 0) + 1;
+
+		if (attempts < UNREADABLE_PAGE_ATTEMPTS) {
+			log.warn("SIERRA_HARVEST_UNREADABLE_PAGE :: Host: {} bibs page {} had no [entries] array, attempt {} of {}",
+				lms.getCode(), position, attempts, UNREADABLE_PAGE_ATTEMPTS);
+
+			// Ends this run with a checkpoint, so the count survives until the next run asks again
+			return Mono.just(SourceRecordImportChunk.builder()
+				.lastChunk(true)
+				.checkpoint(checkpointFrom(apiParams.toBuilder()
+					.walkStartedAt(walkStartedAt)
+					.unreadablePageAttempts(attempts)
+					.build()))
+				.build());
+		}
+
+		log.error("SIERRA_HARVEST_PAGE_SKIPPED :: Host: {} bibs page {} had no [entries] array {} times, skipping {} bibs",
+			lms.getCode(), position, attempts, apiParams.getLimit());
+
+		final var skipped = SourceRecordImportChunk.builder()
+			.lastChunk(false)
+			.checkpoint(checkpointFrom(pastPage(apiParams)
+				.walkStartedAt(walkStartedAt)
+				.unreadablePageAttempts(null)
+				.build()))
+			.build();
+
+		return raiseHarvestAlarm("SIERRA_HARVEST_PAGE_SKIPPED", "skippedPages",
+				"%d bibs %s of %s".formatted(apiParams.getLimit(), position, windowOf(apiParams)))
+			.thenReturn(skipped);
+	}
+
+	private JsonNode checkpointFrom(BibParams params) {
+		try {
+			return objectMapper.writeValueToTree(params);
+		}
+		catch (IOException e) {
+			throw new UncheckedIOException("Could not write the Sierra harvest checkpoint for " + lms.getCode(), e);
+		}
+	}
+
+	private static int offsetOf(BibParams params) {
+		return Objects.requireNonNullElse(params.getOffset(), 0);
+	}
+
+	// Measured on a production Sierra: id=[n,] returns bibs from id n upwards in id order, though the
+	// v6 spec documents id as a list only. An offset checkpoint from before keyset paging is read once.
+	private static BibParams pageRequest(BibParams params) {
+		if (params.getLastId() == null) {
+			return params;
+		}
+
+		return params.toBuilder()
+			.offset(null)
+			.id("[%d,]".formatted(params.getLastId() + 1))
+			.build();
+	}
+
+	// Ids are unique integers, so the page after lastId holds every bib up to lastId + limit: moving
+	// there never passes a bib that was not on the page
+	private static BibParams.BibParamsBuilder pastPage(BibParams params) {
+		return params.getLastId() != null
+			? params.toBuilder().lastId(params.getLastId() + params.getLimit())
+			: params.toBuilder().offset(offsetOf(params) + params.getLimit());
+	}
+
+	private static OptionalLong highestIdOn(JsonArray page) {
+		OptionalLong highest = OptionalLong.empty();
+
+		for (final JsonNode entry : page.values()) {
+			final JsonNode id = entry.get("id");
+
+			if (id == null || !(id.isString() || id.isNumber())) {
+				continue;
+			}
+
+			try {
+				final long value = Long.parseLong(id.coerceStringValue());
+
+				if (highest.isEmpty() || value > highest.getAsLong()) {
+					highest = OptionalLong.of(value);
+				}
+			}
+			catch (NumberFormatException notANumber) {
+				// Not a Sierra record number, so it cannot place the walk
+			}
+		}
+
+		return highest;
+	}
+
+	private static String positionOf(BibParams params) {
+		return params.getLastId() != null
+			? "after id %d".formatted(params.getLastId())
+			: "at offset %d".formatted(offsetOf(params));
+	}
+
+	private static String windowOf(BibParams params) {
+		return params.getUpdatedDate() == null ? "the full harvest" : "updatedDate " + params.getUpdatedDate();
+	}
+
+	// One alarm per Host LMS and condition; AlarmsService caps the values it accumulates
+	private Mono<Void> raiseHarvestAlarm(String condition, String detailKey, String value) {
+		final var alarmCode = "ILS." + lms.getCode() + "." + condition;
+
+		return alarmsService.raiseAccumulating(Alarm.builder()
+					.id(UUIDUtils.generateAlarmId(alarmCode))
+					.code(alarmCode)
+					.expires(Instant.now().plus(Duration.ofDays(5)))
+					.build(),
+				detailKey, value)
+			.onErrorResume(error -> {
+				log.warn("Unable to raise {}", alarmCode, error);
+				return Mono.empty();
+			});
+	}
+
+	// A bib edited behind the cursor during a walk is only fetched again if the next window opens
+	// before the walk began. The overlap covers clock skew between DCB and Sierra; replays upsert.
+	private static final Duration HARVEST_OVERLAP = Duration.ofMinutes(10);
+
+	// A checkpoint written before walkStartedAt existed may be part way through a delta walk. That
+	// walk cannot have begun before its own window opened, so the window's start is a safe answer.
+	private static Instant walkStartOf(BibParams params, Instant now) {
+		if (params.getWalkStartedAt() != null) {
+			return params.getWalkStartedAt();
+		}
+
+		final boolean firstPage = params.getLastId() == null
+			&& (params.getOffset() == null || params.getOffset() == 0);
+
+		if (firstPage || params.getUpdatedDate() == null) {
+			return now;
+		}
+
+		return params.getUpdatedDate().getFromDate().toInstant(ZoneOffset.UTC);
+	}
+
 	private Mono<BibResultSet> fetchPage(Instant since, int offset, int limit) {
 		log.trace("Creating subscribable batch;  since={} offset={} limit={}", since, offset, limit);
-		return Mono.from(client.bibs(params -> {
+		return asOneCall(client.bibs(params -> {
 			params
 				.offset(offset)
 				.limit(limit)
@@ -587,7 +824,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	private Mono<Optional<ObjectRuleset>> _lmsItemSuppressionRuleset = null;
 	private synchronized Mono<Optional<ObjectRuleset>> getLmsItemSuppressionRuleset() {
 		
-		if (_lmsBibSuppressionRuleset == null) {
+		if (_lmsItemSuppressionRuleset == null) {
 			
 			_lmsItemSuppressionRuleset = refetchLms()
 				.mapNotNull( lms -> RulesetNames.named(lms.getItemSuppressionRulesetName()) )
@@ -619,6 +856,8 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	}
 	
 	private Mono<Boolean> derriveBibSuppressedFlag( BibResult resource ) {
+
+		if (TRUE.equals(resource.suppressed())) return Mono.just(TRUE);
 
 		List<String> decisionLog = new ArrayList<String>();
 		
@@ -708,20 +947,18 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 							.location(cic.getLocationCode())
 							.barcodes(List.of(cic.getBarcode()))
 							.owningLocations(List.of(cic.getLocationCode()))
+							.itemCode2(VIRTUAL_ITEM_ICODE2_PROPERTY.getOptionalValueFrom(getConfig(), null))
 							.fixedFields(fixedFields).build()));
 			})
 			.doOnSuccess(result -> log.debug("the result of createItem({})", result))
 			.map(result -> deRestify(result.getLink()))
-			// .map(result -> deRestify(result.getLink())).map(localId -> HostLmsItem.builder().localId(localId).build())
-			// Try to read back the created item until we succeed or reach max retries - Sierra returns an ID but the ID is not ready for consumption
-			// immediately.
-      .flatMap(itemId -> Mono.defer(() -> getItem(HostLmsItem.builder().localId(itemId).build())).retry(getHoldsRetryAttempts))
+			.flatMap(itemId -> readBackCreated("item", itemId, () -> readItem(itemId)))
 			.switchIfEmpty(Mono.error(new RuntimeException("Unable to map canonical item type " + cic.getCanonicalItemType() + " for " + lms.getCode() + " context")));
 	}
 
 	@Override
 	public Mono<String> checkInItem(CheckInItemCommand checkInItemCommand){
-		log.info("Check in item({})", checkInItemCommand);
+		log.debug("checkInItem at {} for item {}", getHostLmsCode(), checkInItemCommand.getItemId());
 		return Mono.from(client.itemCheckIn(checkInItemCommand.getItemBarcode())).thenReturn("OK").defaultIfEmpty("ERROR");
 	}
 
@@ -761,9 +998,18 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		return Mono.just("UNKNOWN");
 	}
 
+	private Mono<SierraLocationLoanPolicy.ForHostLms> _locationLoanPolicies = null;
+	private synchronized Mono<SierraLocationLoanPolicy.ForHostLms> getLocationLoanPolicies() {
+		if (_locationLoanPolicies == null) {
+			_locationLoanPolicies = locationLoanPolicy.forHostLms(lms).cache();
+		}
+		return _locationLoanPolicies;
+	}
+
 	private Mono<Item> mapItemWithRuleset( SierraItem item, String localBibId ) {
-		return getLmsItemSuppressionRuleset()
-			.flatMap( resultSet -> itemMapper.mapResultToItem(item, lms.getCode(), localBibId, resultSet));
+		return Mono.zip(getLmsItemSuppressionRuleset(), getLocationLoanPolicies())
+			.flatMap( rules -> itemMapper.mapResultToItem(item, lms.getCode(), localBibId,
+				rules.getT1(), rules.getT2()));
 	}
 	
 	public Mono<List<Item>> getItems(BibRecord bib) {
@@ -771,7 +1017,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 		final var localBibId = bib.getSourceRecordId();
 
-		return Mono.from(client.items(params -> params
+		return asOneCall(client.items(params -> params
 				.deleted(false)
 				.bibIds(List.of(localBibId))
 				.fields(List.of("id", "updatedDate", "createdDate", "deletedDate", "suppressed", "bibIds", "location",
@@ -856,14 +1102,12 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	private Mono<Patron> validatePatronByIDAndName(String principal, String name, String principalField) {
 		log.debug("validatePatronByIDAndName({})", principalField);
 
-		// Use used to required at least 4 characters for a user auth
-		// if ((name == null) || (name.length() < 4)) return Mono.empty();
+		if (!PatronNameMatch.hasEnoughLetters(name)) {
+			return Mono.empty();
+		}
 
-		// If the provided name is present in any of the names coming back from the
-		// client
 		return patronFind(principalField, principal)
-			.filter(patron -> patron.getLocalNames().stream()
-				.anyMatch(s -> s.toLowerCase().trim().startsWith(name.toLowerCase().trim())));
+			.filter(patron -> patronNameMatch.accepts(name, patron.getLocalNames(), patron.getLocalNames()));
 	}
 
 	@Override
@@ -926,12 +1170,12 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 				return localPatronId;
 			})
 			.flatMap(this::getPatronByLocalId)
-			.flatMap(this::checkAndUpdateExpiryIfNeeded);
+			.flatMap(this::keepVirtualPatronUsable);
 	}
 
 	@Override
 	public Mono<String> createPatron(Patron patron) {
-		log.debug("postPatron({})", patron);
+		log.debug("createPatron at {}", getHostLmsCode());
 
 		if (patron.getExpiryDate() == null) {
 			// No patron expiry - default to 10 years hence
@@ -1004,7 +1248,33 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 				log.debug("NullPointerException occurred when creating Bib: {}", error.getMessage());
 				return Mono.error(new RuntimeException("Error occurred when creating Bib"));
 			})
-			.switchIfEmpty(Mono.error(new RuntimeException("Failed to create bib record at " + lms.getCode())));
+			.switchIfEmpty(Mono.error(new RuntimeException("Failed to create bib record at " + lms.getCode())))
+			.flatMap(this::confirmCreatedBib);
+	}
+
+	private Mono<String> confirmCreatedBib(String bibId) {
+		if (!isRecordId(bibId)) {
+			return Mono.error(new IllegalStateException("Sierra at %s answered a bib create with \"%s\", which is not a bib id"
+				.formatted(getHostLmsCode(), bibId)));
+		}
+
+		return readBackCreated("bib", bibId, () -> Mono.from(client.getBib(bibId)))
+			.thenReturn(bibId)
+			// A key that may create a bib but not read one (Bibs_Read) cannot confirm it: carry on, as before the read-back
+			.onErrorResume(error -> !(error instanceof CreatedRecordNotReadableException), unconfirmed -> {
+				log.warn("Could not read back virtual bib {} at {}; using it unconfirmed", bibId, getHostLmsCode(), unconfirmed);
+
+				return Mono.just(bibId);
+			});
+	}
+
+	// The virtual item is created with Integer.parseInt of this id
+	private static boolean isRecordId(String id) {
+		try {
+			return Integer.parseInt(id) > 0;
+		} catch (NumberFormatException notAnId) {
+			return false;
+		}
 	}
 
 	@Override
@@ -1049,7 +1319,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 	@Override
 	public Mono<LocalRequest> placeHoldRequestAtPickupAgency(PlaceHoldRequestParameters parameters) {
-		log.debug("placeHoldRequestAtPickupAgency({})", parameters);
+		log.debug("placeHoldRequestAtPickupAgency for patron request {}", parameters.getPatronRequestId());
 
 		final var pickupLocationCode = getValueOrNull(parameters,
 			PlaceHoldRequestParameters::getPickupLocation,
@@ -1065,7 +1335,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 	@Override
 	public Mono<LocalRequest> placeHoldRequestAtLocalAgency(PlaceHoldRequestParameters parameters) {
-		log.debug("placeHoldRequestAtLocalAgency({})", parameters);
+		log.debug("placeHoldRequestAtLocalAgency for patron request {}", parameters.getPatronRequestId());
 
 		return placeHoldRequestAtBorrowingAgency(parameters);
 	}
@@ -1095,7 +1365,8 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 	private Mono<LocalRequest> placeHoldRequest(
 		PlaceHoldRequestParameters parameters, String pickupLocation, String role) {
-		log.debug("placeHoldRequest({},{},{})", role, pickupLocation, parameters);
+		log.debug("placeHoldRequest({},{}) for patron request {}", role, pickupLocation,
+			parameters.getPatronRequestId());
 
 		final String recordNumber;
 		final String recordType;
@@ -1133,18 +1404,29 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 		// getPatronHoldRequestId completing... Either
 		// we need retries or a delay.
-		return Mono.just(patronHoldPost)
+		final Mono<LocalRequest> placeThenFind = Mono.just(patronHoldPost)
 			// Ian: NOTE... SIERRA needs time between placeHoldRequest and
 			// Allow a grace period for Sierra
 			.delayElement( Duration.ofSeconds(getPlaceHoldDelay(getConfig())) )
 			.flatMap(holdPost -> Mono.from(client.placeHoldRequest(parameters.getLocalPatronId(), holdPost)))
 			.then(Mono.defer(() -> getPatronHoldRequestId(parameters.getLocalPatronId(),
-					recordNumber, parameters.getNote(), parameters.getPatronRequestId()))
-				.doOnSuccess(resp -> log.info("Full log resp of getting hold after placing in {}: {}", getHostLmsCode(), resp))
+					recordType, recordNumber, parameters.getPatronRequestId()))
+				.doOnSuccess(resp -> log.info("Found hold {} after placing in {}",
+					getValueOrNull(resp, LocalRequest::getLocalId), getHostLmsCode()))
 				.doOnError(e -> log.error("Full log resp of getting hold after placing in {}", getHostLmsCode(), e))
 				.doOnError(e -> log.debug("Retry attempt: " + retryCount.incrementAndGet()))
 				.retry(getHoldsRetryAttempts))
-			.doOnSuccess(__ -> log.info("Successfully got hold after {} attempts", retryCount.get()))
+			.doOnSuccess(__ -> log.info("Successfully got hold after {} attempts", retryCount.get()));
+
+		final Mono<LocalRequest> lookForIt = Mono.defer(() -> holdAlreadyPlacedFor(parameters.getLocalPatronId(),
+			parameters.getPatronRequestId(), recordType, recordNumber));
+
+		// Sierra lists a hold some seconds after accepting it, so the look after no answer first waits the read-back's delay
+		final Mono<LocalRequest> lookAfterNoAnswer = Mono.delay(Duration.ofSeconds(getFetchingHoldDelay(getConfig())))
+			.then(lookForIt);
+
+		return lookForIt
+			.switchIfEmpty(Mono.defer(() -> HoldPlacementLookup.lookAfterUnknownOutcome(placeThenFind, lookAfterNoAnswer, getHostLmsCode())))
 			// If we were lucky enough to get back an Item ID, go fetch the barcode, otherwise this is just a bib or volume request
 			.flatMap(localRequest -> addBarcodeIfItemIdPresent(localRequest) )
 			.doOnError(e -> log.error("Full log resp of getting hold after placing in {}", getHostLmsCode(), e))
@@ -1157,7 +1439,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	@Override
 	public Mono<HostLmsRenewal> renew(HostLmsRenewal hostLmsRenewal) {
 
-		log.debug("renew({})", hostLmsRenewal);
+		log.debug("renew item {} for patron {}", hostLmsRenewal.getLocalItemId(), hostLmsRenewal.getLocalPatronId());
 
 		final var patronId = hostLmsRenewal.getLocalPatronId();
 		final var itemId = hostLmsRenewal.getLocalItemId();
@@ -1165,6 +1447,8 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		return Mono.from(client.getItemCheckouts(itemId))
 			.map(checkoutResultSet -> chooseCheckout(checkoutResultSet, patronId))
 			.flatMap(checkoutID -> Mono.from(client.renewal(checkoutID)))
+			.onErrorResume(SierraRenewalRefusedProblem.class,
+				refusal -> alarmUnrecognisedRefusal(refusal).then(Mono.error(refusal)))
 			.doOnSuccess(resp -> log.info("Renewal successful in {}", getHostLmsCode()))
 			.map(resp -> {
 				final var respItemId = deRestify(resp.getItem());
@@ -1177,9 +1461,25 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 					.localItemId(respItemId)
 					.localItemBarcode(itemBarcode)
 					.localPatronBarcode(hostLmsRenewal.getLocalPatronBarcode())
+					.dueDate(DueDates.parse(resp.getDueDate()))
 					.build();
 			})
 			.doOnError(e -> log.error("Renewal failed in {}", getHostLmsCode(), e));
+	}
+
+	// Wording no rule recognises still refuses; the alarm is how a library's reworded message is noticed.
+	// Digits are masked: a library's message can carry a count or an amount
+	private Mono<Void> alarmUnrecognisedRefusal(SierraRenewalRefusedProblem refusal) {
+		final var wording = refusal.getUnrecognisedWording();
+
+		if (wording == null) {
+			return Mono.empty();
+		}
+
+		final var masked = wording.strip().replaceAll("\\d", "#");
+
+		return raiseHarvestAlarm("SIERRA_RENEWAL_REFUSAL_UNRECOGNISED", "descriptions",
+			masked.substring(0, Math.min(masked.length(), SierraRecognisedMessages.MAX_PHRASE_LENGTH)));
 	}
 
 	private String chooseCheckout(CheckoutResultSet checkoutResultSet, String patronId) {
@@ -1194,7 +1494,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 		final var entries =  checkoutResultSet.getEntries();
 
-		log.debug("chooseCheckout( entries:{})", entries);
+		log.debug("chooseCheckout from {} entries", entries.size());
 
 		final var matchingEntries = entries.stream()
 			.filter(entry -> entry.getPatron() != null)
@@ -1210,7 +1510,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 			throw Problem.builder()
 				.withTitle("Checkout ID not found for renewal")
 				.withDetail(getDetail(entries, matchingEntries))
-				.with("entries", entries)
+				.with("checkoutIds", entries.stream().map(CheckoutEntry::getId).toList())
 				.build();
 		}
 	}
@@ -1227,7 +1527,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 	@Override
 	public Mono<LocalRequest> updateHoldRequest(LocalRequest localRequest) {
-		log.info("updatePatronRequest({})", localRequest);
+		log.info("updateHoldRequest {}", localRequest.getLocalId());
 
 		final var itemId = localRequest.getRequestedItemId();
 		final var barcode = localRequest.getRequestedItemBarcode();
@@ -1260,7 +1560,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 				.rawLocalStatus(hostLmsRequest.getRawStatus())
 				.requestedItemId(hostLmsRequest.getRequestedItemId())
 				.build())
-			.doOnSuccess(returnValue -> log.info("Successfully updated patron request, returning {}.", localRequest));
+			.doOnSuccess(returnValue -> log.info("Successfully updated hold request {}", localRequest.getLocalId()));
 	}
 
 	private Mono<LocalRequest> addBarcodeIfItemIdPresent(LocalRequest localRequest) {
@@ -1278,16 +1578,56 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		}
 	}
 
+	/**
+	 * A placement whose hold Sierra accepted but whose read-back failed leaves that hold in Sierra
+	 * with no record of it in DCB. Placing again would add a second hold for the same request, so
+	 * a hold whose note carries this request's id, on the record being requested, is used instead.
+	 * An item hold an earlier supplier on this Sierra left (the same virtual patron, the same note)
+	 * is on another item and is not reused.
+	 * <p>
+	 * When the holds cannot be read the placement fails, rather than risk a second hold: the
+	 * read-back after placing is the same read, and would likely miss the hold just posted. More
+	 * than one such hold on the record is an error too, as it was: they are duplicates already.
+	 */
+	private Mono<LocalRequest> holdAlreadyPlacedFor(String localPatronId, String patronRequestId,
+		String recordType, String recordNumber) {
+
+		return Mono.from(client.patronHolds(localPatronId))
+			.flatMapIterable(holds -> Objects.requireNonNullElse(holds.entries(), List.<SierraPatronHold>of()))
+			.filter(hold -> shouldIncludeHold(hold, patronRequestId)
+				&& isOnRequestedRecord(hold, recordType, recordNumber))
+			.collectList()
+			.filter(holds -> !holds.isEmpty())
+			.map(holds -> chooseHold(localPatronId, patronRequestId, holds))
+			.doOnNext(hold -> log.info("Hold {} for patron request {} is already in {}; not placing another",
+				hold.getLocalId(), patronRequestId, getHostLmsCode()));
+	}
+
+	/**
+	 * Whether a hold could be the one a placement asked for. For an item request, an item hold on a
+	 * different item never is: on one Sierra, lenders share the virtual patron and the note, so it is
+	 * an earlier lender's hold, and taking it would track the wrong copy. A hold that names no item
+	 * (a bib hold Sierra has yet to confirm onto one) is not evidence of another copy and is kept,
+	 * as before. A title request is not compared: it becomes an item hold once Sierra picks a copy,
+	 * and an item hold does not name its bib, so it matches on the note alone, as before.
+	 */
+	private static boolean isOnRequestedRecord(SierraPatronHold hold, String recordType, String recordNumber) {
+		if (!"i".equals(recordType) || !"i".equals(hold.recordType()) || hold.record() == null) {
+			return true;
+		}
+
+		return Objects.equals(recordNumber, deRestify(hold.record()));
+	}
+
 	private boolean shouldIncludeHold(SierraPatronHold hold, String patronRequestId) {
-		log.debug("checking hold for, patronRequestId {}, hold {} ", patronRequestId, hold);
+		log.debug("checking hold {} for patron request {}", getValueOrNull(hold, SierraPatronHold::id), patronRequestId);
 		return (hold != null) && (hold.note() != null) && (hold.note().contains(patronRequestId));
 	}
 
 	private Mono<LocalRequest> getPatronHoldRequestId(String patronLocalId,
-		String localItemId, String note, String patronRequestId) {
+		String recordType, String recordNumber, String patronRequestId) {
 
-		log.debug("getPatronHoldRequestId({}, {}, {}, {})", patronLocalId,
-			localItemId, note, patronRequestId);
+		log.debug("getPatronHoldRequestId({}, {} {}, {})", patronLocalId, recordType, recordNumber, patronRequestId);
 
 		return Mono.just(patronLocalId)
 			// Ian: TEMPORARY WORKAROUND - Wait for sierra to process the hold and make it
@@ -1295,11 +1635,13 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 			.delayElement( Duration.ofSeconds(getFetchingHoldDelay(getConfig())) )
 			.flatMap(id -> Mono.from(client.patronHolds(id)))
 			.map(SierraPatronHoldResultSet::entries)
-			.doOnNext(entries -> log.debug("Hold entries: {}", entries))
+			.doOnNext(entries -> log.debug("{} holds for patron {}", entries.size(), patronLocalId))
 			.flatMapMany(Flux::fromIterable)
-			.filter(hold -> shouldIncludeHold(hold, patronRequestId))
+			// A hold an earlier supplier on this Sierra left for the same request is on another record
+			.filter(hold -> shouldIncludeHold(hold, patronRequestId)
+				&& isOnRequestedRecord(hold, recordType, recordNumber))
 			.collectList()
-			.map(filteredHolds -> chooseHold(patronLocalId, note, filteredHolds))
+			.map(filteredHolds -> chooseHold(patronLocalId, patronRequestId, filteredHolds))
 			// We should retrieve the item record for the selected hold and store the barcode here
 			.onErrorResume(NullPointerException.class, error -> {
 				log.debug("NullPointerException occurred when getting Hold: {}", error.getMessage());
@@ -1309,7 +1651,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 	// Informed by
 	// https://techdocs.iii.com/sierraapi/Content/zObjects/holdObjectDescription.htm
-	private String mapSierraHoldStatusToDCBHoldStatus(String code, String itemId) {
+	private String mapSierraHoldStatusToDCBHoldStatus(String code, String itemId, boolean frozen) {
 
 		if (isEmpty(code)) {
 			throw new RuntimeException("Hold from Host LMS \"%s\" has no status code"
@@ -1317,7 +1659,8 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		}
 
 		return switch (code) {
-			case "0" -> ( itemId != null ? HostLmsRequest.HOLD_CONFIRMED : HostLmsRequest.HOLD_PLACED );
+			// Sierra will not fill a frozen hold until it is thawed, so its item is not confirmed
+			case "0" -> ( itemId != null && !frozen ? HostLmsRequest.HOLD_CONFIRMED : HostLmsRequest.HOLD_PLACED );
 			case "b" -> HostLmsRequest.HOLD_READY; // Bib ready for pickup
 			case "j" -> HostLmsRequest.HOLD_READY; // volume ready for pickup
 			case "i" -> HostLmsRequest.HOLD_READY; // Item ready for pickup
@@ -1327,39 +1670,10 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		};
 	}
 
-	// Informed by
-	// https://techdocs.iii.com/sierraapi/Content/zObjects/holdObjectDescription.htm
-	private String mapSierraItemStatusToDCBItemStatus(Status status) {
-		final var statusCode = getValue(status, Status::getCode, null);
-		final var dueDate = getValue(status, Status::getDuedate, null);
+	private LocalRequest chooseHold(String localPatronId, String patronRequestId,
+		List<SierraPatronHold> filteredHolds) {
 
-		if (statusCode == null) {
-			return null;
-		}
-
-		return switch (statusCode) {
-			case "-" -> {
-				if (isNotEmpty(dueDate)) {
-					log.info("Item has a due date, setting item status to LOANED");
-					yield ITEM_LOANED;
-				} else {
-					yield ITEM_AVAILABLE;
-				}
-			}
-			case "t" -> ITEM_TRANSIT; // IN Transit
-			case "@" -> ITEM_OFFSITE;
-			case "#" -> ITEM_RECEIVED;
-			case "!" -> ITEM_ON_HOLDSHELF;
-			case "o" -> LIBRARY_USE_ONLY;
-			case "%" -> ITEM_RETURNED;
-			case "m" -> ITEM_MISSING;
-			case "&" -> ITEM_REQUESTED;
-			default -> statusCode;
-		};
-	}
-
-	private LocalRequest chooseHold(String localPatronId, String note, List<SierraPatronHold> filteredHolds) {
-		log.debug("chooseHold({},{})", note, filteredHolds);
+		log.debug("chooseHold for patron request {} from {} holds", patronRequestId, filteredHolds.size());
 
 		if (filteredHolds.size() == 1) {
 
@@ -1373,7 +1687,8 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 				log.info("Found item ID returned by hold.... get the details and set requested item ID to {}", sph.record());
 				requestedItemId = deRestify(sph.record());
 			}
-			final var localStatus = mapSierraHoldStatusToDCBHoldStatus(sph.status().code(), requestedItemId);
+			final var localStatus = mapSierraHoldStatusToDCBHoldStatus(sph.status().code(), requestedItemId,
+				isFrozen(sph));
 
 			// 
 			// It's not an error if the hold returns a bib record - that just means that this hold has not yet confirmed
@@ -1392,19 +1707,28 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 			return LocalRequest.builder()
 				.localId(extractedId)
 				.localStatus(localStatus)
-				.rawLocalStatus(sph.status().toString())
+				.rawLocalStatus(rawHoldStatus(sph))
 				.requestedItemId(requestedItemId)
 				.build();
 
 		} else if (filteredHolds.size() > 1) {
-			throw new RuntimeException("Multiple hold requests found for the given note: " + note);
+			throw new RuntimeException("Multiple hold requests found for patron request " + patronRequestId);
 		} else {
 			throw Problem.builder()
 				.withTitle("No holds to process for local patron id: " + localPatronId)
-				.withDetail("Match attempted : note %s".formatted(note))
+				.withDetail("Match attempted for patron request %s".formatted(patronRequestId))
 				.with("filteredHolds", filteredHolds)
 				.build();
 		}
+	}
+
+	// Sierra's v6 spec types frozen as a boolean; this model reads it as text
+	private static boolean isFrozen(SierraPatronHold hold) {
+		return Boolean.parseBoolean(hold.frozen());
+	}
+
+	private static String rawHoldStatus(SierraPatronHold hold) {
+		return isFrozen(hold) ? hold.status() + " frozen" : String.valueOf(hold.status());
 	}
 
 	private static int convertToInteger(String integer, String parameterDescription) {
@@ -1502,19 +1826,19 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		final var fields = List.of("name", "address", "emailSource", "emailReplyTo",
 			"latitude", "longitude", "locations");
 
-		return Flux.from(client.branches(100, 0, fields))
+		return Flux.from(asOneCall(client.branches(100, 0, fields)))
 			.flatMap(results -> Flux.fromIterable(results.entries()))
 			.map(this::mapSierraBranchToBranchConfigurationRecord);
 	}
 
 	private Publisher<ConfigurationRecord> getPickupLocations() {
-		return Flux.from(client.pickupLocations())
+		return Flux.from(asOneCall(client.pickupLocations()))
 			.flatMap(Flux::fromIterable)
 			.map(this::mapSierraPickupLocationToPickupLocationRecord);
 	}
 
 	private Publisher<ConfigurationRecord> getPatronMetadata() {
-		return Flux.from(client.patronMetadata())
+		return Flux.from(asOneCall(client.patronMetadata()))
 			.flatMap(Flux::fromIterable)
 			.flatMap(result -> Flux.fromIterable(result.values())
 				.flatMap(item -> Mono.just(Tuples.of(item, result.field()))))
@@ -1553,12 +1877,25 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 				emptyWhenUnreadable(MappingVocabulary.LOCATION),
 				emptyWhenUnreadable(MappingVocabulary.PATRON_TYPE))
 			.map(answers -> new ConfigurationReport(getHostLmsCode(),
-				ConfigurationReport.Status.CHECKED, null, List.of(),
+				ConfigurationReport.Status.CHECKED, null, List.of(baseUrlCheck(),
+					LocationLoanPolicyMap.check(SierraLocationLoanPolicy.SETTING,
+						getConfig().get(SierraLocationLoanPolicy.SETTING), SierraLocationLoanPolicy.MATCHING_KEY)),
 				List.of(
 					ConfigurationReport.vocabulary("Locations", answers.getT1(), "Sierra"),
 					ConfigurationReport.vocabulary("Patron types", answers.getT2(), "Sierra"),
 					new ConfigurationReport.Vocabulary("Item types", List.of(), false,
 						"Sierra's API has no call listing item types"))));
+	}
+
+	// Reports a record saved with http before saving refused it; the client goes on using it
+	private ConfigurationReport.Check baseUrlCheck() {
+		final var scheme = HostLmsSierraApiClient.baseUrlScheme(getConfig());
+
+		return HostLmsSierraApiClient.hasHttpsBaseUrl(getConfig())
+			? new ConfigurationReport.Check("base-url", scheme, ConfigurationReport.CheckResult.PRESENT, null)
+			: new ConfigurationReport.Check("base-url", scheme, ConfigurationReport.CheckResult.MISSING,
+				"Sierra base-url must use https: over http the API key and secret, and patrons' PINs, "
+					+ "cross the network unencrypted");
 	}
 
 	@Override
@@ -1571,7 +1908,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 						location.get("name") + " (" + branch.name() + ")"))
 					.toList())
 				.collectList();
-			case PATRON_TYPE -> Flux.from(client.patronMetadata())
+			case PATRON_TYPE -> Flux.from(asOneCall(client.patronMetadata()))
 				.flatMapIterable(metadata -> metadata)
 				.filter(metadata -> "patronType".equals(metadata.field()))
 				.flatMapIterable(metadata -> metadata.values() != null ? metadata.values() : List.of())
@@ -1586,7 +1923,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	private Flux<BranchInfo> allBranches() {
 		final var fields = List.of("name", "locations");
 
-		return Mono.from(client.branches(BRANCH_PAGE_SIZE, 0, fields))
+		return asOneCall(client.branches(BRANCH_PAGE_SIZE, 0, fields))
 			.expand(page -> {
 				final var nextOffset = page.start() + page.entries().size();
 
@@ -1599,7 +1936,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 						"Sierra reports more than " + MAX_BRANCH_OFFSET + " branches"));
 				}
 
-				return Mono.from(client.branches(BRANCH_PAGE_SIZE, nextOffset, fields));
+				return asOneCall(client.branches(BRANCH_PAGE_SIZE, nextOffset, fields));
 			})
 			.flatMapIterable(BranchResultSet::entries);
 	}
@@ -1731,20 +2068,20 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	}
 
 	public Mono<Patron> getPatronByIdentifier(String identifier) {
-		log.debug("getPatronByIdentifier({})", identifier);
+		log.debug("getPatronByIdentifier at {}", getHostLmsCode());
 
 		final var tag = getPatronSearchTag(getConfig());
 
 		// When the tag has not been set in the Host LMS for patron search we default to finding patron by local ID
 		if (isEmpty(tag)) {
 			log.warn("getPatronByIdentifier, no \"{}\" configuration value found", PATRON_SEARCH_TAG.getName());
-			log.info("getPatronByIdentifier, using localId: {}", identifier);
+			log.info("getPatronByIdentifier at {} using local id", getHostLmsCode());
 
 			return getPatronByLocalId(identifier)
 				.switchIfEmpty(Mono.error(patronNotFound(identifier, getHostLmsCode())));
 		}
 
-		log.info("getPatronByIdentifier, identifier: {} tag: {}", identifier, tag);
+		log.info("getPatronByIdentifier at {} using tag {}", getHostLmsCode(), tag);
 		return patronFind(tag, identifier)
 			.switchIfEmpty(Mono.error(patronNotFound(identifier, getHostLmsCode())));
 	}
@@ -1784,7 +2121,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	}
 
 	public Mono<HostLmsRequest> sierraPatronHoldToHostLmsHold(SierraPatronHold sierraHold) {
-		log.debug("sierraHoldToHostLmsHold({})", sierraHold);
+		log.debug("sierraHoldToHostLmsHold({})", getValueOrNull(sierraHold, SierraPatronHold::id));
 
 		if ((sierraHold == null) || (sierraHold.id() == null)) {
 			return Mono.just(new HostLmsRequest());
@@ -1798,10 +2135,10 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 		// Map the hold status into a canonical value
 		final var status = sierraHold.status() != null
-			? mapSierraHoldStatusToDCBHoldStatus(sierraHold.status().code(), requestedItemId)
+			? mapSierraHoldStatusToDCBHoldStatus(sierraHold.status().code(), requestedItemId, isFrozen(sierraHold))
 			: "";
 
-		final var rawStatus = sierraHold.status() != null ? sierraHold.status().toString() : null;
+		final var rawStatus = sierraHold.status() != null ? rawHoldStatus(sierraHold) : null;
 
 		if (requestedItemId == null) {
 			return Mono.just(HostLmsRequest.builder().localId(holdId).status(status).rawStatus(rawStatus).build());
@@ -1900,20 +2237,20 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	}
 
 	private HostLmsItem sierraItemToHostLmsItem(SierraItem item) {
-		log.debug("convert {} to HostLmsItem", item);
+		log.debug("convert item {} to HostLmsItem", item.getId());
 
 		final var status = item.getStatus();
 
 		if ((status == null) || (item.getBarcode() == null) || (item.getId() == null)) {
-			log.warn("Detected a sierra item with null status: {}", item);
+			log.warn("Sierra item {} has no status, barcode or id", item.getId());
 		}
 
 		final var deleted = getValue(item, SierraItem::getDeleted, false);
 
 		// A deleted item keeps the status code it had, which can read available
 		final var resolvedStatus = deleted ? "MISSING"
-			: status != null ? mapSierraItemStatusToDCBItemStatus(status)
-			: "UNKNOWN";
+			: SierraItemStatus.circulationStatus(getValueOrNull(status, Status::getCode),
+				getValueOrNull(status, Status::getDuedate));
 
 		final var renewalCount = determineLocalRenewalCount(item.getFixedFields());
 		// Sierra returns a list of bibIds. We typically just need the first one.
@@ -1936,7 +2273,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 
 
-	private int determineLocalRenewalCount(Map<Integer, FixedField> fixedFields) {
+	private Integer determineLocalRenewalCount(Map<Integer, FixedField> fixedFields) {
 		// The number of times the item has been renewed by the patron who currently has the item checked out.
 		// https://documentation.iii.com/sierrahelp/Default.htm#sril/sril_records_fixed_field_types_item.html
 		final var FIXED_FIELD_71 = 71;
@@ -1970,7 +2307,8 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 			}
 		}
 
-		return localRenewalCount;
+		// DCB's own renewal block hides how many times the copy was renewed
+		return localRenewalCount == DCB_RENEWAL_BLOCK ? null : localRenewalCount;
 	}
 
 	@Override
@@ -1981,12 +2319,163 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 		log.debug("getItem({}, {})", localItemId, localRequestId);
 
-		return Mono.from(client.getItem(localItemId, String.join(",", SIERRA_ITEM_FIELDS)))
-			.flatMap(sierraItem -> Mono.just(sierraItemToHostLmsItem(sierraItem)))
+		return readItem(localItemId)
 			.defaultIfEmpty(HostLmsItem.builder()
 				.localId(localItemId)
 				.status("MISSING")
 				.build());
+	}
+
+	/** One call to Sierra however many times its client retries it: see {@link UnansweredCalls#asOneCall}. */
+	private <T> Mono<T> asOneCall(Publisher<T> call) {
+		return UnansweredCalls.asOneCall(getHostLmsCode(), Mono.from(call));
+	}
+
+	// Empty when Sierra has no item with this id
+	private Mono<HostLmsItem> readItem(String localItemId) {
+		return asOneCall(client.getItem(localItemId, String.join(",", SIERRA_ITEM_FIELDS)))
+			.map(this::sierraItemToHostLmsItem)
+			.flatMap(this::addTitleHoldsWhenTheyBlockRenewal);
+	}
+
+	// A record DCB has just created reads as not found until Sierra catches up; it is never a missing record
+	private <T> Mono<T> readBackCreated(String recordType, String localId, Supplier<Mono<T>> read) {
+		return Mono.defer(read)
+			.switchIfEmpty(Mono.error(() -> new CreatedRecordNotReadableException(recordType, localId, getHostLmsCode())))
+			.retryWhen(CREATED_RECORD_READ_BACK);
+	}
+
+	static class CreatedRecordNotReadableException extends RuntimeException {
+		CreatedRecordNotReadableException(String recordType, String localId, String hostLmsCode) {
+			super("Sierra at %s created %s %s but it could not be read back after %d retries"
+				.formatted(hostLmsCode, recordType, localId, CREATED_RECORD_READ_BACK_RETRIES));
+		}
+	}
+
+	private Mono<HostLmsItem> addTitleHoldsWhenTheyBlockRenewal(HostLmsItem item) {
+		final var setting = RENEWAL_BLOCKING_HOLDS_PROPERTY.getOptionalValueFrom(getConfig(), ITEM_HOLDS);
+		final var unfilledOnly = RenewalBlockingHolds.TITLE_UNFILLED.equals(setting);
+		final var perCopy = RenewalBlockingHolds.TITLE_PER_COPY.equals(setting);
+
+		if (!(TITLE_HOLDS.equals(setting) || unfilledOnly || perCopy)
+			|| !ITEM_LOANED.equals(item.getStatus()) || item.getBibId() == null) {
+
+			return Mono.just(item);
+		}
+
+		// An unread title count must not fail the item read, or tracking of the loan stops with it
+		return Mono.from(client.getBibHoldCount(item.getBibId()))
+			.flatMap(bib -> unfilledOnly ? titleHoldsLeftForThisCopy(item, bib.holdCount())
+				: perCopy ? titleHoldsBeyondTheRatio(item, bib.holdCount())
+				: Mono.just(bib.holdCount() == null ? 0 : bib.holdCount()))
+			.map(titleHolds -> addBibHoldsToItemHolds(item, titleHolds))
+			.switchIfEmpty(Mono.defer(() -> withoutTitleHolds(item)))
+			.onErrorResume(error -> withoutTitleHolds(item));
+	}
+
+	// Falls back to the copy's own holds, so a hold on the copy still blocks a renewal. Alarmed: the
+	// library chose title holds and is not getting them
+	private Mono<HostLmsItem> withoutTitleHolds(HostLmsItem item) {
+		log.warn("SIERRA_TITLE_HOLDS_UNREAD :: Host: {} bib {} could not be read, so its title holds were not counted",
+			getHostLmsCode(), item.getBibId());
+
+		return raiseHarvestAlarm("SIERRA_TITLE_HOLDS_UNREAD", "bibs", item.getBibId())
+			.thenReturn(item);
+	}
+
+	/**
+	 * Title holds that this copy is needed for: those the library's other copies on the shelf will not fill
+	 * first. Read only when the title has holds; if its copies cannot be read, every title hold counts.
+	 */
+	private Mono<Integer> titleHoldsLeftForThisCopy(HostLmsItem item, @Nullable Integer bibHoldCount) {
+		return titleHoldsBeyond(item, bibHoldCount, copies -> (int) copies.stream()
+			.filter(copy -> !Objects.equals(copy.getId(), item.getLocalId()))
+			.filter(SierraLmsClient::isOnTheShelfAndFree)
+			.count());
+	}
+
+	/**
+	 * Title holds beyond the library's chosen number for each copy it has whose status is one that counts,
+	 * this copy included. Without a valid number or list, or if the copies cannot be read, every title hold
+	 * counts.
+	 */
+	private Mono<Integer> titleHoldsBeyondTheRatio(HostLmsItem item, @Nullable Integer bibHoldCount) {
+		final var perCopy = RenewalBlockingHolds.titleHoldsPerCopy(getConfig());
+		final var statusesThatCount = RenewalBlockingHolds.copyStatusesFrom(
+			getConfig().get(RenewalBlockingHolds.COPY_STATUSES_KEY), COPY_STATUSES_THAT_COUNT);
+
+		if (perCopy.isEmpty() || statusesThatCount.isEmpty()) {
+			log.warn("{} on {} has no valid {} or {}; counting every title hold", RenewalBlockingHolds.TITLE_PER_COPY,
+				getHostLmsCode(), RenewalBlockingHolds.PER_COPY_KEY, RenewalBlockingHolds.COPY_STATUSES_KEY);
+
+			return Mono.just(bibHoldCount == null ? 0 : bibHoldCount);
+		}
+
+		return titleHoldsBeyond(item, bibHoldCount, copies -> perCopy.getAsInt() * (int) copies.stream()
+			.filter(copy -> hasStatusIn(copy, statusesThatCount.get()))
+			.count());
+	}
+
+	private Mono<Integer> titleHoldsBeyond(HostLmsItem item, @Nullable Integer bibHoldCount,
+		ToIntFunction<List<services.k_int.interaction.sierra.items.SierraItem>> holdsTheCopiesTake) {
+
+		final int titleHolds = bibHoldCount == null ? 0 : bibHoldCount;
+
+		if (titleHolds == 0) {
+			return Mono.just(0);
+		}
+
+		return asOneCall(client.items(params -> params
+				.deleted(false)
+				.bibIds(List.of(item.getBibId()))
+				.limit(TITLE_COPIES_READ_LIMIT)
+				.fields(List.of("id", "status", "holdCount"))))
+			.map(ResultSet::getItems)
+			.map(copies -> Math.max(0, titleHolds - holdsTheCopiesTake.applyAsInt(copies)))
+			.switchIfEmpty(Mono.defer(() -> everyTitleHoldCounts(item, titleHolds, null)))
+			.onErrorResume(error -> everyTitleHoldCounts(item, titleHolds, error));
+	}
+
+	private Mono<Integer> everyTitleHoldCounts(HostLmsItem item, int titleHolds, @Nullable Throwable error) {
+		log.warn("SIERRA_TITLE_COPIES_UNREAD :: Host: {} copies of bib {} could not be read; counting every title hold",
+			getHostLmsCode(), item.getBibId(), error);
+
+		return raiseHarvestAlarm("SIERRA_TITLE_COPIES_UNREAD", "bibs", item.getBibId())
+			.thenReturn(titleHolds);
+	}
+
+	private static boolean hasStatusIn(services.k_int.interaction.sierra.items.SierraItem copy, Set<String> codes) {
+		final var status = copy.getStatus();
+
+		return status != null && status.getCode() != null && codes.contains(status.getCode());
+	}
+
+	// Sierra "-" with no due date is on the shelf; a hold on the copy itself means it is spoken for
+	private static boolean isOnTheShelfAndFree(services.k_int.interaction.sierra.items.SierraItem copy) {
+		final var status = copy.getStatus();
+
+		return status != null && "-".equals(status.getCode()) && status.getDuedate() == null
+			&& (copy.getHoldCount() == null || copy.getHoldCount() == 0);
+	}
+
+	/**
+	 * The one place a Sierra copy's hold count takes in its title's. Sierra's bib holdCount counts
+	 * title-level holds only and is omitted when there are none (measured 29 Nov 2026), so the two
+	 * are added, and an absent count is none.
+	 */
+	private static HostLmsItem addBibHoldsToItemHolds(HostLmsItem item, @Nullable Integer bibHoldCount) {
+		final int titleHolds = bibHoldCount == null ? 0 : bibHoldCount;
+
+		item.setTitleHoldCount(titleHolds);
+
+		if (item.getHoldCount() != null) {
+			item.setHoldCount(item.getHoldCount() + titleHolds);
+		} else if (titleHolds > 0) {
+			// The copy's own count is unknown, but its title's holds are enough to block
+			item.setHoldCount(titleHolds);
+		}
+
+		return item;
 	}
 
 	private String parseLocalItemId(String localItemId) {
@@ -2004,7 +2493,8 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 		final var itemId = getValueOrNull(checkout, CheckoutItemCommand::getItemId);
 		final var localRequestId = getValueOrNull(checkout, CheckoutItemCommand::getLocalRequestId);
 		final var patronBarcode = getValueOrNull(checkout, CheckoutItemCommand::getPatronBarcode);
-		final var virtualPatronPin = getVirtualPatronPin(getConfig());
+		// The configured PIN is the virtual patron's; a library's own patron is sent no PIN at all
+		final var patronPin = checkout.isVirtualPatron() ? getVirtualPatronPin(getConfig()) : null;
 
 		if (itemId == null) {
 			return Mono.error(new MissingParameterException("itemId"));
@@ -2018,34 +2508,88 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 			return Mono.error(new MissingParameterException("patronBarcode"));
 		}
 
-		if (virtualPatronPin == null) {
+		if (checkout.isVirtualPatron() && patronPin == null) {
 			log.warn("Virtual patron pin not configured for HostLMS {}", lms.getCode());
 		}
 
-		log.debug("checkOutItemToPatron({},{})", itemId, patronBarcode);
+		log.debug("checkOutItemToPatron item {} for request {}", itemId, localRequestId);
 		
 		final var hostLmsItem = HostLmsItem.builder().localId(itemId).build();
+		final var knownItemBarcode = getValueOrNull(checkout, CheckoutItemCommand::getItemBarcode);
 
-		return updateItemStatus(hostLmsItem, AVAILABLE)
-			.flatMap(ok -> {
+		// Read first: the status the item had is what a refused checkout puts back
+		return readItem(itemId)
+			.switchIfEmpty(Mono.error(() -> new IllegalStateException(
+				"Sierra at " + getHostLmsCode() + " has no item " + itemId + " to check out")))
+			.flatMap(before -> {
+				final var itemBarcode = knownItemBarcode != null ? knownItemBarcode : before.getBarcode();
 
-				final var itemBarcode = getValueOrNull(checkout, CheckoutItemCommand::getItemBarcode);
-
-				if (itemBarcode != null) {
-					log.info("checkOutItemToPatron: Item barcode already known '{}'", itemBarcode);
-
-					return Mono.just(itemBarcode);
+				if (itemBarcode == null) {
+					return Mono.error(new MissingParameterException("itemBarcode"));
 				}
 
-				log.debug("checkOutItemToPatron: Item barcode not known");
-				return getItem(HostLmsItem.builder().localId(itemId).localRequestId(localRequestId).build()).map(HostLmsItem::getBarcode);
-
+				// Sierra checkout operation uses patron barcode and item barcode
+				return updateItemStatus(hostLmsItem, AVAILABLE)
+					.then(Mono.defer(() -> Mono.from(client.checkOutItemToPatron(itemBarcode, patronBarcode, patronPin))))
+					.onErrorResume(refusal -> putStatusBackAfterRefusedCheckout(itemId, before.getRawStatus(), refusal));
 			})
-			// Sierra checkout operation uses patron barcode and item barcode
-			.flatMap(itemBarcode -> Mono.from(client.checkOutItemToPatron(itemBarcode, patronBarcode, virtualPatronPin)))
-			.thenReturn("OK")
-			.switchIfEmpty(Mono.error(() ->
-				new RuntimeException("Check out of " + itemId + " to " + patronBarcode + " at " + lms.getCode() + " failed")));
+			.thenReturn("OK");
+	}
+
+	/**
+	 * The checkout set the item to available ('-') first, and a refusal must not leave it reading
+	 * as available. The item message cleared with that status is not put back, and the error
+	 * says so.
+	 * <p>
+	 * An error is not always a refusal: a timeout or a server error can come after Sierra made the
+	 * loan. The item is read again first, and a status is put back only when it shows no loan; when
+	 * it cannot be read the item is left as it is, since a loan must not be overwritten.
+	 */
+	private Mono<LinkResult> putStatusBackAfterRefusedCheckout(String itemId, @Nullable String previousStatus,
+		Throwable refusal) {
+
+		if (previousStatus == null || "-".equals(previousStatus)) {
+			return Mono.error(refusal);
+		}
+
+		return readItem(itemId)
+			.map(after -> ITEM_LOANED.equals(after.getStatus()) || after.getDueDate() != null)
+			.onErrorResume(readFailure -> {
+				log.warn("Could not read item {} at {} after a failed checkout; leaving its status as it is",
+					itemId, getHostLmsCode(), readFailure);
+
+				return Mono.just(true);
+			})
+			.defaultIfEmpty(true)
+			.flatMap(mayBeOnLoan -> {
+				if (mayBeOnLoan) {
+					log.warn("Checkout of item {} at {} failed but the item may be on loan; not setting status {} back",
+						itemId, getHostLmsCode(), previousStatus);
+
+					return Mono.<LinkResult>error(refusal);
+				}
+
+				return setStatusBack(itemId, previousStatus, refusal);
+			});
+	}
+
+	private Mono<LinkResult> setStatusBack(String itemId, String previousStatus, Throwable refusal) {
+		return Mono.from(client.updateItem(itemId, ItemPatch.builder().status(previousStatus).build()))
+			.then(Mono.<LinkResult>error(() -> new CheckoutRefusedException(refusal, itemId, getHostLmsCode(),
+				previousStatus)))
+			.onErrorResume(error -> !(error instanceof CheckoutRefusedException), restoreFailure -> {
+				log.warn("Could not set item {} at {} back to status {} after a refused checkout",
+					itemId, getHostLmsCode(), previousStatus, restoreFailure);
+
+				return Mono.error(refusal);
+			});
+	}
+
+	static class CheckoutRefusedException extends RuntimeException {
+		CheckoutRefusedException(Throwable refusal, String itemId, String hostLmsCode, String restoredStatus) {
+			super("%s. Item %s at %s was set back to status '%s'; its item message was not restored"
+				.formatted(refusal.getMessage(), itemId, hostLmsCode, restoredStatus), refusal);
+		}
 	}
 
 	@Override
@@ -2054,14 +2598,33 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 		log.debug("deleteItem({})", id);
 
-		return Mono.from(client.deleteItem(id)).thenReturn("OK").defaultIfEmpty("ERROR");
+		return Mono.from(client.deleteItem(id))
+			.onErrorResume(SierraRecordOnHoldProblem.class, onHold -> withHoldCount(onHold,
+				readItem(id).mapNotNull(HostLmsItem::getHoldCount)))
+			.thenReturn("OK");
 	}
 
 	@Override
 	public Mono<String> deleteBib(String id) {
 		log.debug("deleteBib({})", id);
 
-		return Mono.from(client.deleteBib(id)).thenReturn("OK").defaultIfEmpty("ERROR");
+		return Mono.from(client.deleteBib(id))
+			.onErrorResume(SierraRecordOnHoldProblem.class, onHold -> withHoldCount(onHold,
+				Mono.from(client.getBibHoldCount(id)).mapNotNull(BibHoldCount::holdCount)))
+			.thenReturn("OK");
+	}
+
+	// Only on a refused delete: the count tells staff how many holds to look for. Sierra has no call
+	// that lists the holds on an item or bib, so their ids cannot be given.
+	private static <T> Mono<T> withHoldCount(SierraRecordOnHoldProblem onHold, Mono<Integer> holdCount) {
+		return holdCount
+			.map(onHold::withHoldCount)
+			.onErrorResume(countFailure -> {
+				log.warn("Could not count the holds on {} {}", onHold.getRecordType(), onHold.getLocalId(), countFailure);
+				return Mono.empty();
+			})
+			.defaultIfEmpty(onHold)
+			.flatMap(Mono::error);
 	}
 
 	@Override
@@ -2071,7 +2634,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 		log.debug("deleteHold({})", id);
 
-		return Mono.from(client.deleteHold(id)).thenReturn("OK").defaultIfEmpty("ERROR");
+		return Mono.from(client.deleteHold(id)).thenReturn("OK");
 	}
 
 	@Override
@@ -2164,13 +2727,13 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
   @Override
   public Mono<Void> preventRenewalOnLoan(PreventRenewalCommand prc) {
 		// Item fixed field 71 contains the renewal count https://techdocs.iii.com/sierraapi/Content/zObjects/itemObjectDescription.htm?Highlight=renew
-		log.info("Sierra prevent renewal {}",prc);
+		log.info("Sierra prevent renewal of item {} for request {}", prc.getItemId(), prc.getRequestId());
 
 		if ( prc.getItemId() == null )
-			throw new RuntimeException("Prevent Renewal command had null itemId "+prc.toString());
+			throw new RuntimeException("Prevent Renewal command had null itemId for request " + prc.getRequestId());
 
 		final var fixedFields = Map.of(
-            71, FixedField.builder().label("No. of Renewals").value("255").build());
+            71, FixedField.builder().label("No. of Renewals").value(String.valueOf(DCB_RENEWAL_BLOCK)).build());
             // 75, FixedField.builder().label("Recall date").value("&").build());
 
 		final var itemPatch = ItemPatch.builder()
@@ -2201,7 +2764,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	 * authorizations in Sierra's v6 API specification.
 	 */
 	static final Set<String> PERMISSIONS_DCB_USES = Set.of(
-		"Bibs_List", "Bibs_Create", "Bibs_Update", "Bibs_Delete",
+		"Bibs_List", "Bibs_Read", "Bibs_Create", "Bibs_Update", "Bibs_Delete",
 		"Items_List", "Items_Read", "Items_Create", "Items_Update", "Items_Delete", "Items_Filter",
 		"Items_Checkouts_Read",
 		"Branches_List", "Branches_PickupLocations_List",
@@ -2250,7 +2813,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 	@Override
 	public Mono<HostLmsItem> getItemByBarcode(String barcode) {
-		log.debug("Fetching Sierra item by barcode: {}", barcode);
+		log.debug("Fetching Sierra item by barcode from {}", getHostLmsCode());
 
 		final var queryEntry = QueryEntry.buildItemBarcodeQuery(barcode);
 
@@ -2258,7 +2821,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 			.flatMap(queryResultSet -> {
 				var entries = queryResultSet.getEntries();
 				if (entries == null || entries.isEmpty()) {
-					log.warn("No item found in Sierra for barcode: {}", barcode);
+					log.warn("No item found in Sierra {} for the barcode", getHostLmsCode());
 					return Mono.empty();
 				}
 				// Annoyingly this just gets you the link
@@ -2267,11 +2830,11 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 				String itemLink = entries.get(0).getLink();
 				String itemId = deRestify(itemLink);
 
-				log.debug("Extracted item ID {} for barcode {}", itemId, barcode);
+				log.debug("Extracted item ID {} for the barcode", itemId);
 
 				return getItem(HostLmsItem.builder().localId(itemId).build());
 			})
-			.doOnError(e -> log.error("Failed to fetch item by barcode {} from Sierra: {}", barcode, e.getMessage()));
+			.doOnError(e -> log.error("Failed to fetch item by barcode from Sierra {}: {}", getHostLmsCode(), e.getMessage()));
 	}
 
 	public String getHostLmsCode() {
@@ -2282,61 +2845,77 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
     return result;
   }
 
-	// Yes, this shouldn't be needed in Sierra in the short to medium term (as we create with 10 year expiry)
-	// It's here for consistency and in case someone either changes the virtual patron expiry
-	// or has a local policy that does so
-	// and to stop us having all the patrons expire at once in 10 yrs
-	private Mono<Patron> checkAndUpdateExpiryIfNeeded(Patron patron) {
-		if (patron.getExpiryDate() == null) {
-			log.warn("Patron {} has no expiration date. Cannot check expiry.", patron.getFirstLocalId());
+	/**
+	 * Keeps a virtual patron DCB has found usable. Its expiry is extended when it falls within 30
+	 * days, so that DCB's virtual patrons do not all lapse together. The configured virtual patron
+	 * PIN is set as well: a virtual patron made before the PIN was configured has none, and every
+	 * checkout to it is refused. Sierra never returns a PIN, so DCB cannot tell whether it is
+	 * already set; it is sent on every find while one is configured.
+	 */
+	private Mono<Patron> keepVirtualPatronUsable(Patron patron) {
+		return extendExpiry(patron)
+			.flatMap(this::setVirtualPatronPin);
+	}
+
+	private Mono<Patron> extendExpiry(Patron patron) {
+		if (!expiresWithin30Days(patron)) {
 			return Mono.just(patron);
 		}
 
-		final var now = LocalDateTime.now(ZoneOffset.UTC);
-		final var expiryThreshold = now.plusDays(30);
-		// Convert java.util.Date to LocalDateTime for comparison
-		final var patronExpiryDateTime = new java.sql.Timestamp(patron.getExpiryDate().getTime()).toLocalDateTime();
+		final var newExpiry = LocalDate.now(ZoneOffset.UTC).plusDays(120);
 
-		if (patronExpiryDateTime.isBefore(expiryThreshold)) {
-			log.debug("Sierra Patron {} expiry date {} is within 30 days. Updating.", patron.getFirstLocalId(), patronExpiryDateTime);
+		// The update answers with no body: the patron is emitted once the write has completed
+		return Mono.from(client.updatePatron(Long.valueOf(patron.getFirstLocalId()),
+				PatronPatch.builder().expirationDate(newExpiry.toString()).build()))
+			.then(Mono.fromSupplier(() -> {
+				log.debug("Extended Sierra virtual patron {} at {} to {}",
+					patron.getFirstLocalId(), getHostLmsCode(), newExpiry);
 
-			final var newExpiryLocalDateTime = now.plusDays(120);
-			final var df = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-			final String patronExpirationDate = newExpiryLocalDateTime.format(df);
+				return patron.setExpiryDate(Date.from(newExpiry.atStartOfDay(ZoneOffset.UTC).toInstant()));
+			}))
+			.onErrorResume(e -> {
+				log.error("Failed to extend Sierra virtual patron {} at {}",
+					patron.getFirstLocalId(), getHostLmsCode(), e);
 
-			final var patronPatch = PatronPatch.builder()
-				.expirationDate(patronExpirationDate)
-				.build();
+				// An already expired patron whose renewal failed will be rejected by XCirc
+				// with an error that names the item rather than the patron. Fail here,
+				// where the cause is known, rather than placing a hold we know will be denied.
+				if (patron.getExpiryDate() != null && patron.getExpiryDate().before(new Date())) {
+					return Mono.error(Problem.builder()
+						.withTitle("Virtual patron has expired and could not be renewed")
+						.withDetail(e.getMessage())
+						.with("hostLmsCode", getHostLmsCode())
+						.with("localPatronId", patron.getFirstLocalId())
+						.with("expiryDate", String.valueOf(patron.getExpiryDate()))
+						.build());
+				}
 
-			// Update in Sierra and then mutate the local object on success
-			return Mono.from(client.updatePatron(Long.valueOf(patron.getFirstLocalId()), patronPatch))
-				.map(success -> {
-					log.debug("Successfully updated Sierra patron {} expiry date to {}", patron.getFirstLocalId(), newExpiryLocalDateTime);
-					patron.setExpiryDate(java.sql.Timestamp.valueOf(newExpiryLocalDateTime));
-					return patron;
-				})
-				.onErrorResume(e -> {
-					log.error("Failed to update Sierra patron {} expiry date at {}",
-						patron.getFirstLocalId(), getHostLmsCode(), e);
+				// Not yet expired - the update can be retried on the next request
+				return Mono.just(patron);
+			});
+	}
 
-					// An already expired patron whose renewal failed will be rejected by XCirc
-					// with an error that names the item rather than the patron. Fail here,
-					// where the cause is known, rather than placing a hold we know will be denied.
-					if (patron.getExpiryDate().before(new Date())) {
-						return Mono.error(Problem.builder()
-							.withTitle("Virtual patron has expired and could not be renewed")
-							.withDetail(e.getMessage())
-							.with("hostLmsCode", getHostLmsCode())
-							.with("localPatronId", patron.getFirstLocalId())
-							.with("expiryDate", String.valueOf(patron.getExpiryDate()))
-							.build());
-					}
+	// Its own write: a PIN this Sierra's PIN rules refuse must not stop the expiry write above
+	private Mono<Patron> setVirtualPatronPin(Patron patron) {
+		final var pin = getVirtualPatronPin(getConfig());
 
-					// Not yet expired - the renewal can be retried on the next request
-					return Mono.just(patron);
-				});
+		if (pin == null) {
+			return Mono.just(patron);
 		}
 
-		return Mono.just(patron);
+		return Mono.from(client.updatePatron(Long.valueOf(patron.getFirstLocalId()),
+				PatronPatch.builder().pin(pin).build()))
+			.thenReturn(patron)
+			.onErrorResume(e -> {
+				log.warn("Could not set the virtual patron PIN on Sierra patron {} at {}",
+					patron.getFirstLocalId(), getHostLmsCode(), e);
+
+				return Mono.just(patron);
+			});
+	}
+
+	private static boolean expiresWithin30Days(Patron patron) {
+		return patron.getExpiryDate() != null
+			&& patron.getExpiryDate().toInstant().isBefore(Instant.now().plus(30, ChronoUnit.DAYS));
 	}
 }

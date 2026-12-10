@@ -7,6 +7,8 @@ import static org.olf.dcb.test.MockServerCommonResponses.okJson;
 
 import org.mockserver.client.MockServerClient;
 import org.mockserver.matchers.Times;
+import org.mockserver.mock.action.ExpectationResponseCallback;
+import org.mockserver.model.HttpClassCallback;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.verify.VerificationTimes;
@@ -90,11 +92,21 @@ public class MockServer {
 		mock(request, response, times);
 	}
 
+	public void clear(HttpRequest request) {
+		client.clear(request);
+	}
+
 	public void replaceMock(HttpRequest request, HttpResponse response) {
 		// Remove previous expectations, sometimes used when there is no way to match request more specifically
 		client.clear(request);
 
 		mock(request, response);
+	}
+
+	/** The callback runs inside the mock server, so it answers from state it holds itself. */
+	public void replaceMockWithCallback(HttpRequest request, Class<? extends ExpectationResponseCallback> callback) {
+		client.clear(request);
+		client.when(request).respond(HttpClassCallback.callback().withCallbackClass(callback.getName()));
 	}
 
 	public void replaceMock(HttpRequest request, Object responseBody) {

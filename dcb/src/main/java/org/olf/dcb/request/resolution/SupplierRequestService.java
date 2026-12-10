@@ -103,11 +103,14 @@ public class SupplierRequestService {
 
 	private static InactiveSupplierRequest buildInactiveSupplierRequestFor(SupplierRequest supplierRequest) {
 		return InactiveSupplierRequest.builder()
-			.id(UUIDUtils.nameUUIDFromNamespaceAndString(NAMESPACE_DCB, "InactiveSupplierRequest:" + supplierRequest.getLocalId()))
+			.id(UUIDUtils.nameUUIDFromNamespaceAndString(NAMESPACE_DCB, "InactiveSupplierRequest:" + supplierRequest.getId()))
 			.patronRequest(supplierRequest.getPatronRequest())
 			.localItemId(supplierRequest.getLocalItemId())
 			.localBibId(supplierRequest.getLocalBibId())
 			.localItemBarcode(supplierRequest.getLocalItemBarcode())
+			.localItemStatus(supplierRequest.getLocalItemStatus())
+			.rawLocalItemStatus(supplierRequest.getRawLocalItemStatus())
+			.localHoldingId(supplierRequest.getLocalHoldingId())
 			.localItemLocationCode(supplierRequest.getLocalItemLocationCode())
 			.localItemType(supplierRequest.getLocalItemType())
 			.canonicalItemType(supplierRequest.getCanonicalItemType())
@@ -115,6 +118,10 @@ public class SupplierRequestService {
 			.localAgency(supplierRequest.getLocalAgency())
 			.statusCode(supplierRequest.getStatusCode())
 			.resolvedAgency(supplierRequest.getResolvedAgency())
+			.virtualIdentity(supplierRequest.getVirtualIdentity())
+			.localId(supplierRequest.getLocalId())
+			.localStatus(supplierRequest.getLocalStatus())
+			.rawLocalStatus(supplierRequest.getRawLocalStatus())
 			.build();
 	}
 

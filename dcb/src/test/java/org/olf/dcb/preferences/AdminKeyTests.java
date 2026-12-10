@@ -95,24 +95,33 @@ class AdminKeyTests {
 		assertThat(adminKey.derive(SUBJECT), is(not(adminKey.derive("somebody-else"))));
 	}
 
-	/**
-	 * Both identity providers issue {@code sub}, so both work, and neither the username
-	 * nor anything else about the token changes the answer.
-	 */
+	/** The issuer and subject decide the key; the username and roles do not. */
 	@Test
-	void onlyTheSubjectDecidesTheKey() {
+	void onlyTheIssuerAndSubjectDecideTheKey() {
 		final var adminKey = new AdminKey(configWith("a-secret"));
 
-		final var keycloakStyle = Authentication.build("alice.smith", List.of("ADMIN"),
-			Map.of("sub", SUBJECT, "preferred_username", "alice.smith",
-				"iss", "https://keycloak.example/realms/dcb"));
+		final var before = Authentication.build("alice.smith", List.of("ADMIN"),
+			Map.of("sub", SUBJECT, "preferred_username", "alice.smith", "iss", "https://keycloak.example/realms/dcb"));
 
-		final var zitadelStyle = Authentication.build("bob.jones", List.of("CONSORTIUM_ADMIN"),
-			Map.of("sub", SUBJECT, "preferred_username", "bob.jones",
-				"iss", "https://dcb.zitadel.cloud"));
+		final var renamed = Authentication.build("alice.jones", List.of("CONSORTIUM_ADMIN"),
+			Map.of("sub", SUBJECT, "preferred_username", "alice.jones", "iss", "https://keycloak.example/realms/dcb"));
 
-		assertThat("A different username, realm and role set, same subject: same key",
-			adminKey.forCaller(keycloakStyle), is(adminKey.forCaller(zitadelStyle)));
+		assertThat("A different username and role set, same issuer and subject: same key",
+			adminKey.forCaller(before), is(adminKey.forCaller(renamed)));
+	}
+
+	/** OIDC makes a subject unique only within its issuer, so another provider's same subject is someone else. */
+	@Test
+	void theSameSubjectFromAnotherIssuerIsSomeoneElse() {
+		final var adminKey = new AdminKey(configWith("a-secret"));
+
+		final var keycloak = Authentication.build("alice.smith", List.of("ADMIN"),
+			Map.of("sub", SUBJECT, "iss", "https://keycloak.example/realms/dcb"));
+
+		final var zitadel = Authentication.build("bob.jones", List.of("CONSORTIUM_ADMIN"),
+			Map.of("sub", SUBJECT, "iss", "https://dcb.zitadel.cloud"));
+
+		assertThat(adminKey.forCaller(keycloak), is(not(adminKey.forCaller(zitadel))));
 	}
 
 	/**
@@ -134,6 +143,15 @@ class AdminKeyTests {
 		assertThat(error.status(), is(io.micronaut.http.HttpStatus.BAD_REQUEST));
 		assertThat("The rejection must not leak the username it refused to use",
 			error.getMessage(), is(not(containsString("alice.smith"))));
+	}
+
+	@Test
+	void aTokenWithNoIssuerIsRejected() {
+		final var adminKey = new AdminKey(configWith("a-secret"));
+
+		final var noIssuer = Authentication.build("someone", List.of("ADMIN"), Map.of("sub", SUBJECT));
+
+		assertThrows(PreferenceException.class, () -> adminKey.forCaller(noIssuer));
 	}
 
 	@Test

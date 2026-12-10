@@ -172,9 +172,11 @@ class StandardWorkflowPatronRequestApiTests {
 				.holdCount(0)
 			.build()));
 
+		// The borrowing library's virtual item, which carries the supplier's barcode
 		sierraItemsAPIFixture.mockGetItemById("7916922",
 			SierraItem.builder()
 				.id("7916922")
+				.barcode(SUPPLYING_ITEM_BARCODE)
 				.statusCode("-")
 				.itemType("999")
 				.fixedFields(Map.of(61, FixedField.builder().value("999").build()))
@@ -296,12 +298,14 @@ class StandardWorkflowPatronRequestApiTests {
 		assertThat(placedPatronRequest, is(notNullValue()));
 
 		final var localSupplyingHoldId = "407557";
-		final var localSupplyingItemId = "2745326";
+		// The copy requested at the supplier: Sierra lists the hold on the item it was placed on
+		final var localSupplyingItemId = "1000002";
+		// The patron's virtual identity in the supplier side system
+		final var supplierVirtualPatronId = "2745326";
 
 		// Fix up the sierra mock so that it finds a hold with the right note in it
-		// 2745326 will be the identity of this patron in the supplier side system
 		log.info("Inserting hold response for patron 2745326 - placedPatronRequest.id=" + placedPatronRequest.getId());
-		sierraPatronsAPIFixture.mockGetHoldsForPatronReturningSingleItemHold(localSupplyingItemId,
+		sierraPatronsAPIFixture.mockGetHoldsForPatronReturningSingleItemHold(supplierVirtualPatronId,
 			"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/" + localSupplyingHoldId,
 			"Consortial Hold. tno=" + placedPatronRequest.getId(),
 			localSupplyingItemId);
@@ -325,20 +329,11 @@ class StandardWorkflowPatronRequestApiTests {
 					.build())
 				.build());
 
-		// This one is for the borrower side hold
+		// This one is for the borrower side hold, on the virtual item DCB created there
 		sierraPatronsAPIFixture.mockGetHoldsForPatronReturningSingleItemHold(KNOWN_PATRON_LOCAL_ID,
 				"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/864902",
 				"Consortial Hold. tno=" + placedPatronRequest.getId(),
-			KNOWN_PATRON_LOCAL_ID);
-
-		sierraItemsAPIFixture.mockGetItemById(KNOWN_PATRON_LOCAL_ID,
-			SierraItem.builder()
-				.id(KNOWN_PATRON_LOCAL_ID)
-				.barcode(SUPPLYING_ITEM_BARCODE)
-				.statusCode("-")
-				.itemType("999")
-				.fixedFields(Map.of(61, FixedField.builder().value("999").build()))
-				.build());
+			"7916922");
 
 		// We need to take the placedRequestResponse and somehow inject it's ID into the
 		// patronHolds response message as note="Consortial Hold. tno=UUID"
@@ -404,7 +399,7 @@ class StandardWorkflowPatronRequestApiTests {
 			.filter(identity -> !Boolean.TRUE.equals(identity.getHomeIdentity()))
 			.findFirst().orElseThrow();
 
-		assertThat(supplierIdentity.getLocalId(), is(localSupplyingItemId));
+		assertThat(supplierIdentity.getLocalId(), is(supplierVirtualPatronId));
 		assertThat(supplierIdentity.getHomeIdentity(), is(false));
 		assertThat(supplierIdentity.getHostLmsCode(), is(SUPPLYING_HOST_LMS_CODE));
 
@@ -418,11 +413,8 @@ class StandardWorkflowPatronRequestApiTests {
 
 		assertThat(supplierRequest.getItem(), is(notNullValue()));
 
-		// Sierra HostLMS client has now been changed to adopt the item-id returned in the hold request
-		// This is to cater for bib level holds where the item selected may be different to the item targetted
-		// Originally this test checked that the item ID was 1000002 as requested - as of 2024-02-17 we check that
-		// the item ID is the one returned by the patron request.
-		// assertThat(supplierRequest.getItem().getId(), is("1000002"));
+		// The Sierra client adopts the item id the hold reports, for a title hold whose copy Sierra
+		// picks. An item hold is on the item requested, so that is the item recorded
 		assertThat(supplierRequest.getItem().getId(), is(localSupplyingItemId));
 		assertThat(supplierRequest.getItem().getLocalItemBarcode(), is(SUPPLYING_ITEM_BARCODE));
 		assertThat(supplierRequest.getItem().getLocalItemLocationCode(), is(SUPPLYING_LOCATION_CODE));
@@ -500,7 +492,8 @@ class StandardWorkflowPatronRequestApiTests {
 
 		// Has to be set up after placing, as relies on knowing patron request ID
 		final var localBorrowingHoldId = "864902";
-		final var localBorrowingItemId = "563655";
+		// The virtual item DCB creates at the borrowing library: the borrower's hold is on it
+		final var localBorrowingItemId = "7916922";
 
 		sierraPatronsAPIFixture.mockGetHoldsForPatronReturningSingleItemHold(KNOWN_PATRON_LOCAL_ID,
 			"https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/" + localBorrowingHoldId,

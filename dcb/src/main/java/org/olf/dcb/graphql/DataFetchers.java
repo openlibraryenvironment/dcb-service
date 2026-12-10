@@ -44,7 +44,7 @@ import services.k_int.data.querying.QueryService;
 		AccessType.ALL_DECLARED_CONSTRUCTORS, AccessType.ALL_DECLARED_FIELDS, AccessType.ALL_DECLARED_METHODS })
 public class DataFetchers {
 	/** At most this many audit events a page, whatever a caller asks for. */
-	static final int MAX_AUDIT_PAGE_SIZE = 200;
+	static final int MAX_AUDIT_PAGE_SIZE = 1000;
 
 
 	private static Logger log = LoggerFactory.getLogger(DataFetchers.class);

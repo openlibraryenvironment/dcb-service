@@ -1,6 +1,8 @@
 package org.olf.dcb.request.fulfilment;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -16,6 +18,7 @@ import org.olf.dcb.core.interaction.HostLmsClient;
 import org.olf.dcb.core.interaction.HostLmsItem;
 import org.olf.dcb.core.interaction.HostLmsRequest;
 import org.olf.dcb.core.model.PatronRequest;
+import org.olf.dcb.core.model.PatronRequestAudit;
 
 import reactor.core.publisher.Mono;
 
@@ -47,7 +50,7 @@ class PickupAgencyServiceCleanupOrderTests {
 			.setPickupSystem(pickupSystem)
 			.setPickupSystemCode("PICKUP");
 
-		new PickupAgencyService(mock(PatronRequestAuditService.class)).cleanUp(context).block();
+		new PickupAgencyService(auditService()).cleanUp(context).block();
 
 		final var order = inOrder(pickupSystem);
 		order.verify(pickupSystem).deleteHold(any(DeleteCommand.class));
@@ -78,7 +81,7 @@ class PickupAgencyServiceCleanupOrderTests {
 			.pickupBibId("pickup-bib")
 			.build();
 
-		new PickupAgencyService(mock(PatronRequestAuditService.class)).cleanUp(new RequestWorkflowContext()
+		new PickupAgencyService(auditService()).cleanUp(new RequestWorkflowContext()
 			.setPatronRequest(patronRequest)
 			.setPickupSystem(pickupSystem)
 			.setPickupSystemCode("PICKUP")).block();
@@ -97,11 +100,20 @@ class PickupAgencyServiceCleanupOrderTests {
 			.activeWorkflow("RET-STD")
 			.build();
 
-		new PickupAgencyService(mock(PatronRequestAuditService.class)).cleanUp(new RequestWorkflowContext()
+		new PickupAgencyService(auditService()).cleanUp(new RequestWorkflowContext()
 			.setPatronRequest(patronRequest)
 			.setPickupSystem(pickupSystem)
 			.setPickupSystemCode("PICKUP")).block();
 
 		verifyNoInteractions(pickupSystem);
+	}
+
+	private static PatronRequestAuditService auditService() {
+		final var auditService = mock(PatronRequestAuditService.class);
+
+		when(auditService.addAuditEntry(any(PatronRequest.class), anyString(), anyMap()))
+			.thenReturn(Mono.just(new PatronRequestAudit()));
+
+		return auditService;
 	}
 }

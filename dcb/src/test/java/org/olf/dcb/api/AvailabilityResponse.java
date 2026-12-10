@@ -50,6 +50,8 @@ public class AvailabilityResponse {
 		// The host LMS the item came from
 		@Nullable
 		private final String sourceHostLmsCode;
+		@Nullable
+		private final List<String> decisionLogEntries;
 	}
 
 	@Data

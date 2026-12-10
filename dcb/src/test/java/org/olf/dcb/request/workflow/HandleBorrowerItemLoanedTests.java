@@ -101,7 +101,7 @@ class HandleBorrowerItemLoanedTests {
 		final var hostLmsService = mock(HostLmsService.class);
 		final var auditService = mock(PatronRequestAuditService.class);
 		final var transition = new HandleBorrowerItemLoaned(
-			repository, hostLmsService, auditService);
+			repository, hostLmsService, auditService, mock(BorrowerCheckoutRefusedAlarm.class));
 		final var patronRequest = PatronRequest.builder()
 			.id(randomUUID())
 			.status(READY_FOR_PICKUP)
@@ -129,7 +129,7 @@ class HandleBorrowerItemLoanedTests {
 		final var hostLmsService = mock(HostLmsService.class);
 		final var auditService = mock(PatronRequestAuditService.class);
 		final var supplier = mock(HostLmsClient.class);
-		final var transition = new HandleBorrowerItemLoaned(repository, hostLmsService, auditService);
+		final var transition = new HandleBorrowerItemLoaned(repository, hostLmsService, auditService, mock(BorrowerCheckoutRefusedAlarm.class));
 		final var context = supplierLoanContext("[V-1234]");
 		when(hostLmsService.getClientFor("lender-host")).thenReturn(Mono.just(supplier));
 		when(supplier.reflectPatronLoanAtSupplier()).thenReturn(true);
@@ -150,7 +150,7 @@ class HandleBorrowerItemLoanedTests {
 		final var repository = mock(PatronRequestRepository.class);
 		final var hostLmsService = mock(HostLmsService.class);
 		final var auditService = mock(PatronRequestAuditService.class);
-		final var transition = new HandleBorrowerItemLoaned(repository, hostLmsService, auditService);
+		final var transition = new HandleBorrowerItemLoaned(repository, hostLmsService, auditService, mock(BorrowerCheckoutRefusedAlarm.class));
 		final var context = supplierLoanContext(null);
 		when(auditService.addErrorAuditEntry(any(PatronRequest.class), anyString()))
 			.thenReturn(Mono.just(new PatronRequestAudit()));
@@ -167,7 +167,7 @@ class HandleBorrowerItemLoanedTests {
 		final var hostLmsService = mock(HostLmsService.class);
 		final var borrower = mock(HostLmsClient.class);
 		final var transition = new HandleBorrowerItemLoaned(mock(PatronRequestRepository.class), hostLmsService,
-			mock(PatronRequestAuditService.class));
+			mock(PatronRequestAuditService.class), mock(BorrowerCheckoutRefusedAlarm.class));
 		final var context = homeLoanContext();
 		when(hostLmsService.getClientFor("borrower-host")).thenReturn(Mono.just(borrower));
 		when(borrower.checkOutItemToPatron(any(CheckoutItemCommand.class))).thenReturn(Mono.just("OK"));
@@ -183,12 +183,14 @@ class HandleBorrowerItemLoanedTests {
 		final var hostLmsService = mock(HostLmsService.class);
 		final var auditService = mock(PatronRequestAuditService.class);
 		final var borrower = mock(HostLmsClient.class);
+		final var alarm = mock(BorrowerCheckoutRefusedAlarm.class);
 		final var transition = new HandleBorrowerItemLoaned(mock(PatronRequestRepository.class), hostLmsService,
-			auditService);
+			auditService, alarm);
 		final var context = homeLoanContext();
 		when(hostLmsService.getClientFor("borrower-host")).thenReturn(Mono.just(borrower));
 		when(borrower.checkOutItemToPatron(any(CheckoutItemCommand.class)))
 			.thenReturn(Mono.error(new IllegalStateException("patron blocked")));
+		when(alarm.raise(any(), any())).thenReturn(Mono.empty());
 		when(auditService.addAuditEntry(any(PatronRequest.class), anyString(), anyMap()))
 			.thenReturn(Mono.just(new PatronRequestAudit()));
 

@@ -27,6 +27,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.mockserver.client.MockServerClient;
 import org.olf.dcb.core.interaction.sierra.SierraApiFixtureProvider;
 import org.olf.dcb.core.interaction.sierra.SierraBibsAPIFixture;
+import org.olf.dcb.core.interaction.sierra.SierraItem;
 import org.olf.dcb.core.interaction.sierra.SierraItemsAPIFixture;
 import org.olf.dcb.core.interaction.sierra.SierraPatronsAPIFixture;
 import org.olf.dcb.core.model.DataHostLms;
@@ -34,6 +35,7 @@ import org.olf.dcb.core.model.Location;
 import org.olf.dcb.core.model.Patron;
 import org.olf.dcb.core.model.PatronIdentity;
 import org.olf.dcb.core.model.PatronRequest;
+import org.olf.dcb.core.model.PatronRequestAudit;
 import org.olf.dcb.core.model.SupplierRequest;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContextHelper;
@@ -353,6 +355,73 @@ class FinaliseRequestTransitionTests {
 
 		sierraItemsAPIFixture.verifyDeleteItemRequestMade(patronRequest.getLocalItemId());
 		sierraBibsAPIFixture.verifyDeleteBibRequestMade(patronRequest.getLocalBibId());
+	}
+
+	@Test
+	void aVirtualItemSierraWillNotDeleteBecauseOfAHoldIsExplainedInTheAudit() {
+		final var patron = patronFixture.savePatron(Patron.builder()
+			.id(randomUUID())
+			.build());
+
+		final var virtualPatronIdentity = patronFixture.saveIdentityAndReturn(patron,
+			supplierHostLMS, "701", false, "-", "LOCAL_SYSTEM_CODE", null);
+
+		final var localItemId = "75433";
+
+		final var patronRequest = patronRequestsFixture.savePatronRequest(PatronRequest.builder()
+			.id(randomUUID())
+			.patron(patron)
+			.status(COMPLETED)
+			.localRequestId("43634635")
+			.localRequestStatus(HOLD_MISSING)
+			.localBibId("328948")
+			.localItemId(localItemId)
+			.localItemStatus(ITEM_TRANSIT)
+			.patronHostlmsCode(BORROWING_HOST_LMS_CODE)
+			.build());
+
+		final var supplierRequest = supplierRequestsFixture.saveSupplierRequest(
+			SupplierRequest.builder()
+				.id(randomUUID())
+				.localStatus(HOLD_MISSING)
+				.localId("7357357")
+				.localItemId("647375679")
+				.patronRequest(patronRequest)
+				.statusCode(SupplierRequestStatusCode.CANCELLED)
+				.hostLmsCode(SUPPLYING_HOST_LMS_CODE)
+				.virtualIdentity(virtualPatronIdentity)
+				.build());
+
+		sierraItemsAPIFixture.mockGetItemById(localItemId, SierraItem.builder()
+			.id(localItemId)
+			.statusCode("-")
+			.holdCount(1)
+			.build());
+		sierraItemsAPIFixture.mockDeleteItemRefusedBecauseOnHold(localItemId);
+		sierraBibsAPIFixture.mockDeleteBib(patronRequest.getLocalBibId());
+		sierraPatronsAPIFixture.mockGetHoldByIdNotFound(supplierRequest.getLocalId());
+		sierraPatronsAPIFixture.noRecordsFoundWhenGettingPatronByLocalId(virtualPatronIdentity.getLocalId());
+
+		// Act
+		finalisePatronRequest(patronRequest);
+
+		// Assert
+		final var refusal = patronRequestsFixture.findAuditEntries(patronRequest).stream()
+			.filter(audit -> audit.getBriefDescription().startsWith("Delete virtual item : Failed"))
+			.findFirst()
+			.map(PatronRequestAudit::getAuditData)
+			.orElseThrow();
+
+		assertThat(String.valueOf(refusal.get("detail")), is(("In Sierra, find and cancel the hold on item %1$s, then run "
+			+ "this request's cleanup again. Or delete item %1$s in Sierra by hand.").formatted(localItemId)));
+
+		assertThat(String.valueOf(refusal.get("Throwable")), containsString(
+			"The library's Sierra system (%s) refused to delete item %s because a hold is still on it (Sierra counts 1 hold on it)"
+				.formatted(BORROWING_HOST_LMS_CODE, localItemId)));
+
+		assertThat(String.valueOf(refusal.get("responseBody")), allOf(
+			containsString("159"),
+			containsString("Record cannot be deleted because it is on hold")));
 	}
 
 	private void createStandardWorkflowMocksForFinalisationTransition(

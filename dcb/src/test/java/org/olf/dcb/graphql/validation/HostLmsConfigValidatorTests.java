@@ -8,6 +8,7 @@ import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.olf.dcb.core.interaction.polaris.PolarisConfig;
 
+import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 
 /**
@@ -342,6 +344,52 @@ class HostLmsConfigValidatorTests {
 	}
 
 	@Test
+	void shouldAcceptUnknownInAPolarisShelfLocationMapAsPolarisReadsIt() {
+		final var config = polarisConfig();
+		config.put("shelfLocationPolicyMap", Map.of("Reference", "UNKNOWN"));
+
+		assertDoesNotThrow(() -> validator.validate(POLARIS, config));
+	}
+
+	@Test
+	void shouldRefuseABlankLocationOrAPolicyThatIsNotText() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		final var policies = new HashMap<String, Object>();
+		policies.put(" ", "NO_LEND");
+		policies.put("ref", List.of("REFERENCE_ONLY"));
+		config.put("location-loan-policies", policies);
+
+		final var exception = assertThrows(HttpStatusException.class,
+			() -> validator.validate(SIERRA, config));
+
+		assertThat(exception.getMessage(), containsString(" =NO_LEND"));
+		assertThat(exception.getMessage(), containsString("ref=[REFERENCE_ONLY]"));
+	}
+
+	@Test
+	void shouldRefuseLocationLoanPoliciesThatAreNotAMap() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("location-loan-policies", "ref=REFERENCE_ONLY");
+
+		final var exception = assertThrows(HttpStatusException.class,
+			() -> validator.validate(SIERRA, config));
+
+		assertThat(exception.getMessage(), containsString("must be an object mapping location codes"));
+	}
+
+	@Test
+	void shouldAcceptEveryLoanPolicyButUnknown() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("location-loan-policies", Map.of("gen", "GENERAL", "nol", "NO_LEND", "ref", "REFERENCE_ONLY",
+			"loc", "LOCAL_ONLY", "sho", "SHORT_LOAN"));
+
+		assertDoesNotThrow(() -> validator.validate(SIERRA, config));
+	}
+
+	@Test
 	void shouldAcceptOnlyAnAddressForTheVirtualPatronMailbox() {
 		for (final var lmsClass : List.of(SIERRA, POLARIS, KOHA)) {
 			final var config = SIERRA.equals(lmsClass) ? sierraConfig()
@@ -369,6 +417,287 @@ class HostLmsConfigValidatorTests {
 		final var exception = assertThrows(HttpStatusException.class,
 			() -> validator.validate(SIERRA, config));
 		assertThat(exception.getMessage(), containsString("[v4, v5, v6]"));
+	}
+
+	@Test
+	void shouldAcceptItemOrTitleAsTheHoldsThatBlockASierraRenewal() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+
+		config.put("renewal-blocking-holds", "item");
+		assertDoesNotThrow(() -> validator.validate(SIERRA, config));
+
+		config.put("renewal-blocking-holds", "title");
+		assertDoesNotThrow(() -> validator.validate(SIERRA, config));
+	}
+
+	@Test
+	void shouldRefuseTheHoldsThatBlockARenewalOnASystemOtherThanSierraOrPolaris() {
+		final var configs = Map.of(KOHA, kohaConfig(), FOLIO, folioConfig(),
+			ALMA, almaConfig(), ORS_APPLIANCE, orsApplianceConfig());
+
+		configs.forEach((lmsClientClass, config) -> {
+			config.put("renewal-blocking-holds", "title");
+
+			final var exception = assertThrows(HttpStatusException.class,
+				() -> validator.validate(lmsClientClass, config));
+
+			assertThat(lmsClientClass, exception.getMessage(),
+				containsString("'renewal-blocking-holds' is read only by Sierra and Polaris"));
+		});
+	}
+
+	@Test
+	void shouldAcceptItemOrTitleAsTheHoldsThatBlockAPolarisRenewal() {
+		final var config = polarisConfig();
+
+		config.put("renewal-blocking-holds", "title");
+		assertDoesNotThrow(() -> validator.validate(POLARIS, config));
+
+		config.put("renewal-blocking-holds", "Title");
+		final var exception = assertThrows(HttpStatusException.class, () -> validator.validate(POLARIS, config));
+		assertThat(exception.getMessage(), containsString("'renewal-blocking-holds' must be one of [item, title, title-unfilled, title-per-copy]"));
+	}
+
+	@Test
+	void shouldAcceptTitleUnfilledAndTitlePerCopyForPolaris() {
+		final var config = polarisConfig();
+
+		config.put("renewal-blocking-holds", "title-unfilled");
+		assertDoesNotThrow(() -> validator.validate(POLARIS, config));
+
+		config.put("renewal-blocking-holds", "title-per-copy");
+		config.put("renewal-blocking-title-holds-per-copy", 3);
+		assertDoesNotThrow(() -> validator.validate(POLARIS, config));
+
+		config.remove("renewal-blocking-title-holds-per-copy");
+		final var exception = assertThrows(HttpStatusException.class, () -> validator.validate(POLARIS, config));
+		assertThat(exception.getMessage(), containsString("needs 'renewal-blocking-title-holds-per-copy'"));
+	}
+
+	@Test
+	void shouldAcceptTitlePerCopyForSierraWithAWholeNumberOfHoldsPerCopy() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("renewal-blocking-holds", "title-per-copy");
+
+		config.put("renewal-blocking-title-holds-per-copy", 3);
+		assertDoesNotThrow(() -> validator.validate(SIERRA, config));
+
+		config.put("renewal-blocking-title-holds-per-copy", "20");
+		assertDoesNotThrow(() -> validator.validate(SIERRA, config));
+	}
+
+	@Test
+	void shouldRefuseTitlePerCopyWithoutAWholeNumberFromOneToTwenty() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("renewal-blocking-holds", "title-per-copy");
+
+		for (final Object perCopy : java.util.Arrays.asList(null, 0, 21, "2.5", "two", "-1")) {
+			if (perCopy == null) {
+				config.remove("renewal-blocking-title-holds-per-copy");
+			} else {
+				config.put("renewal-blocking-title-holds-per-copy", perCopy);
+			}
+
+			final var exception = assertThrows(HttpStatusException.class, () -> validator.validate(SIERRA, config));
+
+			assertThat(String.valueOf(perCopy), exception.getMessage(),
+				containsString("needs 'renewal-blocking-title-holds-per-copy', a whole number from 1 to 20"));
+		}
+	}
+
+	@Test
+	void shouldRefuseHoldsPerCopyWithAnyOtherChoice() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("renewal-blocking-holds", "title");
+		config.put("renewal-blocking-title-holds-per-copy", 2);
+
+		final var exception = assertThrows(HttpStatusException.class, () -> validator.validate(SIERRA, config));
+
+		assertThat(exception.getMessage(), containsString("is read only when 'renewal-blocking-holds' is 'title-per-copy'"));
+	}
+
+	@Test
+	void shouldRefuseTheHoldsPerCopyOnASystemOtherThanSierraOrPolaris() {
+		final var config = kohaConfig();
+		config.put("renewal-blocking-title-holds-per-copy", 2);
+
+		final var exception = assertThrows(HttpStatusException.class, () -> validator.validate(KOHA, config));
+
+		assertThat(exception.getMessage(), containsString("'renewal-blocking-title-holds-per-copy' is read only by Sierra and Polaris"));
+	}
+
+	@Test
+	void shouldRefuseTheCopyStatusesOnASystemOtherThanSierraOrPolaris() {
+		final var config = folioConfig();
+		config.put("renewal-blocking-copy-statuses", List.of("Available"));
+
+		final var exception = assertThrows(HttpStatusException.class, () -> validator.validate(FOLIO, config));
+
+		assertThat(exception.getMessage(), containsString("'renewal-blocking-copy-statuses' is read only by Sierra and Polaris"));
+	}
+
+	@Test
+	void shouldRefuseCopyStatusesThatAreNotAListOfOneToFiftyDifferentShortNames() {
+		final var fiftyOne = java.util.stream.IntStream.rangeClosed(1, 51).mapToObj(i -> "status-" + i).toList();
+
+		for (final Object statuses : List.of("In", List.of(), List.of("In", " "), fiftyOne, List.of("In", "Out", "In"),
+			List.of("x".repeat(41)), List.of("In", 7))) {
+
+			final var config = polarisConfig();
+			config.put("renewal-blocking-copy-statuses", statuses);
+
+			final var exception = assertThrows(HttpStatusException.class, () -> validator.validate(POLARIS, config),
+				String.valueOf(statuses));
+
+			assertThat(String.valueOf(statuses), exception.getMessage(),
+				containsString("'renewal-blocking-copy-statuses' must be a list of 1 to 50 different statuses"));
+		}
+	}
+
+	@Test
+	void shouldAcceptAListOfCopyStatusesForSierraAndPolaris() {
+		final var polaris = polarisConfig();
+		polaris.put("renewal-blocking-copy-statuses", List.of("In", "Out", "Held", "In-Transit"));
+		assertDoesNotThrow(() -> validator.validate(POLARIS, polaris));
+
+		final var sierra = sierraConfig();
+		sierra.put("default-agency-code", "AGENCY");
+		sierra.put("renewal-blocking-copy-statuses", List.of("-", "t", "!", "#"));
+		assertDoesNotThrow(() -> validator.validate(SIERRA, sierra));
+	}
+
+	@Test
+	void shouldAcceptTitleUnfilledForSierra() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("renewal-blocking-holds", "title-unfilled");
+
+		assertDoesNotThrow(() -> validator.validate(SIERRA, config));
+	}
+
+	@Test
+	void shouldRefuseAnyOtherSpellingOfTheHoldsThatBlockASierraRenewal() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("renewal-blocking-holds", "Title");
+
+		final var exception = assertThrows(HttpStatusException.class,
+			() -> validator.validate(SIERRA, config));
+
+		assertThat(exception.getMessage(), containsString("'renewal-blocking-holds' must be one of [item, title, title-unfilled, title-per-copy]"));
+	}
+
+	@Test
+	void shouldAcceptPhrasesASierraUsesInPlaceOfItsStandardMessages() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("recognised-messages", Map.of(
+			"too-soon-to-renew", List.of("PLEASE WAIT BEFORE RENEWING"),
+			"patron-record-problem", List.of()));
+
+		assertDoesNotThrow(() -> validator.validate(SIERRA, config));
+	}
+
+	@Test
+	void shouldRefuseMalformedPhrasesForASierrasMessages() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+
+		final Map<Object, String> refused = Map.of(
+			"too soon to renew", "must be an object whose keys are among [too-soon-to-renew, patron-record-problem]",
+			Map.of("renew-not-allowed", List.of("x")), "'renew-not-allowed' is not one of",
+			Map.of("too-soon-to-renew", "WAIT"), "'too-soon-to-renew' must be a list of phrases",
+			Map.of("too-soon-to-renew", List.of(" ")), "must hold only phrases of 1 to 100 characters, none blank",
+			Map.of("too-soon-to-renew", List.of(7)), "must hold only phrases of 1 to 100 characters, none blank",
+			Map.of("too-soon-to-renew", List.of("x".repeat(101))), "must hold only phrases of 1 to 100 characters",
+			Map.of("patron-record-problem", Collections.nCopies(11, "x")), "has 11 phrases; at most 10 are allowed");
+
+		refused.forEach((value, expected) -> {
+			config.put("recognised-messages", value);
+
+			final var exception = assertThrows(HttpStatusException.class,
+				() -> validator.validate(SIERRA, config));
+
+			assertThat(String.valueOf(value), exception.getMessage(), containsString(expected));
+		});
+	}
+
+	@Test
+	void shouldRefusePhrasesForMessagesOnASystemOtherThanSierra() {
+		final var configs = Map.of(POLARIS, polarisConfig(), KOHA, kohaConfig(), FOLIO, folioConfig(),
+			ALMA, almaConfig(), ORS_APPLIANCE, orsApplianceConfig());
+
+		configs.forEach((lmsClientClass, config) -> {
+			config.put("recognised-messages", Map.of("too-soon-to-renew", List.of("WAIT")));
+
+			final var exception = assertThrows(HttpStatusException.class,
+				() -> validator.validate(lmsClientClass, config));
+
+			assertThat(lmsClientClass, exception.getMessage(),
+				containsString("'recognised-messages' is read only by Sierra"));
+		});
+	}
+
+	@Test
+	void shouldAcceptASingleCharacterAsTheSierraVirtualItemIcode2() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("virtual-item-icode2", "n");
+
+		assertDoesNotThrow(() -> validator.validate(SIERRA, config));
+	}
+
+	@Test
+	void shouldRefuseASierraVirtualItemIcode2ThatIsNotOneCharacter() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+
+		for (Object refused : List.of("", " ", "nn", 1)) {
+			config.put("virtual-item-icode2", refused);
+
+			final var exception = assertThrows(HttpStatusException.class,
+				() -> validator.validate(SIERRA, config));
+
+			assertThat(exception.getMessage(), containsString("'virtual-item-icode2' must be a single character"));
+		}
+	}
+
+	@Test
+	void shouldRefuseASierraBaseUrlThatIsNotHttps() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("base-url", "http://sierra.example.com");
+
+		final var exception = assertThrows(HttpStatusException.class,
+			() -> validator.validate(SIERRA, config));
+
+		assertThat(exception.getStatus(), is(HttpStatus.BAD_REQUEST));
+		assertThat(exception.getMessage(), containsString("Sierra 'base-url' must use https"));
+	}
+
+	@Test
+	void shouldRefuseASierraBaseUrlThatIsNotAUrl() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("base-url", "sierra.example.com");
+
+		final var exception = assertThrows(HttpStatusException.class,
+			() -> validator.validate(SIERRA, config));
+
+		assertThat(exception.getMessage(), containsString("Sierra 'base-url' must use https"));
+	}
+
+	@Test
+	void shouldAcceptAnHttpsSierraBaseUrlWhateverItsCase() {
+		final var config = sierraConfig();
+		config.put("default-agency-code", "AGENCY");
+		config.put("base-url", "HTTPS://sierra.example.com:8443/");
+
+		assertDoesNotThrow(() -> validator.validate(SIERRA, config));
 	}
 
 	private Map<String, Object> kohaConfig() {

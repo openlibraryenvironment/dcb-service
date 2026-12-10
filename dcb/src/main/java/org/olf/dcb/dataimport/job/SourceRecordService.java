@@ -14,6 +14,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 import org.olf.dcb.core.HostLmsService;
+import org.olf.dcb.core.model.Alarm;
+import org.olf.dcb.core.svc.AlarmsService;
 import org.olf.dcb.dataimport.SourceImportProperties;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.dataimport.job.model.SourceRecord;
@@ -40,6 +42,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import services.k_int.utils.UUIDUtils;
 import reactor.function.TupleUtils;
 import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
@@ -65,8 +68,12 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
   private final ReactorFederatedLockService lockService;
 	private final BibRepository bibRepository;
 	private final SourceImportProperties sourceImportProperties;
+	// One alarm, so a broken version check is seen however many records it touches
+	static final String INGEST_VERSION_CHECK_ALARM = "SYSTEM.INGEST.SOURCE-RECORD-VERSION-CHECK";
+	private static final Duration INGEST_ALARM_LIFETIME = Duration.ofDays(5);
+	private final AlarmsService alarmsService;
 
-	public SourceRecordService(HostLmsService lmsService, SourceRecordRepository sourceRecords, ReactiveJobRunnerService jobService, ConcurrencyGroupService concurrency, ReactorFederatedLockService lockService, BibRepository bibRepository, SourceImportProperties sourceImportProperties) {
+	public SourceRecordService(HostLmsService lmsService, SourceRecordRepository sourceRecords, ReactiveJobRunnerService jobService, ConcurrencyGroupService concurrency, ReactorFederatedLockService lockService, BibRepository bibRepository, SourceImportProperties sourceImportProperties, AlarmsService alarmsService) {
 		log.info("SourceRecordService::init");
 		this.lmsService = lmsService;
 		this.sourceRecords = sourceRecords;
@@ -75,6 +82,7 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 		this.jobService = jobService;
 		this.concurrency = concurrency;
 		this.lockService = lockService;
+		this.alarmsService = alarmsService;
 	}
 	
 	@Transactional(propagation = Propagation.MANDATORY)
@@ -184,7 +192,8 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 				error -> log.error("Checkpoint stall watchdog failed", error));
 	}
 
-	private Mono<UUID> nudgeIfStalled( SourceRecordImportJob job ) {
+	// Empty unless the checkpoint was nudged: the watchdog logs every id this emits
+	Mono<UUID> nudgeIfStalled( SourceRecordImportJob job ) {
 
 		final var jobId = job.getId();
 
@@ -192,7 +201,7 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 			.flatMap( checkpoint -> Mono.justOrEmpty(
 				job.getDatasource().nudgeStalledCheckpoint(checkpoint, CHECKPOINT_STALL_THRESHOLD)) )
 			.flatMap( nudged -> jobService.replaceCheckpoint(jobId, nudged) )
-			.thenReturn(jobId)
+			.map( replaced -> jobId )
 			.onErrorResume( error -> {
 				// One source failing must not stop the watchdog reaching the others.
 				log.error("Could not evaluate checkpoint for job [{}]", jobId, error);
@@ -429,6 +438,69 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 				});
 	}
 	
+	/**
+	 * Records the outcome of processing the version of a source record fetched at {@code lastFetched}.
+	 * A newer version harvested meanwhile is left as it is, still requiring processing.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Void> updateProcessingInformationUnlessRefetched(
+			@NonNull UUID id,
+			@NonNull Instant lastFetched,
+			@NonNull Instant lastProcessed,
+			@NonNull ProcessingStatus processingState,
+			@Nullable String processingInformation ) {
+
+		return Mono.from(sourceRecords.updateProcessingIfNotRefetched(id, lastFetched, lastProcessed,
+				processingState.name(), processingInformation))
+			.flatMap(count -> switch (count) {
+				case 1 -> Mono.<Void>empty();
+				case 0 -> notUpdated(id, lastFetched, lastProcessed, processingState, processingInformation);
+				default -> Mono.error(new IllegalStateException(
+					"Source record processing information update returned %d results. Expected at most 1".formatted(count)));
+			});
+	}
+
+	/**
+	 * Re-checks a row the version guard did not update, under a row lock so a harvest of it waits. A
+	 * newer stored version is the expected case. The same version means the SQL comparison and the
+	 * driver disagree about one stored value, which must never pass silently: the outcome is recorded
+	 * and an alarm raised, so ingest neither stalls nor reprocesses the record on every pass.
+	 */
+	private Mono<Void> notUpdated(UUID id, Instant lastFetched, Instant lastProcessed,
+		ProcessingStatus processingState, @Nullable String processingInformation) {
+
+		return Mono.from(sourceRecords.lockLastFetched(id))
+			.flatMap(stored -> {
+				if (stored.isAfter(lastFetched)) {
+					log.debug("Source record [{}] was harvested again while it was processed; the newer version is left to process", id);
+					return Mono.<Void>empty();
+				}
+
+				if (stored.equals(lastFetched)) {
+					return Mono.from(sourceRecords.updateById(id, lastProcessed, processingState, processingInformation))
+						.then(raiseVersionCheckAlarm(id, "outcome recorded after the database compared its own version unequal"));
+				}
+
+				return raiseVersionCheckAlarm(id, "stored version %s is older than the processed %s; outcome not recorded"
+					.formatted(stored, lastFetched));
+			});
+	}
+
+	private Mono<Void> raiseVersionCheckAlarm(UUID id, String what) {
+		log.warn("{}: source record {}: {}", INGEST_VERSION_CHECK_ALARM, id, what);
+
+		return alarmsService.raiseAccumulating(Alarm.builder()
+					.id(UUIDUtils.generateAlarmId(INGEST_VERSION_CHECK_ALARM))
+					.code(INGEST_VERSION_CHECK_ALARM)
+					.expires(Instant.now().plus(INGEST_ALARM_LIFETIME))
+					.build(),
+				"sourceRecords", id + ": " + what)
+			.onErrorResume(error -> {
+				log.warn("Unable to raise {} for source record {}", INGEST_VERSION_CHECK_ALARM, id, error);
+				return Mono.empty();
+			});
+	}
+
 	@Transactional(propagation = Propagation.MANDATORY)
 	public Mono<Void> updateProcessingInformation(
 			@NonNull UUID id,
@@ -477,7 +549,7 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 
 	@AppTask
 	@ExecuteOn(TaskExecutors.BLOCKING)
-	@Scheduled(initialDelay = "20s", fixedDelay = "2m")
+	@Scheduled(initialDelay = "20s", fixedDelay = "${dcb.harvest.interval:2m}")
 	public void scheduleSourceRecordJob() {
 
     log.info("Attempting to schedule source record job");

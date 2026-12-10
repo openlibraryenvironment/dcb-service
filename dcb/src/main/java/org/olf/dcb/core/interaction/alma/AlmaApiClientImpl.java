@@ -12,6 +12,7 @@ import io.micronaut.http.uri.UriBuilder;
 import io.micronaut.serde.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.olf.dcb.core.interaction.RelativeUriResolver;
+import org.olf.dcb.core.interaction.UnansweredCalls;
 import org.olf.dcb.core.model.HostLms;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
@@ -23,6 +24,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import static io.micronaut.http.MediaType.APPLICATION_JSON;
 import static services.k_int.utils.ReactorUtils.raiseError;
@@ -38,9 +40,12 @@ public class AlmaApiClientImpl implements AlmaApiClient {
 		.filter(AlmaApiClientImpl::isPerSecondThreshold)
 		.onRetryExhaustedThrow((spec, signal) -> signal.failure());
 
+	private static final Pattern USER_READ = Pattern.compile(".*/almaws/v1/users/[^/]+");
+
 	private final HttpClient httpClient;
 	private final AlmaClientConfig config;
 	private final ObjectMapper objectMapper;
+	private final String hostLmsCode;
 
 	public AlmaApiClientImpl() {
 		// No args constructor needed for Micronaut bean
@@ -59,6 +64,7 @@ public class AlmaApiClientImpl implements AlmaApiClient {
 		this.httpClient = httpClient;
 		this.objectMapper = objectMapper;
 		this.config = new AlmaClientConfig(hostLms);
+		this.hostLmsCode = hostLms.getCode();
 	}
 
 	@Override
@@ -112,7 +118,9 @@ public class AlmaApiClientImpl implements AlmaApiClient {
 			// Alma also accepts the password as a query parameter, which would carry it into logs and error details
 			.header("Exl-User-Pw", password);
 
-		return Mono.from(httpClient.exchange(request)).then();
+		return Mono.from(httpClient.exchange(request))
+			.doOnError(error -> UnansweredCalls.reportIfUnanswered(hostLmsCode, UnansweredCalls.Kind.SIGN_IN, error))
+			.then();
 	}
 
 	@Override
@@ -166,6 +174,7 @@ public class AlmaApiClientImpl implements AlmaApiClient {
 		log.debug("Alma {} {}", request.getMethod(), redactedPath(request.getPath()));
 
 		return Mono.from(httpClient.exchange(request, argumentType, Argument.of(HttpClientResponseException.class)))
+			.doOnError(error -> UnansweredCalls.reportIfUnanswered(hostLmsCode, kindOf(request), error))
 			.flatMap(response -> {
 
 				if (response.getBody().isPresent()) {
@@ -215,6 +224,22 @@ public class AlmaApiClientImpl implements AlmaApiClient {
 		} catch (Exception e) {
 			return Optional.empty();
 		}
+	}
+
+	// A user read is how a patron signs in with a PIN and is found after a password check. Item paths run
+	// through "holdings", which the shared rule would read as a hold
+	static UnansweredCalls.Kind kindOf(MutableHttpRequest<?> request) {
+		final var path = request.getPath();
+
+		if (request.getMethod() == HttpMethod.GET && USER_READ.matcher(path).matches()) {
+			return UnansweredCalls.Kind.SIGN_IN;
+		}
+
+		if (path.contains("/requests")) {
+			return UnansweredCalls.Kind.HOLD;
+		}
+
+		return path.contains("/items") ? UnansweredCalls.Kind.ITEM : UnansweredCalls.kindOf(request);
 	}
 
 	private static String redactedPath(String path) {

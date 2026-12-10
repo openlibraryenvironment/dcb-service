@@ -5,11 +5,13 @@ import static io.micronaut.core.util.StringUtils.isNotEmpty;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
 
 import org.zalando.problem.ThrowableProblem;
 
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.http.client.exceptions.ReadTimeoutException;
@@ -19,30 +21,81 @@ public class UnexpectedHttpResponseProblem extends AbstractHttpResponseProblem {
 	// timeout survives the wrapping only as this parameter.
 	public static final String OUTCOME = "outcome";
 	public static final String UNKNOWN_TIMEOUT = "UNKNOWN_TIMEOUT";
+	public static final String HOST_LMS_CODE = "hostLmsCode";
 
 	public static <T> ThrowableProblem unexpectedResponseProblem(
 		HttpClientResponseException responseException, HttpRequest<T> request, String hostLmsCode) {
 
-		return new UnexpectedHttpResponseProblem(responseException, request, hostLmsCode);
+		return unexpectedResponseProblem(responseException, request, hostLmsCode, null);
+	}
+
+	/** Built for one attempt of a call started with {@link UnansweredCalls#asOneCall}, when {@code call} is given. */
+	public static <T> ThrowableProblem unexpectedResponseProblem(HttpClientResponseException responseException,
+		HttpRequest<T> request, String hostLmsCode, @Nullable UnansweredCalls.Attempts call) {
+
+		return new UnexpectedHttpResponseProblem(responseException, request, hostLmsCode, call);
 	}
 
 	private UnexpectedHttpResponseProblem(HttpClientResponseException responseException,
-		HttpRequest<?> request, String hostLmsCode) {
+		HttpRequest<?> request, String hostLmsCode, @Nullable UnansweredCalls.Attempts call) {
 
 		super(determineTitle(hostLmsCode, request), null, responseException, request);
+
+		if (call != null) {
+			call.attempted(request, responseException);
+		}
 	}
 
 	public static <T> ThrowableProblem unexpectedResponseProblem(
 		Throwable throwable, HttpRequest<T> request, String hostLmsCode) {
 
-		return new UnexpectedHttpResponseProblem(throwable, request, hostLmsCode);
+		return unexpectedResponseProblem(throwable, request, hostLmsCode, null);
+	}
+
+	/** Built for one attempt of a call started with {@link UnansweredCalls#asOneCall}, when {@code call} is given. */
+	public static <T> ThrowableProblem unexpectedResponseProblem(Throwable throwable, HttpRequest<T> request,
+		String hostLmsCode, @Nullable UnansweredCalls.Attempts call) {
+
+		return new UnexpectedHttpResponseProblem(throwable, request, hostLmsCode, call);
 	}
 
 	protected UnexpectedHttpResponseProblem(Throwable throwable,
 		HttpRequest<?> request, String hostLmsCode) {
 
+		this(throwable, request, hostLmsCode, null);
+	}
+
+	// Counted here rather than in the factory, so a subclass built directly is counted too. Within one
+	// call the attempt goes to the call instead, which counts once however many attempts it took
+	protected UnexpectedHttpResponseProblem(Throwable throwable,
+		HttpRequest<?> request, String hostLmsCode, @Nullable UnansweredCalls.Attempts call) {
+
 		super(determineTitle(hostLmsCode, request), null, throwable, request,
-			isTimeout(throwable) ? Map.of(OUTCOME, UNKNOWN_TIMEOUT) : Map.of());
+			isTimeout(throwable) ? unknownOutcome(hostLmsCode) : Map.of());
+
+		if (call != null) {
+			call.attempted(request, throwable);
+		} else {
+			UnansweredCalls.reportIfUnanswered(hostLmsCode, request, throwable);
+		}
+	}
+
+	private static Map<String, Object> unknownOutcome(String hostLmsCode) {
+		return isEmpty(hostLmsCode)
+			? Map.of(OUTCOME, UNKNOWN_TIMEOUT)
+			: Map.of(OUTCOME, UNKNOWN_TIMEOUT, HOST_LMS_CODE, hostLmsCode);
+	}
+
+	/** The library system that left a call unanswered, when the problem recording it names one. */
+	public static Optional<String> unansweredHostLmsCode(Throwable error) {
+		return CauseChain.of(error).stream()
+			.filter(cause -> cause instanceof ThrowableProblem problem
+				&& problem.getParameters() != null
+				&& UNKNOWN_TIMEOUT.equals(problem.getParameters().get(OUTCOME)))
+			.map(cause -> ((ThrowableProblem) cause).getParameters().get(HOST_LMS_CODE))
+			.filter(String.class::isInstance)
+			.map(String.class::cast)
+			.findFirst();
 	}
 
 	/**

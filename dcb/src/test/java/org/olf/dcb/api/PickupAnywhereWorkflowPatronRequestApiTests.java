@@ -146,11 +146,16 @@ class PickupAnywhereWorkflowPatronRequestApiTests {
 		final UUID clusterRecordId = createClusterRecordWithOneAvailableItem();
 
 		final var localSupplyingHoldId = "407557";
-		final var localSupplyingItemId = "2745326";
+		// The copy requested at the supplier: Sierra lists the hold on the item it was placed on
+		final var localSupplyingItemId = "1000002";
 		final var localSupplyingHoldUrl = "https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/" + localSupplyingHoldId;
 
+		// The pickup library's hold is on the virtual item DCB creates there
+		final var localPickupHoldUrl = "https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/407558";
+
 		final var localBorrowingHoldId = "864902";
-		final var localBorrowingItemId = "2745326";
+		// The borrowing library's hold is on the virtual item DCB creates there
+		final var localBorrowingItemId = COMMON_VIRTUAL_LOCAL_ITEM_ID;
 		final var localBorrowingHoldUrl = "https://sandbox.iii.com/iii/sierra-api/v6/patrons/holds/" + localBorrowingHoldId;
 
 		// Act
@@ -181,7 +186,10 @@ class PickupAnywhereWorkflowPatronRequestApiTests {
 		// Mocks that rely upon the patron request id
 		mockSupplyingSide(localSupplyingItemId, localSupplyingHoldId, placedRequestResponseUUID, localSupplyingHoldUrl);
 		mockBorrowingSide(localBorrowingItemId, localBorrowingHoldId, placedRequestResponseUUID, localBorrowingHoldUrl);
-		mockPickupSide(localSupplyingItemId, localSupplyingHoldId, placedRequestResponseUUID, localSupplyingHoldUrl);
+		// The supplier and the pickup library share this mock server and the virtual patron's id, so
+		// the patron's hold list carries both holds; each placement finds the one on its own item
+		mockVirtualPatronHolds(placedRequestResponseUUID, localSupplyingHoldUrl, localSupplyingItemId,
+			localPickupHoldUrl, COMMON_VIRTUAL_LOCAL_ITEM_ID);
 
 		assertRequestPlacedAtPickupAgency(placedRequestResponseUUID);
 		assertPatronRequestUsesPickupAnywhereWorkflow(placedRequestResponseUUID);
@@ -232,7 +240,8 @@ class PickupAnywhereWorkflowPatronRequestApiTests {
 		sierraBibsAPIFixture.createPostBibsMock(createCommonBibPatch(), COMMON_VIRTUAL_BIB_ID);
 		sierraItemsAPIFixture.successResponseForCreateItem(COMMON_VIRTUAL_BIB_ID,
 			SUPPLYING_AGENCY_CODE, SUPPLYING_ITEM_BARCODE, COMMON_VIRTUAL_LOCAL_ITEM_ID);
-		sierraItemsAPIFixture.mockGetItemById(COMMON_VIRTUAL_LOCAL_ITEM_ID, createSierraItem("1000002"));
+		// The virtual item reads back as itself: its id is the one placements ask holds on
+		sierraItemsAPIFixture.mockGetItemById(COMMON_VIRTUAL_LOCAL_ITEM_ID, createSierraItem(COMMON_VIRTUAL_LOCAL_ITEM_ID));
 
 		// Mocks for virtual patron
 		sierraPatronsAPIFixture.mockGetPatronById(BORROWING_PATRON_LOCAL_ID,
@@ -253,9 +262,6 @@ class PickupAnywhereWorkflowPatronRequestApiTests {
 	}
 
 	private void mockSupplyingSide(String supplyingItemId, String supplyingHoldId, UUID placedPatronRequestId, String holdUrl) {
-		sierraPatronsAPIFixture.mockGetHoldsForPatronReturningSingleItemHold(
-			VIRTUAL_PATRON_LOCAL_ID, holdUrl, "Consortial Hold. tno=" + placedPatronRequestId, supplyingItemId
-		);
 		sierraItemsAPIFixture.mockGetItemById(supplyingItemId,
 			createSierraItem(supplyingItemId)
 		);
@@ -264,10 +270,12 @@ class PickupAnywhereWorkflowPatronRequestApiTests {
 		);
 	}
 
-	private void mockPickupSide(String supplyingItemId, String supplyingHoldId, UUID placedPatronRequestId, String holdUrl) {
-		sierraPatronsAPIFixture.mockGetHoldsForPatronReturningSingleItemHold(
-			VIRTUAL_PATRON_LOCAL_ID, holdUrl, "Consortial Hold. tno=" + placedPatronRequestId, supplyingItemId
-		);
+	private void mockVirtualPatronHolds(UUID placedPatronRequestId, String supplyingHoldUrl,
+		String supplyingItemId, String pickupHoldUrl, String pickupItemId) {
+
+		sierraPatronsAPIFixture.mockGetHoldsForPatronReturningItemHolds(VIRTUAL_PATRON_LOCAL_ID,
+			"Consortial Hold. tno=" + placedPatronRequestId,
+			supplyingHoldUrl, supplyingItemId, pickupHoldUrl, pickupItemId);
 	}
 
 	private void mockBorrowingSide(String borrowingItemId, String borrowingHoldId, UUID placedPatronRequestId, String holdUrl) {

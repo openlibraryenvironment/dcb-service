@@ -206,8 +206,29 @@ class ConsortialFolioHostLmsClientGetItemTests {
 		assertThat(exception, hasMessage("Cannot use transaction id: null to fetch transaction status."));
 	}
 
+	@Test
+	void shouldMapCreatedTransactionToRequestedItem() {
+		// Arrange
+		final var localRequestId = randomUUID().toString();
+		final var localItemId = randomUUID().toString();
+
+		// A lender transaction stays CREATED until the copy is checked in to be sent
+		mockFolioFixture.mockGetTransactionStatus(localRequestId, "CREATED");
+
+		// Act
+		final var localItem = getItem(localItemId, localRequestId);
+
+		// Assert
+		assertThat(localItem, allOf(
+			notNullValue(),
+			hasLocalId(localItemId),
+			hasStatus("REQUESTED"),
+			hasRawStatus("CREATED")
+		));
+	}
+
 	@ParameterizedTest
-	@ValueSource(strings = {"CREATED", "CANCELLED", "ERROR"})
+	@ValueSource(strings = {"CANCELLED", "ERROR"})
 	void shouldReturnUnmappedTransactionStatusForAnyOtherStatus(String transactionStatus) {
 		// Arrange
 		final var localRequestId = randomUUID().toString();

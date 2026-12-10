@@ -8,6 +8,7 @@ import io.micronaut.context.annotation.Parameter;
 import io.micronaut.context.annotation.Prototype;
 import lombok.extern.slf4j.Slf4j;
 import org.olf.dcb.core.interaction.*;
+import org.olf.dcb.core.interaction.HoldPlacementLookup;
 import org.olf.dcb.core.interaction.Patron;
 import org.olf.dcb.core.interaction.folio.MaterialTypeToItemTypeMappingService;
 import org.olf.dcb.core.interaction.koha.dto.*;
@@ -146,6 +147,8 @@ public class KohaHostLmsClient implements HostLmsClient {
 	private final RulesetCacheInvalidator cacheInvalidator;
 	private final HostLmsService hostLmsService;
 	private final ConsortiumService consortiumService;
+	private final PatronNameMatch patronNameMatch;
+	private final boolean acceptsFirstName;
 	private final KohaClientConfig config;
 	// Null unless ncip-checkin-fallback is on with its address and token
 	private final NcipAdaptor ncipCheckIn;
@@ -196,8 +199,12 @@ public class KohaHostLmsClient implements HostLmsClient {
 		ObjectRulesService objectRulesService,
 		RulesetCacheInvalidator cacheInvalidator,
 		HostLmsService hostLmsService,
-		ConsortiumService consortiumService) {
+		ConsortiumService consortiumService,
+		PatronNameMatch patronNameMatch,
+		KohaPatronAuthConfig patronAuthConfig) {
 		this.hostLms = hostLms;
+		this.patronNameMatch = patronNameMatch;
+		this.acceptsFirstName = patronAuthConfig.getKohaAcceptsFirstName();
 		this.client = kohaClientFactory.createClientFor(hostLms);
 		this.referenceValueMappingService = referenceValueMappingService;
 		this.materialTypeToItemTypeMappingService = materialTypeToItemTypeMappingService;
@@ -464,17 +471,20 @@ public class KohaHostLmsClient implements HostLmsClient {
 
 	// The same rule as Sierra: the name given starts one of the names on record
 	private Mono<Patron> validateByName(String cardnumber, String name) {
-		if (isBlank(name)) {
+		if (!PatronNameMatch.hasEnoughLetters(name)) {
 			return Mono.empty();
 		}
 
+		// Koha keeps the surname in its own field, and the mapped names drop whichever name is missing
 		return client.getPatronByCardnumber(cardnumber)
 			.filter(patrons -> patrons.length > 0)
-			.map(patrons -> mapKohaPatronToDcbPatron(patrons[0]))
-			.flatMap(this::enrichWithCanonicalPatronType)
-			.filter(patron -> patron.getLocalNames().stream()
-				.filter(Objects::nonNull)
-				.anyMatch(known -> known.toLowerCase().trim().startsWith(name.toLowerCase().trim())));
+			.flatMap(patrons -> {
+				final var surnames = Stream.ofNullable(patrons[0].getSurname()).toList();
+
+				return enrichWithCanonicalPatronType(mapKohaPatronToDcbPatron(patrons[0]))
+					.filter(patron -> patronNameMatch.accepts(name,
+						acceptsFirstName ? patron.getLocalNames() : surnames, surnames));
+			});
 	}
 
 	private static boolean isRefusal(Throwable error) {
@@ -2002,13 +2012,30 @@ public class KohaHostLmsClient implements HostLmsClient {
 				? client.placeHoldRequestOverridingPatronBlocks(holdRequest)
 				: client.placeHoldRequest(holdRequest);
 
-			return placement
+			final Mono<LocalRequest> place = placement
 				.onErrorMap(KohaHostLmsClient::isHoldRefusal,
 					refused -> holdRefused(refused, parameters, pickupLibraryId))
 				.map(response -> mapKohaHoldToLocalRequest(response, parameters))
 				.doOnSubscribe(s -> log.info("Submitting Koha HOLD patron={} item={} pickupLibrary={}",
 					parameters.getLocalPatronId(), parameters.getLocalItemId(), pickupLibraryId));
+
+			final Mono<LocalRequest> lookForIt = Mono.defer(() -> activeHoldPlacedFor(parameters));
+
+			return lookForIt.switchIfEmpty(Mono.defer(() ->
+				HoldPlacementLookup.lookAfterUnknownOutcome(place, lookForIt, getHostLmsCode())));
 		});
+	}
+
+	// At most 50 rows: the active holds on one record, which for DCB's own records is DCB's hold alone
+	private Mono<LocalRequest> activeHoldPlacedFor(PlaceHoldRequestParameters parameters) {
+		return client.getActiveHoldsForBiblio(parameters.getLocalBibId(), 50)
+			.flatMapMany(Flux::fromArray)
+			.filter(hold -> Objects.equals(String.valueOf(hold.getPatronId()), parameters.getLocalPatronId())
+				&& Objects.equals(String.valueOf(hold.getItemId()), parameters.getLocalItemId()))
+			.next()
+			.map(hold -> mapKohaHoldToLocalRequest(hold, parameters))
+			.doOnNext(hold -> log.info("Hold {} for patron request {} is already in {}; not placing another",
+				hold.getLocalId(), parameters.getPatronRequestId(), getHostLmsCode()));
 	}
 
 	/**

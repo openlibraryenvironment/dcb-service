@@ -24,6 +24,8 @@ import jakarta.validation.constraints.NotNull;
 public interface DiscoveryConfig {
 	String ROOT = "dcb.discovery";
 	String ENABLED = ROOT + ".enabled";
+	/** Off unless set: the changed-since feed waits on its index and a decision on who may see it. */
+	String REQUEST_CHANGES_ENABLED = ROOT + ".request-changes.enabled";
 
 	/** The audience a patron assertion must name. This DCB, and not some other one. */
 	@NotBlank

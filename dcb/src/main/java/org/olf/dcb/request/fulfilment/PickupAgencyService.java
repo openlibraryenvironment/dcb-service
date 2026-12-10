@@ -1,13 +1,16 @@
 package org.olf.dcb.request.fulfilment;
 
 import static org.olf.dcb.core.interaction.HostLmsRequest.HOLD_MISSING;
+import static org.olf.dcb.request.fulfilment.CleanupStep.Agency.PICKUP;
+import static org.olf.dcb.request.fulfilment.CleanupStep.Step.BIB;
+import static org.olf.dcb.request.fulfilment.CleanupStep.Step.HOLD;
+import static org.olf.dcb.request.fulfilment.CleanupStep.Step.ITEM;
 import static org.olf.dcb.request.fulfilment.PatronRequestAuditService.auditThrowable;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValue;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrThrow;
 
 import java.util.HashMap;
-import java.util.function.Function;
 
 import org.olf.dcb.core.UnexpectedlyNullProblem;
 import org.olf.dcb.core.interaction.CancelHoldRequestParameters;
@@ -57,126 +60,95 @@ public class PickupAgencyService {
 				.flatMap(audit -> Mono.just(requestWorkflowContext));
 		}
 
-		// The borrower cleanup's order: a hold outlives the item it points at otherwise
-		return Mono.just(pickupSystem)
-			.flatMap(client -> deleteHoldIfPresent(client, patronRequest).thenReturn(client))
-			.flatMap(client -> deleteItemIfPresent(client, patronRequest))
-			.flatMap(client -> deleteBibIfPresent(client, patronRequest))
+		final var steps = new CleanupStepAudit(patronRequestAuditService, patronRequest);
+
+		// The borrower cleanup's order: a hold outlives the item it points at otherwise. The item and bib
+		// deletes go ahead whatever happened to the hold.
+		return deleteHoldIfPresent(steps, pickupSystem, pickupSystemCode, patronRequest)
+			.flatMap(hold -> deleteItemIfPresent(steps, pickupSystem, pickupSystemCode, patronRequest, hold)
+				.then(Mono.defer(() -> deleteBibIfPresent(steps, pickupSystem, pickupSystemCode, patronRequest, hold))))
 			.thenReturn(requestWorkflowContext);
 	}
 
-	private Mono<String> deleteHoldIfPresent(HostLmsClient client, PatronRequest patronRequest) {
+	private Mono<CleanupStep> deleteHoldIfPresent(CleanupStepAudit steps, HostLmsClient client,
+		String pickupSystemCode, PatronRequest patronRequest) {
+
 		final var pickupHoldId = patronRequest.getPickupRequestId();
 		final var pickupPatronId = patronRequest.getPickupPatronId();
+		final var hold = CleanupStep.of(PICKUP, HOLD, pickupSystemCode, pickupHoldId);
+
+		final var data = new HashMap<String, Object>();
+		data.put("pickupRequestId", getValue(pickupHoldId, "No value present"));
+
+		if (pickupHoldId == null) {
+			return steps.record(hold.noRecord(), data);
+		}
+
+		final var existing = HostLmsRequest.builder().localId(pickupHoldId).localPatronId(pickupPatronId).build();
 
 		final var deleteCommand = DeleteCommand.builder()
 			.requestId(pickupHoldId)
 			.patronId(pickupPatronId)
 			.build();
 
-		return checkHoldExists(client, patronRequest, "Delete")
-			.flatMap(id -> client.deleteHold(deleteCommand))
-			// Catch any skipped deletions
-			.switchIfEmpty(Mono.defer(() -> Mono.just("OK")))
-			.onErrorResume(logAndReturnErrorString("Delete pickup hold : Failed", patronRequest));
+		return steps.deleteIfExists(hold,
+			Mono.defer(() -> client.getRequest(existing))
+				.map(found -> found.getLocalId() != null && !HOLD_MISSING.equals(found.getStatus())),
+			() -> client.deleteHold(deleteCommand), data, null);
 	}
 
-	public Mono<HostLmsClient> deleteItemIfPresent(HostLmsClient client, PatronRequest patronRequest) {
+	private Mono<CleanupStep> deleteItemIfPresent(CleanupStepAudit steps, HostLmsClient client,
+		String pickupSystemCode, PatronRequest patronRequest, CleanupStep hold) {
+
 		final var pickupItemId = getValueOrNull(patronRequest, PatronRequest::getPickupItemId);
 		final var pickupItemStatus = getValueOrNull(patronRequest, PatronRequest::getPickupItemStatus);
+		final var item = CleanupStep.of(PICKUP, ITEM, pickupSystemCode, pickupItemId);
 
-		if (pickupItemId != null && !"MISSING".equals(pickupItemStatus)) {
+		final var data = new HashMap<String, Object>();
+		data.put("pickupItemId", getValue(pickupItemId, "No value present"));
+		data.put("pickupItemStatus", getValue(pickupItemStatus, "No value present"));
 
-			final var bibId = getValueOrNull(patronRequest, PatronRequest::getPickupBibId);
-			final var holdingsId = getValueOrNull(patronRequest, PatronRequest::getPickupHoldingId);
-			final var deleteCommand = DeleteCommand.builder()
-				.itemId(pickupItemId)
-				.bibId(bibId)
-				.holdingsId(holdingsId)
-				.build();
-
-			return checkItemExists(client, pickupItemId, patronRequest)
-				.flatMap(_client -> _client.deleteItem(deleteCommand))
-
-				// Catch any skipped deletions
-				.switchIfEmpty(Mono.defer(() -> Mono.just("OK")))
-
-				// Genuine error we didn't account for
-				.onErrorResume(logAndReturnErrorString("Delete pickup item : Failed", patronRequest))
-				.thenReturn(client);
+		if (pickupItemId == null) {
+			return steps.record(item.noRecord(), data);
 		}
-		else {
-			final var message = "Delete pickup item : Skipped";
-			final var auditData = new HashMap<String, Object>();
-			auditData.put("pickupItemId", patronRequest.getPickupItemId() != null ? patronRequest.getPickupItemId() : "No value present");
-			auditData.put("pickupItemStatus", getValue(pickupItemStatus, "No value present"));
-			return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
-				.flatMap(audit -> Mono.just(client));
+
+		if ("MISSING".equals(pickupItemStatus)) {
+			return steps.record(item.lastFoundMissing(), data);
 		}
-	}
 
-	private Function<Throwable, Mono<String>> logAndReturnErrorString(String message, PatronRequest patronRequest) {
-		return error -> {
-			final var auditData = new HashMap<String, Object>();
-			auditThrowable(auditData, "Throwable", error);
-
-			return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
-				.flatMap(audit -> Mono.just("Error"));
-		};
-	}
-
-	private Mono<HostLmsClient> checkItemExists(HostLmsClient client, String pickupItemId, PatronRequest patronRequest) {
-		final var pickupRequestId = getValueOrNull(patronRequest, PatronRequest::getPickupRequestId);
-
-		final var hostLmsItem = HostLmsItem.builder()
+		final var existing = HostLmsItem.builder()
 			.localId(pickupItemId)
-			.localRequestId(pickupRequestId)
+			.localRequestId(getValueOrNull(patronRequest, PatronRequest::getPickupRequestId))
 			.holdingId(getValueOrNull(patronRequest, PatronRequest::getPickupHoldingId))
 			.bibId(getValueOrNull(patronRequest, PatronRequest::getPickupBibId))
 			.build();
 
-		return client.getItem(hostLmsItem)
-			.flatMap(item -> {
+		final var deleteCommand = DeleteCommand.builder()
+			.itemId(pickupItemId)
+			.bibId(getValueOrNull(patronRequest, PatronRequest::getPickupBibId))
+			.holdingsId(getValueOrNull(patronRequest, PatronRequest::getPickupHoldingId))
+			.build();
 
-				// if the item exists a local id will be present
-				if (item != null && item.getLocalId() != null) {
-
-					// return the client to proceed with deletion
-					return Mono.just(client);
-				}
-
-				// no local id to delete, skip delete by passing back an empty
-				final var message = "Delete pickup item : Skipped";
-				final var auditData = new HashMap<String, Object>();
-				auditData.put("item", item);
-				return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData).then(Mono.<HostLmsClient>empty());
-			})
-			.onErrorResume(error -> {
-				// we encountered an error when confirming the item exists
-				final var message = "Delete pickup item : Skipped";
-				final var auditData = new HashMap<String, Object>();
-				auditThrowable(auditData, "Throwable", error);
-				return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData).then(Mono.empty());
-			});
+		return steps.deleteIfExists(item,
+			Mono.defer(() -> client.getItem(existing)).map(found -> found.getLocalId() != null),
+			() -> client.deleteItem(deleteCommand), data, hold);
 	}
 
-	public Mono<HostLmsClient> deleteBibIfPresent(HostLmsClient client, PatronRequest patronRequest) {
-		if (patronRequest.getPickupBibId() != null) {
-			final var pickupBibId = patronRequest.getPickupBibId();
+	private Mono<CleanupStep> deleteBibIfPresent(CleanupStepAudit steps, HostLmsClient client,
+		String pickupSystemCode, PatronRequest patronRequest, CleanupStep hold) {
 
-			return client.deleteBib(pickupBibId)
-				// Genuine error we didn't account for
-				.onErrorResume(logAndReturnErrorString("Delete pickup bib : Failed", patronRequest))
-				.thenReturn(client);
+		final var pickupBibId = patronRequest.getPickupBibId();
+		final var bib = CleanupStep.of(PICKUP, BIB, pickupSystemCode, pickupBibId);
+
+		final var data = new HashMap<String, Object>();
+		data.put("pickupBibId", getValue(pickupBibId, "No value present"));
+
+		if (pickupBibId == null) {
+			return steps.record(bib.noRecord(), data);
 		}
-    else {
-			final var message = "Delete pickup bib : Skipped";
-			final var auditData = new HashMap<String, Object>();
-			auditData.put("pickupBibId", patronRequest.getPickupBibId() != null ? patronRequest.getPickupBibId() : "No value present");
-			return patronRequestAuditService.addAuditEntry(patronRequest, message, auditData)
-				.flatMap(audit -> Mono.just(client));
-    }
-  }
+
+		return steps.delete(bib, Mono.defer(() -> client.deleteBib(pickupBibId)), data, hold);
+	}
 
 	private Mono<String> checkHoldExists(HostLmsClient client, PatronRequest patronRequest, String operation) {
 		final var pickupRequestId = patronRequest.getPickupRequestId();

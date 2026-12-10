@@ -25,7 +25,6 @@ import org.olf.dcb.storage.HostLmsRepository;
 import org.olf.dcb.core.clustering.RecordClusteringService;
 import org.olf.dcb.core.interaction.PingResponse;
 
-import io.micrometer.core.annotation.Timed;
 import services.k_int.federation.reactor.ReactorFederatedLockService;
 import services.k_int.micronaut.scheduling.processor.AppTask;
 
@@ -737,7 +736,6 @@ public class HouseKeepingService {
   }
 
 
-  @Timed("tracking.run")
   @AppTask
   @Scheduled(initialDelay = "2m", fixedDelay = "${dcb.task.housekeeping.interval:24h}")
   public Mono<String> initiateAudit() {

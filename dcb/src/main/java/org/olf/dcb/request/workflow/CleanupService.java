@@ -18,7 +18,7 @@ public class CleanupService {
 
 	public Mono<RequestWorkflowContext> cleanup(RequestWorkflowContext ctx) {
 		return Mono.just(ctx)
-			.flatMap(supplyingAgencyService::cleanUp)
+			.flatMap(supplyingAgencyService::cleanUpEveryHold)
 			.flatMap(borrowingAgencyService::cleanUp)
 			.flatMap(pickupAgencyService::cleanUp);
 	}

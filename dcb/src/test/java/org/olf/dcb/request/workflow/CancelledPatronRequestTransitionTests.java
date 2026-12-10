@@ -5,6 +5,7 @@ import static org.hamcrest.CoreMatchers.allOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 import static org.olf.dcb.core.interaction.HostLmsRequest.HOLD_CONFIRMED;
@@ -419,6 +420,55 @@ class CancelledPatronRequestTransitionTests {
 			.toList();
 
 		assertThat(auditList, hasSize(1));
+	}
+
+	@Test
+	void aSupplierHoldTheLenderCannotBeAskedAboutIsAuditedAsASkippedCancel() {
+		// Arrange
+		final var patron = Patron.builder()
+			.id(randomUUID())
+			.build();
+
+		patronFixture.savePatron(patron);
+		final var virtualPatronIdentity = patronFixture.saveIdentityAndReturn(patron, supplierHostLMS, "007",
+			false, "-", "LOCAL_SYSTEM_CODE", null);
+
+		final var patronRequest = PatronRequest.builder()
+			.id(randomUUID())
+			.patron(patron)
+			.status(REQUEST_PLACED_AT_BORROWING_AGENCY)
+			.localRequestStatus(HOLD_MISSING)
+			.build();
+
+		patronRequestsFixture.savePatronRequest(patronRequest);
+
+		// Sierra hold ids are numbers, so the adapter fails before it asks Sierra anything
+		final var unreadableHoldId = "not-a-sierra-hold-id";
+
+		supplierRequestsFixture.saveSupplierRequest(
+			SupplierRequest.builder()
+				.id(randomUUID())
+				.localStatus(HOLD_CONFIRMED)
+				.localId(unreadableHoldId)
+				.localItemId("647375678")
+				.localItemBarcode("26123553")
+				.patronRequest(patronRequest)
+				.hostLmsCode(SUPPLYING_HOST_LMS_CODE)
+				.virtualIdentity(virtualPatronIdentity)
+				.build());
+
+		// Act
+		final var updatedPatronRequest = attemptCancelledPatronRequestTransition(patronRequest);
+
+		// Assert
+		assertThat(updatedPatronRequest, hasStatus(CANCELLED));
+
+		final var auditList = mapStream(patronRequestsFixture.findAuditEntries(updatedPatronRequest),
+				PatronRequestAudit::getBriefDescription)
+			.filter(description -> description.contains("supplier hold : Skipped"))
+			.toList();
+
+		assertThat(auditList, contains("Cancel supplier hold : Skipped"));
 	}
 
 	@Test

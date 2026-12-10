@@ -102,6 +102,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.TestInstance;
 import org.mockserver.client.MockServerClient;
 import org.olf.dcb.core.interaction.Bib;
@@ -166,6 +167,10 @@ import services.k_int.test.mockserver.MockServerMicronautTest;
 @TestInstance(PER_CLASS)
 class PolarisLmsClientTests {
 	private static final String CATALOGUING_HOST_LMS_CODE = "polaris-cataloguing";
+	private static final String TITLE_HOLDS_HOST_LMS_CODE = "polaris-title-holds";
+	private static final String TITLE_UNFILLED_HOST_LMS_CODE = "polaris-title-unfilled";
+	private static final String TITLE_PER_COPY_HOST_LMS_CODE = "polaris-title-per-copy";
+	private static final String TITLE_PER_COPY_LISTED_HOST_LMS_CODE = "polaris-title-per-copy-listed";
 
 	// Polaris block type raised by a lapsed address check date (verify patron data)
 	private static final int VERIFY_PATRON_DATA_BLOCK = 3;
@@ -221,6 +226,24 @@ class PolarisLmsClientTests {
 			secret, baseUrl, domain, key, secret, "default-agency-code",
 			ILL_LOCATION_ID, Map.of("override-blocks-at-checkout", false));
 
+		hostLmsFixture.createPolarisHostLms(TITLE_HOLDS_HOST_LMS_CODE, key,
+			secret, baseUrl, domain, key, secret, "default-agency-code",
+			ILL_LOCATION_ID, Map.of("renewal-blocking-holds", "title"));
+
+		hostLmsFixture.createPolarisHostLms(TITLE_UNFILLED_HOST_LMS_CODE, key,
+			secret, baseUrl, domain, key, secret, "default-agency-code",
+			ILL_LOCATION_ID, Map.of("renewal-blocking-holds", "title-unfilled"));
+
+		hostLmsFixture.createPolarisHostLms(TITLE_PER_COPY_HOST_LMS_CODE, key,
+			secret, baseUrl, domain, key, secret, "default-agency-code",
+			ILL_LOCATION_ID, Map.of("renewal-blocking-holds", "title-per-copy", "renewal-blocking-title-holds-per-copy", 2));
+
+		hostLmsFixture.createPolarisHostLms(TITLE_PER_COPY_LISTED_HOST_LMS_CODE, key,
+			secret, baseUrl, domain, key, secret, "default-agency-code",
+			ILL_LOCATION_ID, Map.of("renewal-blocking-holds", "title-per-copy", "renewal-blocking-title-holds-per-copy", 2,
+				"renewal-blocking-copy-statuses", List.of("In", "Out", "Held", "Transferred", "In-Transit", "Shelving",
+					"Routed", "EContent External Loan")));
+
 		mockPolarisFixture = new MockPolarisFixture(host,
 			mockServerClient, testResourceLoaderProvider);
 	}
@@ -229,12 +252,14 @@ class PolarisLmsClientTests {
 	void beforeEach() {
 		mockPolarisFixture.mockPapiStaffAuthentication();
 		mockPolarisFixture.mockAppServicesStaffAuthentication();
+		mockPolarisFixture.mockNoLocalHoldsUnlessMocked();
 
 		referenceValueMappingFixture.deleteAll();
 
 		// Tests mock different status lists for the same hosts
 		List.of(CATALOGUING_HOST_LMS_CODE, CIRCULATING_HOST_LMS_CODE, ILL_FLOW_HOST_LMS_CODE,
-			NO_CHECKOUT_OVERRIDE_HOST_LMS_CODE).forEach(referenceDataCache::invalidate);
+			NO_CHECKOUT_OVERRIDE_HOST_LMS_CODE, TITLE_HOLDS_HOST_LMS_CODE, TITLE_UNFILLED_HOST_LMS_CODE,
+			TITLE_PER_COPY_HOST_LMS_CODE, TITLE_PER_COPY_LISTED_HOST_LMS_CODE).forEach(referenceDataCache::invalidate);
 	}
 
 	@Test
@@ -1095,6 +1120,43 @@ class PolarisLmsClientTests {
 			hasRequestedItemId(localItemId),
 			hasRequestedItemBarcode(localItemBarcode)
 		));
+	}
+
+	@ParameterizedTest(name = "SysHoldStatusID {0}")
+	@ValueSource(ints = { 8, 18 })
+	void shouldNotPlaceAnotherHoldWhileTheOneAlreadyPlacedIsUnclaimedOrLocated(int sysHoldStatusId) {
+		final var localItemId = generateNumericLocalId();
+		final var localItemBarcode = generateBarcode();
+		final var bibId = generateNumericLocalId();
+
+		mockGetItem(localItemId, localItemBarcode, bibId);
+		mockGetBibId(bibId);
+
+		final var patronId = generateNumericLocalId();
+		final var localHoldId = generateNumericLocalId();
+		final var note = "DCB Testing hold already placed " + randomUUID();
+
+		mockPolarisFixture.mockListPatronLocalHolds(patronId, SysHoldRequest.builder()
+			.sysHoldRequestID(localHoldId)
+			.sysHoldStatusID(sysHoldStatusId)
+			.bibliographicRecordID(bibId)
+			.pacDisplayNotes(note)
+			.build());
+		mockPolarisFixture.mockGetHold(localHoldId, libraryHold(localItemId, localItemBarcode, "Located"));
+
+		final var client = hostLmsFixture.createClient(CATALOGUING_HOST_LMS_CODE);
+
+		final var localRequest = singleValueFrom(client.placeHoldRequestAtSupplyingAgency(
+			PlaceHoldRequestParameters.builder()
+				.localPatronId(convertIntegerToString(patronId))
+				.localItemId(convertIntegerToString(localItemId))
+				.pickupLocationCode(generateNumericLocalIdAsString())
+				.note(note)
+				.patronRequestId(randomUUID().toString())
+				.build()));
+
+		assertThat(localRequest, hasLocalId(localHoldId));
+		mockPolarisFixture.verifyNoWorkflowStartedWithBodyContaining(note);
 	}
 
 	@Test
@@ -2745,6 +2807,234 @@ class PolarisLmsClientTests {
 	}
 
 	@Test
+	void shouldCountTitleHoldsInTheCopysQueueWhenTheLibraryBlocksRenewalOnThem() {
+		final var localItemId = loanedItemWithOneTitleHold();
+
+		final var localItem = singleValueFrom(hostLmsFixture.createClient(TITLE_HOLDS_HOST_LMS_CODE)
+			.getItem(HostLmsItem.builder().localId(String.valueOf(localItemId)).build()));
+
+		assertThat(localItem.getHoldCount(), is(1));
+		assertThat(localItem.getTitleHoldCount(), is(1));
+	}
+
+	@Test
+	void shouldNotCountTitleHoldsWhenTheLibraryBlocksRenewalOnItemHoldsOnly() {
+		final var localItemId = loanedItemWithOneTitleHold();
+
+		final var localItem = getItem(localItemId);
+
+		assertThat(localItem.getHoldCount(), is(0));
+	}
+
+	@Test
+	void shouldCountOnlyTitleHoldsBeyondTheLibrarysNumberPerCopyLeavingOutCopiesMissingOrBilled() {
+		final var bibId = generateNumericLocalId();
+		final var localItemId = loanedItemWithTitleHolds(bibId, 5);
+
+		mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
+			copy(localItemId, bibId, checkedOutCirculationStatus()),
+			copy(generateNumericLocalId(), bibId, "Available"),
+			copy(generateNumericLocalId(), bibId, "Missing"),
+			copy(generateNumericLocalId(), bibId, "Billed")));
+		mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus(), availableStatus(),
+			status(10, "Missing", "Missing"), status(7, "Lost", "Billed")));
+
+		final var localItem = getItem(TITLE_PER_COPY_HOST_LMS_CODE, localItemId);
+
+		assertThat("5 title holds, 2 copies that could fill them at 2 each: 1 beyond", localItem.getHoldCount(), is(1));
+		assertThat(localItem.getTitleHoldCount(), is(1));
+	}
+
+	@Test
+	void shouldCountOnlyTitleHoldsTheShelfCannotFillWhereTheLibraryChoseUnfilled() {
+		final var bibId = generateNumericLocalId();
+		final var localItemId = loanedItemWithTitleHolds(bibId, 2);
+
+		mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
+			copy(localItemId, bibId, checkedOutCirculationStatus()),
+			copy(generateNumericLocalId(), bibId, "Available"),
+			copy(generateNumericLocalId(), bibId, checkedOutCirculationStatus())));
+		mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus(), availableStatus()));
+
+		final var localItem = getItem(TITLE_UNFILLED_HOST_LMS_CODE, localItemId);
+
+		assertThat(localItem.getHoldCount(), is(1));
+		assertThat(localItem.getTitleHoldCount(), is(1));
+	}
+
+	@Test
+	void aCopyWhoseStatusIsNotOneThatCountsDoesNotCount() {
+		final var bibId = generateNumericLocalId();
+		final var localItemId = loanedItemWithTitleHolds(bibId, 5);
+
+		mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
+			copy(localItemId, bibId, checkedOutCirculationStatus()),
+			copy(generateNumericLocalId(), bibId, "Mended")));
+		mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus(), status(20, "Mended", "Mended")));
+
+		final var localItem = getItem(TITLE_PER_COPY_HOST_LMS_CODE, localItemId);
+
+		assertThat("5 title holds, 1 copy that counts at 2: 3 beyond", localItem.getHoldCount(), is(3));
+		assertThat(localItem.getTitleHoldCount(), is(3));
+	}
+
+	@Test
+	void aCopyWhoseStatusIsNotInTheLibrarysListDoesNotCount() {
+		final var bibId = generateNumericLocalId();
+		final var localItemId = loanedItemWithTitleHolds(bibId, 5);
+
+		mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
+			copy(localItemId, bibId, checkedOutCirculationStatus()),
+			copy(generateNumericLocalId(), bibId, "A status the library renamed")));
+		mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus()));
+
+		final var localItem = getItem(TITLE_PER_COPY_HOST_LMS_CODE, localItemId);
+
+		assertThat("5 title holds, 1 copy that counts at 2: 3 beyond", localItem.getHoldCount(), is(3));
+	}
+
+	@Test
+	void copiesOnOrderOrDamagedDoNotCount() {
+		final var bibId = generateNumericLocalId();
+		final var localItemId = loanedItemWithTitleHolds(bibId, 5);
+
+		mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
+			copy(localItemId, bibId, checkedOutCirculationStatus()),
+			copy(generateNumericLocalId(), bibId, "On Order"),
+			copy(generateNumericLocalId(), bibId, "Damaged")));
+		mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus(), status(13, "On-Order", "On Order"),
+			status(16, "Damaged", "Damaged")));
+
+		final var localItem = getItem(TITLE_PER_COPY_HOST_LMS_CODE, localItemId);
+
+		assertThat("5 title holds, 1 copy that counts at 2: 3 beyond", localItem.getHoldCount(), is(3));
+	}
+
+	@Test
+	void copiesHeldOrTransferredCount() {
+		final var bibId = generateNumericLocalId();
+		final var localItemId = loanedItemWithTitleHolds(bibId, 7);
+
+		mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
+			copy(localItemId, bibId, checkedOutCirculationStatus()),
+			copy(generateNumericLocalId(), bibId, "On hold shelf"),
+			copy(generateNumericLocalId(), bibId, "In transit to pickup")));
+		mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus(), status(4, "Held", "On hold shelf"),
+			status(5, "Transferred", "In transit to pickup")));
+
+		final var localItem = getItem(TITLE_PER_COPY_HOST_LMS_CODE, localItemId);
+
+		assertThat("7 title holds, 3 copies that count at 2: 1 beyond", localItem.getHoldCount(), is(1));
+	}
+
+	@Test
+	void aCopyPolarisDoesNotMarkHoldableCountsForNeitherChoice() {
+		final var bibId = generateNumericLocalId();
+		final var localItemId = loanedItemWithTitleHolds(bibId, 5);
+
+		mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
+			copy(localItemId, bibId, checkedOutCirculationStatus()),
+			notHoldableCopy(generateNumericLocalId(), bibId, "Available")));
+		mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus(), availableStatus()));
+
+		assertThat("title-per-copy: 5 title holds, 1 copy that counts at 2: 3 beyond",
+			getItem(TITLE_PER_COPY_HOST_LMS_CODE, localItemId).getHoldCount(), is(3));
+
+		final var otherBibId = generateNumericLocalId();
+		final var otherItemId = loanedItemWithTitleHolds(otherBibId, 2);
+
+		mockPolarisFixture.mockGetItemsForBib(otherBibId, List.of(
+			copy(otherItemId, otherBibId, checkedOutCirculationStatus()),
+			notHoldableCopy(generateNumericLocalId(), otherBibId, "Available")));
+
+		assertThat("title-unfilled: no copy on the shelf can fill either title hold",
+			getItem(TITLE_UNFILLED_HOST_LMS_CODE, otherItemId).getHoldCount(), is(2));
+	}
+
+	@Test
+	void aListTheLibrarySetsReplacesTheStatusesThatCount() {
+		final var bibId = generateNumericLocalId();
+		final var localItemId = loanedItemWithTitleHolds(bibId, 5);
+
+		mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
+			copy(localItemId, bibId, checkedOutCirculationStatus()),
+			copy(generateNumericLocalId(), bibId, "In Processing")));
+		mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus(), status(15, "In-Process", "In Processing")));
+
+		assertThat("By default In-Process counts: 2 copies at 2, 1 beyond",
+			getItem(TITLE_PER_COPY_HOST_LMS_CODE, localItemId).getHoldCount(), is(1));
+		assertThat("The library's list leaves In-Process out: 1 copy at 2, 3 beyond",
+			getItem(TITLE_PER_COPY_LISTED_HOST_LMS_CODE, localItemId).getHoldCount(), is(3));
+	}
+
+	private HostLmsItem getItem(String hostLmsCode, Integer localItemId) {
+		return singleValueFrom(hostLmsFixture.createClient(hostLmsCode)
+			.getItem(HostLmsItem.builder().localId(String.valueOf(localItemId)).build()));
+	}
+
+	private static ItemGetRow copy(Integer itemId, Integer bibId, String circStatus) {
+		return ItemGetRow.builder().ItemRecordID(itemId).BibliographicRecordID(bibId).CircStatus(circStatus)
+			.Holdable(true).build();
+	}
+
+	private static ItemGetRow notHoldableCopy(Integer itemId, Integer bibId, String circStatus) {
+		return ItemGetRow.builder().ItemRecordID(itemId).BibliographicRecordID(bibId).CircStatus(circStatus)
+			.Holdable(false).build();
+	}
+
+	private static PolarisLmsClient.PolarisItemStatus status(int id, String name, String description) {
+		return PolarisLmsClient.PolarisItemStatus.builder()
+			.itemStatusID(id).name(name).description(description).bannerText(description).build();
+	}
+
+	// A copy of the given title on loan, whose queue holds that many active title-level holds
+	private Integer loanedItemWithTitleHolds(Integer bibId, int titleHolds) {
+		final var localItemId = generateNumericLocalId();
+		final var holdIds = java.util.stream.IntStream.range(0, titleHolds).mapToObj(i -> generateNumericLocalId()).toList();
+
+		mockPolarisFixture.mockGetItem(localItemId,
+			ItemRecordFull.builder()
+				.itemRecordID(localItemId)
+				.barcode(generateBarcode())
+				.itemStatusDescription(checkedOutCirculationStatus())
+				.circulationData(CirculationData.builder().renewalCount(0).build())
+				.bibInfo(BibInfo.builder().bibliographicRecordID(bibId).canItemBeRenewed(true).build())
+				.build());
+		mockPolarisFixture.mockGetItemHolds(localItemId, "{ \"TotalCount\": %d, \"Offset\": 0, \"Reservations\": [ %s ] }"
+			.formatted(titleHolds, holdIds.stream()
+				.map(id -> "{ \"SysHoldRequestID\": %d, \"SysHoldStatusID\": 3 }".formatted(id))
+				.collect(java.util.stream.Collectors.joining(", "))));
+		holdIds.forEach(id -> mockPolarisFixture.mockGetHold(id, LibraryHold.builder().sysHoldStatus("Active").build()));
+
+		return localItemId;
+	}
+
+	// A copy on loan whose queue holds one title-level hold, which Polaris lists with no item barcode
+	private Integer loanedItemWithOneTitleHold() {
+		final var localItemId = generateNumericLocalId();
+		final var holdId = generateNumericLocalId();
+
+		mockPolarisFixture.mockGetItem(localItemId,
+			ItemRecordFull.builder()
+				.itemRecordID(localItemId)
+				.barcode(generateBarcode())
+				.itemStatusDescription(checkedOutCirculationStatus())
+				.circulationData(CirculationData.builder().renewalCount(0).build())
+				.bibInfo(BibInfo.builder()
+					.bibliographicRecordID(generateNumericLocalId())
+					.canItemBeRenewed(true)
+					.build())
+				.build());
+		mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus()));
+		mockPolarisFixture.mockGetItemHolds(localItemId, """
+			{ "TotalCount": 1, "Offset": 0, "Reservations": [ { "SysHoldRequestID": %d, "SysHoldStatusID": 3 } ] }"""
+			.formatted(holdId));
+		mockPolarisFixture.mockGetHold(holdId, LibraryHold.builder().sysHoldStatus("Active").build());
+
+		return localItemId;
+	}
+
+	@Test
 	void shouldNotCountAHoldWhoseDetailCannotBeReadWhenReadingAvailability() {
 		// Arrange - the same unreadable hold, met while working out what can be lent
 		defineItemTypeRangeMapping();
@@ -2891,6 +3181,38 @@ class PolarisLmsClientTests {
 
 		// Assert
 		assertThat(response, is("OK"));
+	}
+
+	// The second run of the in-transit step: see RepeatableStepsArchitectureTests
+	@Test
+	void shouldNotCheckInAgainAnItemAlreadyInTransit() {
+		// Arrange
+		final var localItemId = generateNumericLocalId();
+		final var barcode = generateBarcode();
+
+		mockPolarisFixture.mockGetItem(localItemId, ItemRecordFull.builder()
+			.itemRecordID(localItemId)
+			.barcode(barcode)
+			.itemStatusDescription("In-Transit")
+			.bibInfo(BibInfo.builder().bibliographicRecordID(generateNumericLocalId()).build())
+			.build());
+		mockPolarisFixture.mockGetItemStatuses(List.of(PolarisLmsClient.PolarisItemStatus.builder()
+			.bannerText("In-Transit")
+			.description("In-Transit")
+			.itemStatusID(6)
+			.name("In-Transit")
+			.build()));
+
+		// Act
+		final var client = hostLmsFixture.createClient(CATALOGUING_HOST_LMS_CODE);
+
+		final var response = singleValueFrom(client.updateItemStatus(
+			HostLmsItem.builder().localId(String.valueOf(localItemId)).build(), CanonicalItemState.TRANSIT));
+
+		// Assert
+		assertThat(response, is("OK"));
+		// The request log is shared by this class's tests, so only a check-in of this copy counts
+		mockPolarisFixture.verifyWorkflowBodyNeverContains(barcode);
 	}
 
 	@Test
