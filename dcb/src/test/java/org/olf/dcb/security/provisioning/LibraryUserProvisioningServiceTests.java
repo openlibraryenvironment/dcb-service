@@ -16,6 +16,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.model.LibraryUserAccount;
 import org.olf.dcb.storage.LibraryRepository;
 import org.olf.dcb.storage.LibraryUserAccountRepository;
@@ -96,7 +97,7 @@ class LibraryUserProvisioningServiceTests {
 	}
 
 	private LibraryUserAccount setEnabled(boolean enabled) {
-		return service.setEnabled(ACCOUNT_ID, enabled, "a-consortium-admin", null, null, null)
+		return service.setEnabled(ACCOUNT_ID, enabled, AuditContext.person(null, null, "a-consortium-admin"), null, null, null)
 			.block();
 	}
 

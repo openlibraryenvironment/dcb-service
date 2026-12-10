@@ -88,7 +88,7 @@ public class LibraryUserDataFetchers {
 					optionalString(input.get("firstName")),
 					optionalString(input.get("lastName")),
 					role,
-					actor(env),
+					GraphQLAudit.from(env),
 					optionalString(input.get("reason")),
 					optionalString(input.get("changeCategory")),
 					optionalString(input.get("changeReferenceUrl")))
@@ -105,7 +105,7 @@ public class LibraryUserDataFetchers {
 			return provisioningService.setEnabled(
 					requiredUuid(input.get("id"), "id"),
 					Boolean.TRUE.equals(input.get("enabled")),
-					actor(env),
+					GraphQLAudit.from(env),
 					optionalString(input.get("reason")),
 					optionalString(input.get("changeCategory")),
 					optionalString(input.get("changeReferenceUrl")))
@@ -128,12 +128,6 @@ public class LibraryUserDataFetchers {
 		return Optional.<Map<String, Object>>ofNullable(env.getArgument("input"))
 			.orElseThrow(() -> new HttpStatusException(HttpStatus.BAD_REQUEST,
 				"An input is required."));
-	}
-
-	private static String actor(DataFetchingEnvironment env) {
-		return Optional.ofNullable(env.getGraphQlContext().get("userName"))
-			.map(Object::toString)
-			.orElse("User not detected");
 	}
 
 	private static UUID requiredUuid(Object value, String field) {
