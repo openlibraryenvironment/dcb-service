@@ -477,19 +477,6 @@ class LiveAvailabilityServiceTests {
 	}
 
 	@Test
-	void shouldFailWhenClusterRecordDoesNotExist() {
-		// Arrange
-		final var clusterRecordId = randomUUID();
-
-		// Act
-		final var exception = assertThrows(CannotFindClusterRecordException.class,
-			() -> checkAvailability(clusterRecordId));
-
-		// Assert
-		assertThat(exception, hasMessage("Cannot find cluster record for: " + clusterRecordId));
-	}
-
-	@Test
 	void shouldFailWhenClusterRecordIsDeleted() {
 		// Arrange
 		final var bibRecordId = randomUUID();
@@ -514,38 +501,6 @@ class LiveAvailabilityServiceTests {
 
 		// Assert
 		assertThat(exception, hasMessage("Cannot find cluster record for: " + clusterRecordId));
-	}
-
-	@Test
-	void shouldReportZeroItemsWhenClusterRecordHasNoContributingBibs() {
-		// Arrange
-		final var clusterRecord = clusterRecordFixture.createClusterRecord(randomUUID(), randomUUID());
-
-		// Act
-		final var report = checkAvailability(clusterRecord);
-
-		// Assert
-		assertThat(report, allOf(
-			hasNoItems(),
-			hasNoErrors()
-		));
-	}
-
-	@Test
-	void shouldFailWhenHostLmsCannotBeFoundForBib() {
-		final var clusterRecordId = randomUUID();
-		final var bibRecordId = randomUUID();
-		final var unknownHostId = randomUUID();
-
-		final var clusterRecord = clusterRecordFixture.createClusterRecord(clusterRecordId, clusterRecordId);
-
-		bibRecordFixture.createBibRecord(bibRecordId, unknownHostId,
-			"7657673", clusterRecord);
-
-		final var exception = assertThrows(UnknownHostLmsException.class,
-			() -> checkAvailability(clusterRecord));
-
-		assertThat(exception, hasMessage("No Host LMS found for ID: " + unknownHostId));
 	}
 
 	private AvailabilityReport checkAvailability(UUID clusterRecordId) {

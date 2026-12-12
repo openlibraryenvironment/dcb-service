@@ -388,8 +388,7 @@ unaffected.
 
 Malformed JSON fails the application at startup rather than binding an empty list — a trust anchor that silently binds nothing is
 indistinguishable from a deployment nobody configured, which is the one outcome worth crashing
-to avoid. (`DiscoveryConfigBindingTests` pins the JSON parsing and the indexed-env-var limitation, so
-nobody removes the JSON route on the assumption that indices would do, and
+to avoid. (`DiscoveryTrustedServicesTests` pins the JSON parsing, and
 `DiscoveryTrustAnchorStartupTests` starts the application with each unusable setting.)
 
 Note also that the trust anchor contains **no secrets**. A service id, an issuer URL and a JWKS
@@ -948,9 +947,7 @@ At that point both legacy routes get deleted and the `ADMIN` service account is 
 - `docs/ncip-peer-authentication.md` — the same verification library, applied to inbound NCIP.
   Separate trust store, deliberately.
 - `ApiSecurityArchitectureTests` — the build-time rules described in §4.
-- `DiscoveryConfigBindingTests` — pins the JSON parsing in §7.2, including the
-  indexed-environment-variable limitation that makes `DCB_DISCOVERY_TRUSTED_SERVICES_JSON`
-  necessary. `DiscoveryTrustAnchorStartupTests` starts the application with discovery off and with
+- `DiscoveryTrustedServicesTests` — pins the JSON parsing in §7.2. `DiscoveryTrustAnchorStartupTests` starts the application with discovery off and with
   each unusable setting on.
 - `DiscoveryApiSecurityTests`, `PatronAssertionVerifierTests`,
   `PatronRequestCancellationServiceTests`, `PatronStatusMapperTests`, `DiscoveryLibrariesApiTests`

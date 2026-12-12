@@ -1,5 +1,6 @@
 package org.olf.dcb.storage;
 
+import io.micronaut.core.annotation.Vetoed;
 import java.util.Collection;
 import java.util.UUID;
 
@@ -86,4 +87,10 @@ where json_array_length(childlms.client_config::json->'roles') = 1 and
 	@NonNull
 	@SingleResult
 	Publisher<Page<DataHostLms>> findAll(Pageable pageable);
+
+	/** Deletes the Host LMS only while no bib, source record or raw source refers to it: none has a foreign key to it. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> deleteIfUnreferenced(@NonNull UUID id);
 }

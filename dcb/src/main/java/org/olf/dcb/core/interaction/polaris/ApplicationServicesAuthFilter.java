@@ -29,10 +29,12 @@ import reactor.util.retry.RetryBackoffSpec;
 class ApplicationServicesAuthFilter {
 	// Signing in changes nothing at Polaris, so a sign-in that never got an answer is safe to send
 	// once more. The calls behind it, a hold or a checkout, are never retried this way.
-	private static final RetryBackoffSpec ONE_MORE_SIGN_IN_IF_UNANSWERED = Retry.backoff(1, Duration.ofSeconds(2))
-		// The problem raised for an unanswered call keeps no cause, only a marker that classify reads
-		.filter(error -> PingFailure.UNREACHABLE.equals(PingFailure.classify(error)))
-		.onRetryExhaustedThrow((spec, signal) -> signal.failure());
+	private RetryBackoffSpec oneMoreSignInIfUnanswered() {
+		return Retry.backoff(1, client.waits().getPolarisSignInRetry())
+			// The problem raised for an unanswered call keeps no cause, only a marker that classify reads
+			.filter(error -> PingFailure.UNREACHABLE.equals(PingFailure.classify(error)))
+			.onRetryExhaustedThrow((spec, signal) -> signal.failure());
+	}
 
 	private final PolarisLmsClient client;
 	private final PolarisConfig polarisConfig;
@@ -80,7 +82,7 @@ class ApplicationServicesAuthFilter {
 			// empty body needs to be passed to make successful call
 			.map(request -> request.body(""))
 			.flatMap(request -> client.exchangeWithoutAuthRetry(request, AuthToken.class, Boolean.TRUE)
-				.retryWhen(ONE_MORE_SIGN_IN_IF_UNANSWERED))
+				.retryWhen(oneMoreSignInIfUnanswered()))
 			.flatMap(response -> Mono.justOrEmpty(response.getBody()));
 	}
 

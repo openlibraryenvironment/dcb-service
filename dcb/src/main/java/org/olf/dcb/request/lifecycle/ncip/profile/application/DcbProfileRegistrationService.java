@@ -1,5 +1,8 @@
 package org.olf.dcb.request.lifecycle.ncip.profile.application;
 
+import io.micronaut.transaction.TransactionDefinition.Propagation;
+import io.micronaut.transaction.annotation.Transactional;
+import java.util.Collection;
 import static org.olf.dcb.core.Constants.UUIDs.NAMESPACE_DCB;
 
 import io.micronaut.data.r2dbc.operations.R2dbcOperations;
@@ -937,5 +940,11 @@ public class DcbProfileRegistrationService {
 		if (value != null) {
 			map.put(key, value);
 		}
+	}
+
+	/** Deletes the DCB profile memberships the Host LMS holds, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> deleteHostLmsMemberships(UUID hostLmsId) {
+		return Mono.from(membershipRepository.deleteByHostLmsId(hostLmsId));
 	}
 }

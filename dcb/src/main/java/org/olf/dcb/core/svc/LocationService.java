@@ -1,5 +1,7 @@
 package org.olf.dcb.core.svc;
 
+import io.micronaut.transaction.TransactionDefinition.Propagation;
+import java.util.Collection;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.HashMap;
@@ -223,5 +225,23 @@ public class LocationService {
 		}
 
 		return auditedWrites.run(DISCOVERY, () -> Mono.from(locationRepository.save(location)));
+	}
+
+	/** Puts these of the agency's locations on or off the pickup list, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> setPickup(UUID agencyId, Collection<UUID> ids, boolean pickup) {
+		return Mono.from(locationRepository.setPickup(agencyId, ids, pickup));
+	}
+
+	/** Deletes these of the agency's locations, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> deleteAgencyLocations(UUID agencyId, Collection<UUID> ids) {
+		return Mono.from(locationRepository.deleteAgencyLocations(agencyId, ids));
+	}
+
+	/** Deletes these of the locations a Host LMS's availability recorded with no agency, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> deleteHostLmsOnlyLocations(UUID hostLmsId, Collection<UUID> ids) {
+		return Mono.from(locationRepository.deleteHostLmsOnlyLocations(hostLmsId, ids));
 	}
 }

@@ -1,5 +1,6 @@
 package org.olf.dcb.storage;
 
+import io.micronaut.core.annotation.Vetoed;
 import java.util.Collection;
 import java.util.UUID;
 
@@ -117,4 +118,16 @@ public interface ReferenceValueMappingRepository {
 		return Mono.from(this.existsById(rvm.getId()))
 			.flux().concatMap(update -> Mono.from(update ? this.update(rvm) : this.save(rvm)));
 	}
+
+	/** Deletes these of the mappings of locations to the agency. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> deleteLocationToAgencyMappings(@NonNull String agencyCode, @NonNull Collection<UUID> ids);
+
+	/** Deletes these of the mappings from or to the Host LMS's context. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> deleteHostLmsMappings(@NonNull String hostLmsCode, @NonNull Collection<UUID> ids);
 }

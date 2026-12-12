@@ -885,6 +885,46 @@ class ResolvePatronRequestPreflightCheckTests extends AbstractPreflightCheckTest
 		));
 	}
 
+	@Test
+	void shouldFailWhenPickupLocationIsAtAnAgencyThatNeitherSuppliesNorBorrows() {
+		// Arrange
+		final var localPatronId = definePatron(generateNumericLocalIdAsString());
+
+		final var switchedOff = agencyFixture.defineAgency(DataAgency.builder()
+			.id(randomUUID())
+			.code("switched-off-agency")
+			.name("Switched off agency")
+			.isSupplyingAgency(false)
+			.isBorrowingAgency(false)
+			.hostLms(hostLmsFixture.findByCode(BORROWING_HOST_LMS_CODE))
+			.build());
+
+		final var pickupLocation = locationFixture.createPickupLocation(switchedOff);
+
+		// Act
+		final var command = PlacePatronRequestCommand.builder()
+			.requestor(Requestor.builder()
+				.localSystemCode(BORROWING_HOST_LMS_CODE)
+				.localId(localPatronId)
+				.build())
+			.citation(Citation.builder()
+				.bibClusterId(randomUUID())
+				.build())
+			.pickupLocation(PickupLocation.builder()
+				.code(getValueOrNull(pickupLocation, Location::getId, UUID::toString))
+				.build())
+			.build();
+
+		final var results = check(command);
+
+		// Assert
+		assertThat(results, containsInAnyOrder(
+			failedCheck("PICKUP_LOCATION_AGENCY_NOT_PARTICIPATING",
+				"Pickup location \"%s\" is at an agency that neither supplies nor borrows"
+					.formatted(pickupLocation.getId()))
+		));
+	}
+
 	private List<CheckResult> check(PlacePatronRequestCommand command) {
 		return singleValueFrom(check.check(command));
 	}

@@ -515,6 +515,31 @@ public class BibRecordService {
 				.map( BibRecord::getId );
 	}
 	
+	/** How many bibs the Host LMS contributes, by idx_bib_source_system. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> countHostLmsBibs(@NonNull UUID sourceSystemId) {
+		return Mono.from(bibRepo.getCountForHostLms(sourceSystemId)).defaultIfEmpty(0L);
+	}
+
+	/** Up to {@code limit} of the Host LMS's bibs, by idx_bib_source_system, without counting the rest. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Flux<BibRecord> findHostLmsBibs(@NonNull UUID sourceSystemId, int limit) {
+		return Flux.from(bibRepo.findBySourceSystemId(sourceSystemId, Pageable.from(0, limit)));
+	}
+
+	/** Deletes up to {@code limit} of the Host LMS's bibs, each as {@link #deleteBibAndUpdateCluster} does, and answers their ids. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<List<UUID>> deleteHostLmsBibs(@NonNull UUID sourceSystemId, int limit) {
+		// Read the page whole first: a delete issued while the select still streams queues on the same
+		// connection behind rows nobody will ask for, and past one fetch of rows both wait for ever
+		return findHostLmsBibs(sourceSystemId, limit)
+			.collectList()
+			.flatMapMany(Flux::fromIterable)
+			.concatMap(this::deleteBibAndUpdateCluster)
+			.map(BibRecord::getId)
+			.collectList();
+	}
+
 	@Transactional(propagation = Propagation.MANDATORY)
 	public Mono<Page<BibRecord>> getPageOfHostLmsBibs ( @NonNull UUID sourceSystemId, @NonNull Pageable page ) {
 		return Mono.from( bibRepo.findAllBySourceSystemId(sourceSystemId, page) );

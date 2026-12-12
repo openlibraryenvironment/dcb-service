@@ -1,5 +1,7 @@
 package org.olf.dcb.storage.postgres;
 
+import io.micronaut.data.annotation.Query;
+import java.util.Collection;
 import java.util.UUID;
 
 import jakarta.transaction.Transactional;
@@ -30,5 +32,21 @@ public interface PostgresLocationRepository extends ReactiveStreamsPageableRepos
         @SingleResult
         Publisher<Location> findById(@NotNull UUID id);
 
-}
+	@Override
+	@NonNull
+	@SingleResult
+	@Query(value = "UPDATE location SET is_pickup = :pickup WHERE id IN (:ids) AND agency_fk = :agencyId", nativeQuery = true)
+	Publisher<Long> setPickup(@NonNull UUID agencyId, @NonNull Collection<UUID> ids, boolean pickup);
 
+	@Override
+	@NonNull
+	@SingleResult
+	@Query(value = "DELETE FROM location WHERE id IN (:ids) AND agency_fk = :agencyId", nativeQuery = true)
+	Publisher<Long> deleteAgencyLocations(@NonNull UUID agencyId, @NonNull Collection<UUID> ids);
+
+	@Override
+	@NonNull
+	@SingleResult
+	@Query(value = "DELETE FROM location WHERE id IN (:ids) AND host_system_id = :hostLmsId AND agency_fk IS NULL", nativeQuery = true)
+	Publisher<Long> deleteHostLmsOnlyLocations(@NonNull UUID hostLmsId, @NonNull Collection<UUID> ids);
+}

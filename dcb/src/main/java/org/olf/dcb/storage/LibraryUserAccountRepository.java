@@ -1,5 +1,7 @@
 package org.olf.dcb.storage;
 
+import io.micronaut.core.annotation.Vetoed;
+import java.util.Collection;
 import java.util.UUID;
 
 import org.olf.dcb.core.model.LibraryUserAccount;
@@ -41,5 +43,21 @@ public interface LibraryUserAccountRepository {
 	@SingleResult
 	Publisher<LibraryUserAccount> findByLibraryIdAndEmail(@NonNull UUID libraryId, @NonNull String email);
 
+	@NonNull
+	@SingleResult
+	Publisher<Long> countByLibraryId(@NonNull UUID libraryId);
+
 	Publisher<Void> delete(UUID id);
+
+	/** Sets the status of these of the library's accounts. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> setStatus(@NonNull UUID libraryId, @NonNull Collection<UUID> ids, @NonNull String status);
+
+	/** Deletes up to {@code limit} of the library's accounts. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> deleteSomeOfLibrary(@NonNull UUID libraryId, int limit);
 }

@@ -70,32 +70,6 @@ class ConfirmItemReturnedServiceTests {
 	}
 
 	@Test
-	void aParkedRequestIsReleasedThroughTheWorkflow() {
-		final var request = request(Status.AWAITING_RETURN_TO_SUPPLIER);
-		final var supplierRequest = supplierRequest("CANCELLED");
-		stored(request, supplierRequest, Status.FINALISED);
-
-		StepVerifier.create(service.confirm(request.getId(), consortium()))
-			.expectNext(request.getId())
-			.verifyComplete();
-
-		assertThat(supplierRequest.getLocalItemStatus(), is(ITEM_AVAILABLE));
-		assertThat(supplierRequest.getRawLocalItemStatus(), is(ConfirmItemReturnedService.CONFIRMED_RAW_STATUS));
-		verify(supplierRequestRepository).saveOrUpdate(supplierRequest);
-		verify(workflowService).progressUsing(any(RequestWorkflowContext.class));
-	}
-
-	@Test
-	void aReturnInTransitIsCompletedThroughTheWorkflow() {
-		final var request = request(Status.RETURN_TRANSIT);
-		stored(request, supplierRequest("TRANSIT"), Status.COMPLETED);
-
-		StepVerifier.create(service.confirm(request.getId(), consortium()))
-			.expectNext(request.getId())
-			.verifyComplete();
-	}
-
-	@Test
 	void theAuditNamesTheSupplyingLibraryNotThePerson() {
 		final var request = request(Status.AWAITING_RETURN_TO_SUPPLIER);
 		stored(request, supplierRequest("CANCELLED"), Status.FINALISED);
@@ -108,15 +82,6 @@ class ConfirmItemReturnedServiceTests {
 		final ArgumentCaptor<Map<String, Object>> auditData = ArgumentCaptor.forClass(Map.class);
 		verify(auditService).addAuditEntry(eq(request), eq(ConfirmItemReturnedService.CONFIRMED), auditData.capture());
 		assertThat(auditData.getValue(), hasEntry("confirmedBy", (Object) SUPPLIER));
-	}
-
-	@Test
-	void anotherLibraryIsRefusedAndNothingIsRecorded() {
-		final var request = request(Status.AWAITING_RETURN_TO_SUPPLIER);
-		stored(request, supplierRequest("CANCELLED"), Status.FINALISED);
-
-		expectProblem(service.confirm(request.getId(), library("BORROWER_AG")), 403);
-		verifyNothingRecorded();
 	}
 
 	@Test

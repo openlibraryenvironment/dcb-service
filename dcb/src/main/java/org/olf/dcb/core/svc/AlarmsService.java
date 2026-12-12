@@ -216,6 +216,15 @@ public class AlarmsService {
         .subscribe();
 	}
 
+	/**
+	 * Deletes up to {@code limit} of the alarms raised for one Host LMS, each coded
+	 * {@code ILS.<code>.}, without announcing them: the Host LMS is being deleted.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> deleteHostLmsAlarms(String hostLmsCode, int limit) {
+		return Mono.from(alarmRepository.deleteByCodePrefix("ILS." + hostLmsCode + ".", limit));
+	}
+
   @Transactional
 	public Mono<String> cancel(String code) {
 		log.info("Cancel alarm: {}",code);

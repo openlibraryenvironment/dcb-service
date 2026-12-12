@@ -25,6 +25,10 @@ public interface DcbProfileMembershipRepository {
 	@SingleResult
 	Publisher<DcbProfileMembership> findByTokenHash(@NonNull String tokenHash);
 
+	@NonNull
+	@SingleResult
+	Publisher<Long> countByHostLmsId(@NonNull UUID hostLmsId);
+
 	@Query(value = "SELECT * FROM dcb_profile_membership WHERE token_hash = :tokenHash FOR UPDATE", nativeQuery = true)
 	@SingleResult
 	Publisher<DcbProfileMembership> findByTokenHashForUpdate(@NonNull String tokenHash);
@@ -37,4 +41,8 @@ public interface DcbProfileMembershipRepository {
 		LIMIT :limit
 		""", nativeQuery = true)
 	Publisher<DcbProfileMembership> findDueForSync(@NonNull Instant now, int limit);
+
+	/** Deletes the memberships the Host LMS holds. */
+	@NonNull
+	Publisher<Long> deleteByHostLmsId(@NonNull UUID hostLmsId);
 }

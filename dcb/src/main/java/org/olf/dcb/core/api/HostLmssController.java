@@ -5,13 +5,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.olf.dcb.core.HostLmsDeletionGuard;
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.audit.ActorNameResolver;
-import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.audit.AuditedWrites;
+import org.olf.dcb.core.deletion.DeletionBlocker;
+import org.olf.dcb.core.deletion.DeletionJobService;
 import org.olf.dcb.core.events.RulesetRelatedDataChangedEvent;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.security.RoleNames;
+import org.olf.dcb.security.StaffIdentity;
 import org.olf.dcb.storage.HostLmsRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +24,7 @@ import io.micronaut.core.annotation.NonNull;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
+import io.micronaut.http.HttpHeaders;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.MutableHttpResponse;
@@ -58,18 +62,26 @@ public class HostLmssController {
 	private final ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher;
 	private final AuditedWrites auditedWrites;
 	private final ActorNameResolver actorNames;
+	private final HostLmsDeletionGuard hostLmsDeletionGuard;
+	private final DeletionJobService deletionJobs;
+	private final StaffActionRateLimiter rateLimiter;
 
 	public HostLmssController(
 		HostLmsRepository hostLMSRepository,
 		HostLmsService hostLmsService,
 		ApplicationEventPublisher<RulesetRelatedDataChangedEvent> eventPublisher,
-		AuditedWrites auditedWrites, ActorNameResolver actorNames
+		AuditedWrites auditedWrites, ActorNameResolver actorNames,
+		HostLmsDeletionGuard hostLmsDeletionGuard, DeletionJobService deletionJobs,
+		StaffActionRateLimiter rateLimiter
 	) {
+		this.deletionJobs = deletionJobs;
+		this.rateLimiter = rateLimiter;
 		this.hostLMSRepository = hostLMSRepository;
 		this.hostLmsService = hostLmsService;
 		this.eventPublisher = eventPublisher;
 		this.auditedWrites = auditedWrites;
 		this.actorNames = actorNames;
+		this.hostLmsDeletionGuard = hostLmsDeletionGuard;
 	}
 
 	@Operation(summary = "Browse HOST LMSs", description = "Paginate through the list of known host LMSs", parameters = {
@@ -106,33 +118,30 @@ public class HostLmssController {
 			});
 	}
 	
-	private Mono<MutableHttpResponse<Object>> startBackgroundDataRemoval( final DataHostLms hostLms, final AuditContext context ) {
-		hostLmsService.deleteHostLmsData( hostLms, context )
-			.subscribe(
-				lms -> log.info("Successfully removed data for hostLms [{}]", lms),
-				e -> {
-					log.error("Error when removing data for hostLms [{}]", hostLms, e);
-				});
-	
-		return Mono.just(HttpResponse.accepted());
-	}
-	
+	/**
+	 * Starts a deletion job for the Host LMS alone: 202 with the job's location, or 409 with what
+	 * still uses it. A Host LMS with libraries is deleted with them through GraphQL.
+	 */
 	@Delete("/{id}")
 	@ExecuteOn(TaskExecutors.BLOCKING)
 	public Mono<MutableHttpResponse<Object>> deleteHostLMS( @NonNull final UUID id, @Nullable Authentication authentication ) {
+		final var identity = StaffIdentity.of(authentication)
+			.orElseThrow(() -> new HttpStatusException(HttpStatus.FORBIDDEN,
+				"This sign-in names no issuer or subject, so it cannot delete"));
+		final var actor = new DeletionJobService.Actor(identity, actorNames.nameOf(authentication));
+
 		return Mono.from(hostLMSRepository.findById(id))
-      .cast(DataHostLms.class)
-			.doOnSuccess( lms -> {
-				
-				if (lms != null) {
-					log.info("Removing data for hostLms [{}]", lms);
-				} else {
-					log.warn("Request to remove host lms by none-existant ID [{}]", id);
-				}
-				
-			})
-			.flatMap( lms -> startBackgroundDataRemoval(lms, actorNames.contextOf(authentication, "host LMS API")) )
+			.flatMap(lms -> rateLimiter.limit(authentication, () -> deletionJobs.startHostLmsAlone(lms.getId(), actor))
+				.flatMap(result -> result.started()
+					? Mono.just(HttpResponse.accepted().header(HttpHeaders.LOCATION, "/deletions/" + result.job().id()))
+					: hostLmsDeletionGuard.refusalFor(lms.getId())
+						.map(refusal -> conflict(refusal.orElse("This Host LMS was not deleted. Nothing was changed."),
+							result.blockers()))))
 			.defaultIfEmpty(HttpResponse.notFound());
+	}
+
+	private static MutableHttpResponse<Object> conflict(String reason, List<DeletionBlocker> blockers) {
+		return HttpResponse.status(HttpStatus.CONFLICT).body(Map.of("message", reason, "blockers", blockers));
 	}
 
 	@Secured({RoleNames.ADMINISTRATOR, RoleNames.CONSORTIUM_ADMIN})

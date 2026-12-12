@@ -23,6 +23,7 @@ import org.olf.dcb.request.resolution.CannotFindClusterRecordException;
 import org.olf.dcb.request.resolution.PatronRequestResolutionService;
 import org.olf.dcb.request.resolution.Resolution;
 import org.olf.dcb.request.resolution.ResolutionParameters;
+import org.olf.dcb.request.workflow.exceptions.PickupLocationAgencyNotParticipatingProblem;
 import org.olf.dcb.request.workflow.exceptions.UnableToFindPickupLocationProblem;
 import org.olf.dcb.request.workflow.exceptions.UnableToResolveAgencyProblem;
 import org.olf.dcb.request.workflow.exceptions.UnknownPickupLocationAgencyProblem;
@@ -75,6 +76,7 @@ public class ResolvePatronRequestPreflightCheck implements PreflightCheck {
 				getValueOrNull(command, PlacePatronRequestCommand::getRequestorLocalSystemCode)))
 			.onErrorResume(UnableToFindPickupLocationProblem.class, this::unknownPickupLocation)
 			.onErrorResume(UnknownPickupLocationAgencyProblem.class, this::unknownPickupLocation)
+			.onErrorResume(PickupLocationAgencyNotParticipatingProblem.class, this::pickupLocationNotParticipating)
 			.defaultIfEmpty(List.of(failedUm("NO_ITEM_SELECTABLE_FOR_REQUEST",
 				"Failed due to empty reactive chain",
 				intMessageService.getMessage("NO_ITEM_SELECTABLE_FOR_REQUEST"))));
@@ -234,5 +236,12 @@ public class ResolvePatronRequestPreflightCheck implements PreflightCheck {
 			"Pickup location \"%s\" is not associated with a known agency"
 				.formatted(error.getPickupLocationId()),
 			intMessageService.getMessage("UNKNOWN_PICKUP_LOCATION_AGENCY"))));
+	}
+
+	private Mono<List<CheckResult>> pickupLocationNotParticipating(PickupLocationAgencyNotParticipatingProblem error) {
+		return Mono.just(List.of(failedUm("PICKUP_LOCATION_AGENCY_NOT_PARTICIPATING",
+			"Pickup location \"%s\" is at an agency that neither supplies nor borrows"
+				.formatted(error.getPickupLocationId()),
+			intMessageService.getMessage("PICKUP_LOCATION_AGENCY_NOT_PARTICIPATING"))));
 	}
 }

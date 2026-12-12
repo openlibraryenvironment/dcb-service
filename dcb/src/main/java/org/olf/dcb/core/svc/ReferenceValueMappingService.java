@@ -1,7 +1,13 @@
 package org.olf.dcb.core.svc;
 
+import io.micronaut.transaction.TransactionDefinition.Propagation;
+import io.micronaut.transaction.annotation.Transactional;
+import java.util.Collection;
+import java.util.UUID;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
+import org.olf.dcb.core.audit.AuditContext;
+import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.ReferenceValueMapping;
 import org.olf.dcb.storage.ReferenceValueMappingRepository;
 import reactor.core.publisher.Flux;
@@ -15,9 +21,11 @@ import static services.k_int.utils.ReactorUtils.consumeOnSuccess;
 @Singleton
 public class ReferenceValueMappingService {
 	private final ReferenceValueMappingRepository repository;
+	private final AuditedWrites auditedWrites;
 
-	public ReferenceValueMappingService(ReferenceValueMappingRepository repository) {
+	public ReferenceValueMappingService(ReferenceValueMappingRepository repository, AuditedWrites auditedWrites) {
 		this.repository = repository;
+		this.auditedWrites = auditedWrites;
 	}
 
 	public Mono<ReferenceValueMapping> findMapping(String sourceCategory,
@@ -133,4 +141,16 @@ public class ReferenceValueMappingService {
 
 	}
 	 	
+
+	/** Deletes these of the mappings of locations to the agency, in the transaction already open, as {@code audit}. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> deleteLocationToAgencyMappings(String agencyCode, Collection<UUID> ids, AuditContext audit) {
+		return auditedWrites.run(audit, () -> repository.deleteLocationToAgencyMappings(agencyCode, ids));
+	}
+
+	/** Deletes these of the mappings from or to the Host LMS's context, in the transaction already open, as {@code audit}. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> deleteHostLmsMappings(String hostLmsCode, Collection<UUID> ids, AuditContext audit) {
+		return auditedWrites.run(audit, () -> repository.deleteHostLmsMappings(hostLmsCode, ids));
+	}
 }

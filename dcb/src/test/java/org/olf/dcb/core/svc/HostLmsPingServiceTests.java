@@ -2,6 +2,7 @@ package org.olf.dcb.core.svc;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
@@ -257,5 +258,26 @@ class HostLmsPingServiceTests {
 			.filter(alarm -> ("ILS." + CODE + ".VERSION_CHANGED").equals(alarm.getCode()))
 			.collectList()
 			.block();
+	}
+
+	// Without @SingleResult on the repository's update, about one write in five was not read back, so 100
+	// cannot pass by chance
+	@Test
+	void everyLastPingWrittenCanBeReadBack() {
+		hostLmsFixture.deleteAll();
+		hostLmsFixture.createSierraHostLms("LAST-PING-WRITES");
+
+		final var lost = new ArrayList<Integer>();
+		for (int i = 0; i < 100; i++) {
+			final var lastPing = "{\"n\": " + i + "}";
+			Mono.from(hostLmsRepository.updateLastPing("LAST-PING-WRITES", lastPing)).block();
+			// Read in full: reading with Mono.from as well hid the lost writes, and this passed without the fix
+			final var read = Flux.from(hostLmsRepository.findLastPingByCode("LAST-PING-WRITES")).blockLast();
+			if (read == null || !read.equals(lastPing)) {
+				lost.add(i);
+			}
+		}
+
+		assertThat("writes not read back", lost, empty());
 	}
 }

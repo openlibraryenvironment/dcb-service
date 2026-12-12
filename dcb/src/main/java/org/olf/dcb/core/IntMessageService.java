@@ -11,6 +11,7 @@ public class IntMessageService {
 	private static final Map<String,String> mappings = Map.ofEntries(
 		Map.entry("UNKNOWN_PICKUP_LOCATION_CODE", "There has been an error in selecting the pickup location. Please try again or select a different pickup location. If this error persists, please notify your library."),
 		Map.entry("UNKNOWN_PICKUP_LOCATION_AGENCY", "The selected pickup location is not associated with a valid agency. Please try again or select a different pickup location. If this error persists, please notify your library."),
+		Map.entry("PICKUP_LOCATION_AGENCY_NOT_PARTICIPATING", "The library of the selected pickup location does not participate in the borrowing program. Please select a different pickup location."),
 		Map.entry("DUPLICATE_REQUEST_ATTEMPT", "Sorry. It appears that you have already requested this item. If you think this is a mistake, please see library staff for assistance."),
 		Map.entry("PATRON_NOT_FOUND", "A borrower account could not be found using the information provided."),
 		Map.entry("INVALID_PATRON_BARCODE", "The barcode provided is invalid."),

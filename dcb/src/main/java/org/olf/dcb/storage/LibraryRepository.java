@@ -7,6 +7,7 @@ import org.olf.dcb.core.model.Library;
 import org.reactivestreams.Publisher;
 
 import io.micronaut.core.annotation.NonNull;
+import io.micronaut.core.annotation.Vetoed;
 import io.micronaut.core.async.annotation.SingleResult;
 import io.micronaut.data.annotation.Query;
 import io.micronaut.data.model.Page;
@@ -41,6 +42,16 @@ public interface LibraryRepository {
 	@NonNull
 	@SingleResult
 	Publisher<Boolean> existsById(@NonNull UUID id);
+
+	/** Libraries holding this Host LMS as their second. */
+	@NonNull
+	Publisher<Library> findBySecondHostLmsId(@NonNull UUID hostLmsId);
+
+	/** Libraries on this Host LMS through their agency, or holding it as their second Host LMS. */
+	@NonNull
+	@SingleResult
+	@Vetoed
+	Publisher<Long> countUsingHostLms(@NonNull UUID hostLmsId);
 
 	@NonNull
 	@SingleResult

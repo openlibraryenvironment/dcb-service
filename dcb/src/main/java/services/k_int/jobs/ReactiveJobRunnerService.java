@@ -64,6 +64,12 @@ public class ReactiveJobRunnerService {
 			.then();
 	}
 	
+	/** Removes a job's checkpoint in the transaction already open, so it goes or stays with that transaction's other writes. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> discardCheckpoint( @NonNull final UUID jobId ) {
+		return Mono.from( checkpoints.deleteById(jobId) );
+	}
+
 	/**
 	 * Read the stored checkpoint for a job. Exposed for the stall watchdog and for operator tooling.
 	 */

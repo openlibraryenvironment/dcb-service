@@ -1,6 +1,8 @@
 package org.olf.dcb.storage.postgres;
 
+import io.micronaut.core.annotation.NonNull;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -12,6 +14,7 @@ import org.olf.dcb.core.api.serde.DailyPatronRequestStat;
 import org.olf.dcb.core.model.PatronRequest;
 import org.olf.dcb.core.model.PatronRequest.Status;
 import org.olf.dcb.storage.PatronRequestRepository;
+import org.olf.dcb.storage.UnsettledRequestCount;
 import org.reactivestreams.Publisher;
 
 import io.micronaut.data.annotation.Expandable;
@@ -42,6 +45,31 @@ public interface PostgresPatronRequestRepository extends
 		WHERE bib_cluster_id = :clusterId AND dcb_bib_id IS NULL
 		""", nativeQuery = true)
 	Publisher<Long> captureClusterBib(UUID clusterId, UUID bibId);
+
+	// No index serves requesting_identity_id or local_item_agency_code, so each query using this reads patron_request once in full
+	String INVOLVING_AGENCY = """
+		(pr.requesting_identity_id IN (SELECT pi.id FROM patron_identity pi WHERE pi.resolved_agency_id = :agencyId)
+		   OR pr.local_item_agency_code = :agencyCode
+		   OR pr.id IN (SELECT sr.patron_request_id FROM supplier_request sr
+		     WHERE sr.resolved_agency_id = :agencyId OR sr.local_agency = :agencyCode)
+		   OR pr.id IN (SELECT isr.patron_request_id FROM inactive_supplier_request isr
+		     WHERE isr.resolved_agency_id = :agencyId OR isr.local_agency = :agencyCode)
+		   OR pr.pickup_location_code IN (SELECT CAST(l.id AS varchar) FROM location l WHERE l.agency_fk = :agencyId))
+		""";
+
+	@Override
+	@SingleResult
+	@Query(value = "SELECT count(*) FROM patron_request pr WHERE " + INVOLVING_AGENCY, nativeQuery = true)
+	Publisher<Long> countInvolvingAgency(UUID agencyId, String agencyCode);
+
+	@Override
+	@Query(value = "SELECT pr.status_code AS status_code, count(*) AS count,"
+		+ " count(*) FILTER (WHERE pr.date_updated < :unchangedBefore) AS unchanged_count"
+		+ " FROM patron_request pr WHERE " + INVOLVING_AGENCY
+		+ " AND (pr.status_code IS NULL OR pr.status_code NOT IN (:settledStatuses))"
+		+ " GROUP BY pr.status_code ORDER BY pr.status_code", nativeQuery = true, readOnly = true)
+	Publisher<UnsettledRequestCount> countUnsettledInvolvingAgencyByStatus(UUID agencyId, String agencyCode,
+		Collection<String> settledStatuses, Instant unchangedBefore);
 	
 	// TODO: This currently ignores the values passed in.... We need to fix that,
 	// but the expansion seems to count each individual item in the expansion as a
@@ -128,4 +156,16 @@ public interface PostgresPatronRequestRepository extends
 		@Nullable UUID bibClusterId
 	);
 
+	@Override
+	@NonNull
+	@SingleResult
+	@Query(value = "UPDATE patron_request SET requester_note = NULL WHERE id IN (:ids)", nativeQuery = true)
+	Publisher<Long> clearRequesterNotes(@NonNull Collection<UUID> ids);
+
+	// No index on requesting_identity_id: one read of the table for each batch of identities
+	@Override
+	@NonNull
+	@SingleResult
+	@Query(value = "UPDATE patron_request SET requesting_identity_id = NULL WHERE requesting_identity_id IN (:identityIds)", nativeQuery = true)
+	Publisher<Long> unlinkRequestingIdentities(@NonNull Collection<UUID> identityIds);
 }

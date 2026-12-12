@@ -85,4 +85,10 @@ public interface AlarmRepository {
 	/** @return how many alarms were deleted: none means there was no alarm to cancel */
 	Publisher<Long> deleteByCode(String code);
 
+	/** Deletes up to {@code limit} of the alarms whose code starts with {@code prefix}. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> deleteByCodePrefix(@NonNull String prefix, int limit);
+
 }

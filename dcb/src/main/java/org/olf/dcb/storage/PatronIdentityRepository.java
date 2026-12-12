@@ -70,6 +70,14 @@ public interface PatronIdentityRepository {
 
 	@NonNull
 	@SingleResult
+	Publisher<Long> countByResolvedAgencyId(@NonNull UUID agencyId);
+
+	@NonNull
+	@SingleResult
+	Publisher<Long> countByHostLmsId(@NonNull UUID hostLmsId);
+
+	@NonNull
+	@SingleResult
 	Publisher<PatronIdentity> findOneByPatronIdAndLocalId(@NotNull UUID patronId, @NotNull String localId);
 
 	@SingleResult

@@ -1,5 +1,6 @@
 package org.olf.dcb.storage;
 
+import io.micronaut.core.annotation.Vetoed;
 import java.util.Collection;
 import java.util.UUID;
 
@@ -80,6 +81,10 @@ public interface LocationRepository {
 	 */
 	@NonNull
 	@SingleResult
+	Publisher<Long> countByAgencyId(@NonNull UUID agencyId);
+
+	@NonNull
+	@SingleResult
 	Publisher<Boolean> existsByCodeAndAgency(@NotNull @NonNull String code,
 		@NotNull @NonNull DataAgency agency);
 
@@ -147,4 +152,22 @@ public interface LocationRepository {
 		return Mono.from(this.existsById(location.getId()))
 			.flux().concatMap(update -> Mono.from(update ? this.update(location) : this.save(location)));
 	}
+
+	/** Puts these of the agency's locations on or off the pickup list. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> setPickup(@NonNull UUID agencyId, @NonNull Collection<UUID> ids, boolean pickup);
+
+	/** Deletes these of the agency's locations. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> deleteAgencyLocations(@NonNull UUID agencyId, @NonNull Collection<UUID> ids);
+
+	/** Deletes these of the locations the Host LMS's availability recorded with no agency. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> deleteHostLmsOnlyLocations(@NonNull UUID hostLmsId, @NonNull Collection<UUID> ids);
 }

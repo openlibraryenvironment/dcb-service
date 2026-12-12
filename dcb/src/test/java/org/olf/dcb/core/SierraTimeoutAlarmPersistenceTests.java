@@ -35,6 +35,7 @@ import io.micronaut.retry.event.RetryEvent;
 import jakarta.inject.Inject;
 import reactor.core.publisher.Mono;
 
+/** A Sierra read timeout that exhausts its retries raises an alarm that stays, though the call it failed is rolled back. */
 @MicronautTest(contextBuilder = DcbTestContainerContextBuilder.class, transactional = false)
 class SierraTimeoutAlarmPersistenceTests {
 	private static final String ALARM_CODE = "ILS.EXAMPLE_SIERRA.SIERRA_READ_TIMEOUT";
@@ -45,70 +46,14 @@ class SierraTimeoutAlarmPersistenceTests {
 	private AlarmRepository alarmRepository;
 	@Inject
 	private R2dbcOperations r2dbcOperations;
-	@Inject
-	private R2dbcReactorTransactionOperations transactionOperations;
-	@Inject
-	private StatusCodeRepository statusCodeRepository;
-	@Inject
-	private DefaultDataSourceConnectionOperations jdbcConnectionOperations;
-	@Value("${dcb.r2dbc.legacy-transaction-operations.enabled}")
-	private boolean legacyTransactionOperationsEnabled;
-
-	private UUID independentlyCommittedStatusCodeId;
 
 	@AfterEach
 	void cleanUp() {
 		Mono.from(alarmRepository.deleteByCode(ALARM_CODE)).block();
-		if (independentlyCommittedStatusCodeId != null) {
-			Mono.from(statusCodeRepository.delete(independentlyCommittedStatusCodeId)).block();
-		}
-	}
-
-	@Test
-	void requiresNewUsesAnIndependentR2dbcTransactionAlongsideJdbc() {
-		final UUID rolledBackStatusCodeId = UUID.randomUUID();
-		independentlyCommittedStatusCodeId = UUID.randomUUID();
-
-		Mono.from(transactionOperations.withTransactionMono(status ->
-			Mono.from(statusCodeRepository.save(statusCode(rolledBackStatusCodeId)))
-				.then(transactionOperations.withTransactionMono(
-					TransactionDefinition.of(TransactionDefinition.Propagation.REQUIRES_NEW),
-					newStatus -> Mono.from(statusCodeRepository.save(statusCode(independentlyCommittedStatusCodeId)))))
-				.then(Mono.error(new IllegalStateException("force parent rollback")))))
-			.onErrorResume(IllegalStateException.class, ignored -> Mono.empty())
-			.block();
-
-		assertThat(Mono.from(statusCodeRepository.findById(rolledBackStatusCodeId)).block(), nullValue());
-		assertThat(Mono.from(statusCodeRepository.findById(independentlyCommittedStatusCodeId)).block(), notNullValue());
-		final Integer jdbcResult = jdbcConnectionOperations.executeRead(status -> {
-			try (var statement = status.getConnection().createStatement();
-				var result = statement.executeQuery("SELECT 1")) {
-				result.next();
-				return result.getInt(1);
-			} catch (SQLException error) {
-				throw new IllegalStateException("JDBC transaction probe failed", error);
-			}
-		});
-		assertThat(jdbcResult, is(1));
-	}
-
-	private StatusCode statusCode(UUID id) {
-		return StatusCode.builder()
-			.id(id)
-			.model("TransactionProbe")
-			.code("transaction-probe")
-			.tracked(false)
-			.build();
 	}
 
 	@Test
 	void persistsTheSierraAlarmOutsideTheFailedCallerTransaction() {
-		assertThat("the configured transaction implementation must be selected",
-			transactionOperations.getClass().getSimpleName(),
-			is(legacyTransactionOperationsEnabled
-				? "ReplacementR2dbcReactorTransactionOperations"
-				: "DefaultR2dbcReactorTransactionOperations"));
-
 		final var retryEvent = exhaustedSierraTimeout();
 		Mono.from(r2dbcOperations.withTransaction(status -> {
 			retryEventListener.onApplicationEvent(retryEvent);

@@ -1,5 +1,7 @@
 package org.olf.dcb.storage;
 
+import io.micronaut.core.annotation.Vetoed;
+import java.util.Collection;
 import java.util.UUID;
 
 import io.micronaut.core.annotation.Nullable;
@@ -82,5 +84,9 @@ public interface SupplierRequestRepository {
 	Publisher<Long> updateLocalReadFailingSince(@Id @NotNull UUID id, @Nullable Instant localReadFailingSince);
 	Publisher<Long> updateLocalItemTracking(@Id @NotNull UUID id, @Nullable String localItemStatus, @Nullable String rawLocalItemStatus, Instant localItemLastCheckTimestamp, Long localItemStatusRepeat);
 
+	/** Keeps the supplier requests made for these identities, without the link to them. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> unlinkVirtualIdentities(@NonNull Collection<UUID> identityIds);
 }
-

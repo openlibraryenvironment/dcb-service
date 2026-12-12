@@ -1,5 +1,7 @@
 package org.olf.dcb.storage;
 
+import io.micronaut.core.annotation.Vetoed;
+import java.util.Collection;
 import io.micronaut.core.annotation.NonNull;
 import io.micronaut.core.async.annotation.SingleResult;
 import io.micronaut.data.annotation.Query;
@@ -47,5 +49,10 @@ public interface InactiveSupplierRequestRepository {
 	@SingleResult
 	@NonNull
 	Publisher<PatronRequest> findPatronRequestById(UUID inactiveSupplierRequestId);
-}
 
+	/** Keeps the inactive supplier requests made for these identities, without the link to them. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> unlinkVirtualIdentities(@NonNull Collection<UUID> identityIds);
+}

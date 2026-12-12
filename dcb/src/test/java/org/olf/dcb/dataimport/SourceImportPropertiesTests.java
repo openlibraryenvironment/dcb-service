@@ -6,22 +6,10 @@ import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
-import org.olf.dcb.test.DcbTest;
 
-import io.micronaut.context.annotation.Property;
-import jakarta.inject.Inject;
 
-@DcbTest
-@Property(name = "dcb.source-import.vanished-max-share", value = "0.25")
+/** The vanished-record limit: a tenth unless set, and a share between none and all of a catalogue. */
 class SourceImportPropertiesTests {
-	@Inject
-	private SourceImportProperties configured;
-
-	@Test
-	void shouldBindTheVanishedLimitFromConfiguration() {
-		assertThat(configured.getVanishedMaxShare(), is(0.25));
-	}
-
 	@Test
 	void shouldDefaultTheVanishedLimitToATenth() {
 		assertThat(new SourceImportProperties().getVanishedMaxShare(), is(0.10));

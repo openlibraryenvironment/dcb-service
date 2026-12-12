@@ -1,5 +1,7 @@
 package org.olf.dcb.storage.postgres;
 
+import io.micronaut.core.annotation.NonNull;
+import java.util.Collection;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -48,4 +50,11 @@ public interface PostgresSourceRecordRepository extends ReactiveStreamsPageableR
 //	@SingleResult
 //	@Query("SELECT * FROM source_record WHERE host_lms_id = :hostLmsId AND remote_id LIKE :remoteId")
 //	Publisher<SourceRecord> findByHostLmsIdAndRemoteIdLike(@NonNull UUID hostLmsId, @NonNull String remoteId);
+
+	// host_lms_id is the partition key, so only the Host LMS's own child table is read
+	@Override
+	@NonNull
+	@SingleResult
+	@Query(value = "DELETE FROM source_record WHERE host_lms_id = :hostLmsId AND id IN (SELECT s.id FROM source_record s WHERE s.host_lms_id = :hostLmsId LIMIT :limit)", nativeQuery = true)
+	Publisher<Long> deleteSomeOfHostLms(@NonNull UUID hostLmsId, int limit);
 }
