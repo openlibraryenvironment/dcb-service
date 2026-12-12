@@ -620,9 +620,8 @@ cost more than it protects.
 This exists because Insights is the newest and least-exercised surface in the service, and the
 only one that puts aggregates over the two largest tables behind an HTTP request. A consortium
 that hits trouble should be able to drop it with a property rather than reverting a release.
-`InsightsToggleTests` and `InsightsDisabledTests` assert both halves — the switch is the kind of
-thing that goes stale silently, and nothing else in the suite would notice a typo in the
-property name.
+The switch is a Micronaut `@Requires` on `dcb.insights.enabled`; it has no test of its own, as
+that would test the framework rather than DCB.
 
 The two resource limits are tunable for the same reason, and because nobody has yet measured
 a cold pass against a real corpus:
@@ -704,7 +703,6 @@ If you are about to change something in this list, read the section first:
 | The migration applied and the indexes exist | `AnalyticsIndexTests`, 3 tests |
 | There is exactly one index on `audit_date` | `AnalyticsIndexTests.shouldHaveExactlyOneIndexOnAuditDate` |
 | Route security is explicit | `ApiSecurityArchitectureTests`, 9 tests |
-| The surface can be turned off, and is on by default | `InsightsDisabledTests`, `InsightsToggleTests` |
 | Splitting the controller changed no URI | OpenAPI path diff, 45 routes before and after |
 | `libraryName` tolerates a Host LMS with no library row | `StatsQueriesTests` — it failed on the non-null constructor before the annotation |
 | Trading partners are directional, named, exclude local fulfilment, and find a multi-library caller | `StatsQueriesTests.topPartners*`, 4 tests |

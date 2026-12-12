@@ -110,8 +110,8 @@ updates. Review found the following correctness, load, and test concerns.
   30-second patron-resolution timeout remains as a diagnostic guard; it does
   not replace the resource fix. **Fixed:** `DataAccess` deletes sequentially, the test
   pool uses two R2DBC and two JDBC connections, and r2dbc-pool now receives its
-  actual idle-eviction options. `R2dbcPoolLifecycleTests` verifies released
-  connections are evicted. Two full `./gradlew --no-daemon test` runs passed
+  actual idle-eviction options. `R2dbcPoolLifecycleTests` verified released
+  connections are evicted (removed in December 2026 as a framework test). Two full `./gradlew --no-daemon test` runs passed
   (5m17s and 5m16s); PostgreSQL remained at roughly 13--17 sessions during the
   second run. Testcontainers logs a rootless-Podman cleanup permission error
   after Gradle reports success; it is an environment cleanup problem, not a

@@ -21,6 +21,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.olf.dcb.core.interaction.shared.MissingParameterException;
+import org.olf.dcb.core.model.Agency;
 import org.olf.dcb.core.model.Item;
 import org.olf.dcb.core.model.Patron;
 import org.olf.dcb.core.model.PatronRequest;
@@ -29,6 +30,7 @@ import org.olf.dcb.item.availability.LiveAvailabilityService;
 import org.olf.dcb.request.fulfilment.PlacePatronRequestCommand;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContext;
 import org.olf.dcb.request.fulfilment.RequestWorkflowContextHelper;
+import org.olf.dcb.request.workflow.exceptions.PickupLocationAgencyNotParticipatingProblem;
 import org.zalando.problem.Problem;
 
 import io.micronaut.context.annotation.Value;
@@ -115,7 +117,7 @@ public class PatronRequestResolutionService {
 			.pickupLocationCode(getValueOrNull(command, PlacePatronRequestCommand::getPickupLocationCode))
 			.build();
 
-		return findPickupAgencyCodeForLocation(fakePatronRequest)
+		return findPickupAgencyCodeForPlacement(fakePatronRequest)
 			.map(pickupAgencyCode -> ResolutionParameters.builder()
 				.borrowingAgencyCode(getValueOrNull(patron, Patron::determineAgencyCode))
 				.borrowingHostLmsCode(
@@ -168,6 +170,28 @@ public class PatronRequestResolutionService {
 
 		return requestWorkflowContextHelper.resolvePickupLocationAgency(context)
 			.map(RequestWorkflowContext::getPickupAgencyCode);
+	}
+
+	/**
+	 * As {@link #findPickupAgencyCodeForLocation}, refusing a location at an agency that neither
+	 * supplies nor borrows. Only a new request is refused: a request already placed keeps its pickup
+	 * location when its agency is switched off.
+	 */
+	private Mono<String> findPickupAgencyCodeForPlacement(PatronRequest patronRequest) {
+		return requestWorkflowContextHelper.resolvePickupLocationAgency(new RequestWorkflowContext()
+				.setPatronRequest(patronRequest))
+			.flatMap(context -> isSwitchedOff(context.getPickupAgency())
+				? Mono.<RequestWorkflowContext>error(
+					new PickupLocationAgencyNotParticipatingProblem(patronRequest.getPickupLocationCode()))
+				: Mono.just(context))
+			.map(RequestWorkflowContext::getPickupAgencyCode);
+	}
+
+	// Both flags explicitly false, as a deletion leaves them; an agency that never set them is not refused
+	private static boolean isSwitchedOff(@Nullable Agency agency) {
+		return agency != null
+			&& Boolean.FALSE.equals(agency.getIsSupplyingAgency())
+			&& Boolean.FALSE.equals(agency.getIsBorrowingAgency());
 	}
 
 	public Mono<Resolution> resolve(ResolutionParameters parameters) {

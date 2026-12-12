@@ -81,7 +81,7 @@ curl -s $DCB/info | jq .dcb.branding.assets.store    # "database" or "none"
 Without it the forms cannot tell "uploads are off here" from "that upload failed" —
 `store: none` removes the routes, and the resulting 404 carries no message for the form to
 show, so an administrator would get a generic failure every time on a deployment that
-turned uploads off on purpose. `BrandingCapabilityInfoTests` pins the key, because a key
+turned uploads off on purpose. `InfoApiTests` pins the key, because a key
 nobody asserts is a key somebody renames.
 
 ## Run-book: verifying branding against a running DCB

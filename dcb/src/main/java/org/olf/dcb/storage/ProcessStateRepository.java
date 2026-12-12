@@ -1,5 +1,7 @@
 package org.olf.dcb.storage;
 
+import io.micronaut.core.annotation.Vetoed;
+import java.util.Collection;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
@@ -37,4 +39,10 @@ public interface ProcessStateRepository {
 	Publisher<ProcessState> findAll();
 
 	Publisher<Void> delete(UUID id);
+
+	/** Deletes up to {@code limit} of the process states kept for {@code context}. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> deleteSomeOfContext(@NonNull UUID context, int limit);
 }

@@ -45,6 +45,25 @@ public interface PatronRequestRepository {
 	@Vetoed
 	Publisher<Long> captureClusterBib(UUID clusterId, UUID bibId);
 
+	/**
+	 * The requests an agency is party to as borrower, as current or earlier supplier, or as
+	 * pickup library. Wider than {@link org.olf.dcb.security.RequestInvolvement}, which leaves out
+	 * earlier suppliers, because this counts what still refers to the agency, not who may read.
+	 */
+	@NonNull
+	@SingleResult
+	@Vetoed
+	Publisher<Long> countInvolvingAgency(@NonNull UUID agencyId, @NonNull String agencyCode);
+
+	/**
+	 * The requests {@link #countInvolvingAgency} counts, less those in {@code settledStatuses},
+	 * by status, with how many of each were last updated before {@code unchangedBefore}.
+	 */
+	@NonNull
+	@Vetoed
+	Publisher<UnsettledRequestCount> countUnsettledInvolvingAgencyByStatus(@NonNull UUID agencyId,
+		@NonNull String agencyCode, @NonNull Collection<String> settledStatuses, @NonNull Instant unchangedBefore);
+
 	@NonNull
 	Publisher<PatronRequest> queryAll();
 
@@ -1955,4 +1974,16 @@ public interface PatronRequestRepository {
 		@Nullable Instant startDate,
 		@Nullable Instant endDate
 	);
+
+	/** Clears what the patron wrote on these requests. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> clearRequesterNotes(@NonNull Collection<UUID> ids);
+
+	/** Keeps the requests these identities made, without the link to them. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> unlinkRequestingIdentities(@NonNull Collection<UUID> identityIds);
 }

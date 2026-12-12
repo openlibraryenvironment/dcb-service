@@ -22,11 +22,11 @@ class RepeatableStepsArchitectureTests {
 	// Each entry is a test showing that a second run, after a first whose answer never came, ends where one run does
 	static final Map<String, List<String>> TWICE_RUN_TESTS = Map.of(
 		"HandleSupplierInTransit", List.of(
-			"org.olf.dcb.core.interaction.sierra.SierraInTransitTwiceTests#shouldSetTheSameStatusTwiceAndAddNothing",
-			"org.olf.dcb.core.interaction.polaris.PolarisLmsClientTests#shouldNotCheckInAgainAnItemAlreadyInTransit",
-			"org.olf.dcb.core.interaction.folio.ConsortialFolioHostLmsClientInTransitTwiceTests#shouldTreatATransactionAlreadyOpenAsMarkedInTransit",
+			"org.olf.dcb.core.interaction.sierra.SierraHostLmsClientTests$SierraInTransitTwiceTests#shouldSetTheSameStatusTwiceAndAddNothing",
+			"org.olf.dcb.core.interaction.polaris.PolarisHostLmsClientTests$PolarisLmsClientTests#shouldNotCheckInAgainAnItemAlreadyInTransit",
+			"org.olf.dcb.core.interaction.folio.ConsortialFolioHostLmsClientTests$ConsortialFolioHostLmsClientInTransitTwiceTests#shouldTreatATransactionAlreadyOpenAsMarkedInTransit",
 			"org.olf.dcb.core.interaction.alma.AlmaHostLmsClientUpdateItemStatusTests#shouldNotScanInAgainAnItemAlreadyInTransit",
-			"org.olf.dcb.core.interaction.koha.KohaUpdateItemStatusTests#shouldAcknowledgeEveryStateWithoutCallingKoha"));
+			"org.olf.dcb.core.interaction.koha.KohaCirculationTests$KohaUpdateItemStatusTests#shouldAcknowledgeEveryStateWithoutCallingKoha"));
 
 	@Inject
 	private List<PatronRequestStateTransition> transitions;

@@ -1,5 +1,6 @@
 package org.olf.dcb.core.audit;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -7,6 +8,7 @@ import java.util.function.Supplier;
 
 import org.reactivestreams.Publisher;
 
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.data.r2dbc.operations.R2dbcOperations;
 import io.micronaut.transaction.reactive.ReactiveTransactionOperations.TransactionalCallback;
 import io.r2dbc.spi.Connection;
@@ -58,6 +60,76 @@ public class AuditedWrites {
 	public <T> Mono<T> run(AuditContext context, Supplier<? extends Publisher<T>> work) {
 		// Not next(): that takes the value and cancels before the commit, so a read straight after can miss it
 		return inTransaction(context, status -> work.get()).reduce((earlier, later) -> later);
+	}
+
+	/**
+	 * Records, in the audited transaction {@code connection} belongs to, an action no trigger sees
+	 * as a row change, such as an anonymisation: its entity type, action and {@code changes} JSON,
+	 * with who acted and why from the transaction. {@code changes} never carries a removed value.
+	 */
+	public Mono<Void> recordAction(Connection connection, String entityType, @Nullable UUID entityId, String action,
+		String changes) {
+
+		final var statement = connection.createStatement("""
+			insert into data_change_log (id, entity_id, entity_type, action_info, changes, timestamp_logged,
+				last_edited_by, actor_issuer, actor_subject, actor_system, reason, change_category, operation_id)
+			values (gen_random_uuid(), $1, $2, $3, cast($4 as jsonb), current_timestamp,
+				nullif(current_setting('dcb.actor_name', true), ''),
+				nullif(current_setting('dcb.actor_issuer', true), ''),
+				nullif(current_setting('dcb.actor_subject', true), ''),
+				nullif(current_setting('dcb.actor_system', true), ''),
+				nullif(current_setting('dcb.change_reason', true), ''),
+				nullif(current_setting('dcb.change_category', true), ''),
+				nullif(current_setting('dcb.operation_id', true), '')::uuid)""");
+
+		if (entityId == null) {
+			statement.bindNull("$1", UUID.class);
+		}
+		else {
+			statement.bind("$1", entityId);
+		}
+
+		return Flux.from(statement
+				.bind("$2", entityType)
+				.bind("$3", action)
+				.bind("$4", changes)
+				.execute())
+			.concatMap(result -> result.getRowsUpdated())
+			.then();
+	}
+
+	/** Who recorded an action with {@link #recordAction}, and why, as the log holds it. */
+	public record RecordedAction(UUID operation, @Nullable String issuer, @Nullable String subject,
+		@Nullable String name, @Nullable String reason, @Nullable String category) {
+
+		/** The person who recorded it, acting again in the same operation, by {@code system}. */
+		public AuditContext context(String system) {
+			return new AuditContext(issuer, subject, name, system, reason, category, null, operation);
+		}
+	}
+
+	/**
+	 * The entries {@link #recordAction} wrote with {@code action} in each of {@code operationIds},
+	 * served by idx_data_change_log_operation.
+	 */
+	public Flux<RecordedAction> recorded(Collection<UUID> operationIds, String action) {
+		if (operationIds.isEmpty()) {
+			return Flux.empty();
+		}
+
+		return Flux.from(operations.withTransaction(status -> Flux.from(status.getConnection().createStatement("""
+					select operation_id, actor_issuer, actor_subject, last_edited_by, reason, change_category
+					from data_change_log where operation_id = any($1) and action_info = $2""")
+				.bind("$1", operationIds.toArray(new UUID[0]))
+				.bind("$2", action)
+				.execute())
+			.concatMap(result -> result.map((row, metadata) -> new RecordedAction(
+				row.get("operation_id", UUID.class),
+				row.get("actor_issuer", String.class),
+				row.get("actor_subject", String.class),
+				row.get("last_edited_by", String.class),
+				row.get("reason", String.class),
+				row.get("change_category", String.class))))));
 	}
 
 	private static Mono<Void> describe(Connection connection, AuditContext context, UUID undoes) {

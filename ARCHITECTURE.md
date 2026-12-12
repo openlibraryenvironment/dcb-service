@@ -39,6 +39,13 @@ extension points, or constraints need more detail than this overview.
 - `security.RequestInvolvement` owns which libraries may read a patron request
   (borrower, current supplier, pickup); `PatronRequestAccessGuard` owns the narrower
   rule for acting on its workflow.
+- `core.deletion` owns library and Host LMS deletion. A deletion job is a
+  `job_checkpoint` row, run in batches of at most 1,000 rows by
+  `ReactiveJobRunnerService`. `DeletionChunkProcessor` fences each batch in the
+  runner's transaction: the job's row locked without waiting, its `seq` unchanged,
+  and one of `dcb.deletion.max-concurrent-batches` advisory locks free. Any
+  instance may run any job; a job that waits, or whose runner has not written for
+  two minutes, is resumed by the next instance's one-minute schedule.
 
 ## Dependency Rules
 
@@ -51,6 +58,23 @@ extension points, or constraints need more detail than this overview.
 - Persistence remains behind repositories in `storage`.
 - New cross-module dependencies need an explicit architecture note or backlog
   item.
+- `core.HostLmsDeletionGuard` reads `DcbProfileMembershipRepository` in
+  `request.lifecycle.ncip.profile.persistence` to count the memberships bound to
+  a Host LMS before it is deleted. It is the only dependency from `core` on that
+  package, and it reads one count only.
+- `storage.DeletionBatchRepository` holds the deletion job's reads, and its writes
+  to the tables no service owns, each one bounded batch on the connection the
+  batch commits on, naming the index it reads by; its interface lists those
+  tables. A table with an owning service is written through that service: a
+  bounded method in the domain's `Postgres*` repository, exposed by a service
+  method that requires the transaction already open, so the write commits or
+  rolls back with the batch's fenced transaction and runs under its statement
+  limits. `core.deletion` therefore uses `AgencyService`, `LocationService`,
+  `ReferenceValueMappingService`, `HostLmsService`, `ProcessStateService`,
+  `AlarmsService`, `LibraryUserProvisioningService`, `PatronRequestService`,
+  `SupplierRequestService` and `DcbProfileRegistrationService`. Bibs go through
+  `BibRecordService`, so each leaves its cluster and an emptied cluster is
+  retired through the clustering service.
 
 ## Extension Points
 
@@ -138,6 +162,9 @@ when creating an index and reconciles the current version at startup.
   event loop only when every reachable operation is non-blocking; reactive return
   types alone are not proof. Do not replace this classification with a global
   `micronaut.server.thread-selection` change.
+- `DELETE /hostlmss/{id}` dispatches to the blocking executor. `GET /deletions/{jobId}`
+  reads one `job_checkpoint` row and one data change log entry through R2DBC and stays on
+  the event loop.
 - Live availability fans out to every contributing library's LMS. `/items/availability`
   answers for one cluster, so N clusters is N inbound requests this service cannot see as
   one page of one list. `/items/availability/batch` exists to give that a bound: a cap on

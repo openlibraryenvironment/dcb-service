@@ -1,5 +1,6 @@
 package org.olf.dcb.storage;
 
+import java.util.Collection;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -101,4 +102,9 @@ public interface SourceRecordRepository {
   @NonNull
   Publisher<Integer> deleteAllByHostLmsId( UUID hostLmsId );
 
+	/** Deletes up to {@code limit} of the Host LMS's source records. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> deleteSomeOfHostLms(@NonNull UUID hostLmsId, int limit);
 }

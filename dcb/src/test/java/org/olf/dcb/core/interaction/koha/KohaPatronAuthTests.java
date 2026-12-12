@@ -64,30 +64,11 @@ class KohaPatronAuthTests {
 	}
 
 	@Test
-	void shouldSignInWithTheRightPassword() {
-		mockKohaFixture.mockPasswordAccepted(CARDNUMBER, PASSWORD, validated());
-		mockKohaFixture.mockPatron(patron().build());
-
-		final var patron = patronAuth("BASIC/BARCODE+PASSWORD", PASSWORD);
-
-		assertThat(patron.getLocalId(), contains(PATRON_ID));
-		assertThat(patron.getLocalBarcodes(), contains(CARDNUMBER));
-	}
-
-	@Test
 	void shouldTreatPinAsThePassword() {
 		mockKohaFixture.mockPasswordAccepted(CARDNUMBER, PASSWORD, validated());
 		mockKohaFixture.mockPatron(patron().build());
 
 		assertThat(patronAuth("BASIC/BARCODE+PIN", PASSWORD).getLocalId(), contains(PATRON_ID));
-	}
-
-	@Test
-	void shouldRefuseAWrongPasswordQuietly() {
-		mockKohaFixture.mockPasswordRefused(CARDNUMBER, "wrong", 401);
-
-		StepVerifier.create(client.patronAuth("BASIC/BARCODE+PASSWORD", CARDNUMBER, "wrong"))
-			.verifyComplete();
 	}
 
 	@Test

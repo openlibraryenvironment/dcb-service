@@ -1,5 +1,7 @@
 package org.olf.dcb.core.interaction.sierra;
 
+import jakarta.inject.Inject;
+import org.olf.dcb.core.interaction.InteractionWaits;
 import org.olf.dcb.core.interaction.UnansweredCalls;
 import org.olf.dcb.rules.RulesetNames;
 import org.olf.dcb.core.interaction.VirtualPatronEmail;
@@ -211,14 +213,20 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	// Sierra answers a create with the new record's link before the record can be read, by an unmeasured lag.
 	// Five retries backing off from 250 ms to at most 2 s wait about 6 s in all before the step fails
 	private static final int CREATED_RECORD_READ_BACK_RETRIES = 5;
-	private static final Duration CREATED_RECORD_READ_BACK_FIRST_DELAY = Duration.ofMillis(250);
-	private static final Duration CREATED_RECORD_READ_BACK_MAX_DELAY = Duration.ofSeconds(2);
 
-	private static final Retry CREATED_RECORD_READ_BACK = Retry
-		.backoff(CREATED_RECORD_READ_BACK_RETRIES, CREATED_RECORD_READ_BACK_FIRST_DELAY)
-		.maxBackoff(CREATED_RECORD_READ_BACK_MAX_DELAY)
-		.filter(CreatedRecordNotReadableException.class::isInstance)
-		.onRetryExhaustedThrow((spec, signal) -> signal.failure());
+	private InteractionWaits waits = InteractionWaits.DEFAULTS;
+
+	@Inject
+	void setWaits(InteractionWaits waits) {
+		this.waits = waits;
+	}
+
+	private Retry createdRecordReadBack() {
+		return Retry.backoff(CREATED_RECORD_READ_BACK_RETRIES, waits.getSierraReadBackFirst())
+			.maxBackoff(waits.getSierraReadBackMax())
+			.filter(CreatedRecordNotReadableException.class::isInstance)
+			.onRetryExhaustedThrow((spec, signal) -> signal.failure());
+	}
 
 	private static final String UUID5_PREFIX = "ingest-source:sierra-lms";
 	private static final Integer FIXED_FIELD_158 = 158;
@@ -2342,7 +2350,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 	private <T> Mono<T> readBackCreated(String recordType, String localId, Supplier<Mono<T>> read) {
 		return Mono.defer(read)
 			.switchIfEmpty(Mono.error(() -> new CreatedRecordNotReadableException(recordType, localId, getHostLmsCode())))
-			.retryWhen(CREATED_RECORD_READ_BACK);
+			.retryWhen(createdRecordReadBack());
 	}
 
 	static class CreatedRecordNotReadableException extends RuntimeException {

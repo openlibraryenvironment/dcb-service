@@ -68,6 +68,17 @@ dcb:
     secret: test-preferences-secret
   scheduled-tasks:
     enabled: false
+  deletion:
+    # At most half the test pool's two connections
+    max-concurrent-batches: 1
+  interaction:
+    # MockServer answers at once: waiting before asking it again only slows the suite. InteractionWaits
+    waits:
+      polaris-sign-in-retry: 10ms
+      polaris-harvest-page-retry: 10ms
+      polaris-hold-lookup: 10ms
+      sierra-read-back-first: 10ms
+      sierra-read-back-max: 20ms
   requestability:
     location:
       filtering: false

@@ -1,5 +1,8 @@
 package org.olf.dcb.security.provisioning;
 
+import io.micronaut.transaction.TransactionDefinition.Propagation;
+import io.micronaut.transaction.annotation.Transactional;
+import java.util.Collection;
 import static org.olf.dcb.core.Constants.UUIDs.NAMESPACE_LIBRARY_USER_ACCOUNTS;
 
 import java.util.List;
@@ -154,6 +157,26 @@ public class LibraryUserProvisioningService {
 	}
 
 	/**
+	 * Turns off sign-in at the identity provider for each account, one call at a time, without
+	 * changing the stored rows: a deletion job records the status in its own batch. Each call is
+	 * idempotent, so a batch that rolls back may repeat it.
+	 *
+	 * @return how many the provider disabled; none when this deployment has no provider
+	 */
+	public Mono<Long> disableSignIn(List<UUID> accountIds) {
+		if (identityProvider.isEmpty()) {
+			return Mono.just(0L);
+		}
+
+		final var provider = identityProvider.get();
+
+		return Flux.fromIterable(accountIds)
+			.concatMap(accountId -> Mono.from(accountRepository.findById(accountId)))
+			.concatMap(account -> provider.setEnabled(account.getIdentityProviderUserId(), false).thenReturn(1L))
+			.reduce(0L, Long::sum);
+	}
+
+	/**
 	 * Disabling is certain; enabling is not. An enabled account is only ACTIVE once the
 	 * person has completed the actions email, which the provider knows and this service does
 	 * not — so the enable path reads it back instead of writing ACTIVE and being corrected
@@ -265,4 +288,46 @@ public class LibraryUserProvisioningService {
 			"Account provisioning is not configured on this deployment."));
 	}
 
+	/**
+	 * Records these of the library's accounts as disabled, in the transaction already open;
+	 * {@link #disableSignIn} disables them at the identity provider.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> markDisabled(UUID libraryId, Collection<UUID> accountIds) {
+		return Mono.from(accountRepository.setStatus(libraryId, accountIds, LibraryUserStatus.DISABLED.name()));
+	}
+
+	/** Deletes up to {@code limit} of the library's accounts, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> deleteLibraryAccounts(UUID libraryId, int limit) {
+		return Mono.from(accountRepository.deleteSomeOfLibrary(libraryId, limit));
+	}
+
+	/** Whether this deployment manages sign-in at an identity provider. */
+	public boolean hasIdentityProvider() {
+		return identityProvider.isPresent();
+	}
+
+	/**
+	 * Turns sign-in back on for these of the library's accounts, at the identity provider and in the
+	 * stored rows, in the transaction already open. None without an identity provider.
+	 *
+	 * @return how many were turned back on
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> enableAfterDeletion(UUID libraryId, Collection<UUID> accountIds) {
+		if (identityProvider.isEmpty()) {
+			return Mono.just(0L);
+		}
+
+		final var provider = identityProvider.get();
+
+		return Flux.fromIterable(accountIds)
+			.concatMap(accountId -> Mono.from(accountRepository.findById(accountId)))
+			.filter(account -> libraryId.equals(account.getLibraryId()))
+			.concatMap(account -> provider.setEnabled(account.getIdentityProviderUserId(), true)
+				.then(statusAfter(provider, account, true))
+				.flatMap(status -> Mono.from(accountRepository.setStatus(libraryId, List.of(account.getId()), status.name()))))
+			.reduce(0L, Long::sum);
+	}
 }

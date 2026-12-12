@@ -7,6 +7,7 @@ import jakarta.transaction.Transactional;
 import org.olf.dcb.core.model.Library;
 import org.olf.dcb.storage.LibraryRepository;
 
+import io.micronaut.data.annotation.Query;
 import io.micronaut.data.model.query.builder.sql.Dialect;
 import io.micronaut.data.r2dbc.annotation.R2dbcRepository;
 import io.micronaut.data.repository.reactive.ReactiveStreamsPageableRepository;
@@ -29,5 +30,16 @@ public interface PostgresLibraryRepository extends ReactiveStreamsPageableReposi
 	@NonNull
 	@SingleResult
 	Publisher<Library> findById(@NotNull UUID id);
+
+	@Override
+	@NonNull
+	@SingleResult
+	@Query(value = """
+		SELECT count(*) FROM library l
+		WHERE l.second_host_lms_id = :hostLmsId
+		   OR l.agency_id IN (SELECT a.id FROM agency a WHERE a.host_lms_id = :hostLmsId)
+		   OR l.agency_code IN (SELECT a.code FROM agency a WHERE a.host_lms_id = :hostLmsId)
+		""", nativeQuery = true)
+	Publisher<Long> countUsingHostLms(@NonNull UUID hostLmsId);
 
 }

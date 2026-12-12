@@ -119,6 +119,22 @@ public class PatronRequest {
 			.map(Enum::name)
 			.collect(Collectors.toUnmodifiableSet());
 
+		/**
+		 * Statuses DCB never moves a request on from, except {@code ERROR}: a request in one of
+		 * these no longer holds anything at a library. {@code CANCELLED} and {@code COMPLETED} are
+		 * not here, because finalising them still cleans up at the other libraries.
+		 */
+		public static final Set<Status> SETTLED_STATES = EnumSet.of(
+			FINALISED,
+			ARCHIVED,
+			NO_ITEMS_SELECTABLE_AT_ANY_AGENCY,
+			HANDED_OFF_AS_LOCAL);
+
+		/** Enum names of {@link #SETTLED_STATES}, for binding into native queries. */
+		public static final Set<String> SETTLED_STATE_CODES = SETTLED_STATES.stream()
+			.map(Enum::name)
+			.collect(Collectors.toUnmodifiableSet());
+
 public Status getNextExpectedStatus(String activeWorkflow) {
 	return PatronRequestWorkflowPath.fromCode(activeWorkflow)
 		.getNextStatus(this);

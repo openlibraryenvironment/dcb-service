@@ -1,5 +1,6 @@
 package org.olf.dcb.core;
 
+import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
 
@@ -48,5 +49,11 @@ public class ProcessStateService {
 	 */
 	public Mono<Map<String, Object>> getStateMap(UUID context, String processName) {
 		return getState(context, processName).map(ps -> ps.getProcessState());
+	}
+
+	/** Deletes up to {@code limit} of the process states kept for {@code context}, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> deleteForContext(UUID context, int limit) {
+		return Mono.from(processStateRepository.deleteSomeOfContext(context, limit));
 	}
 }

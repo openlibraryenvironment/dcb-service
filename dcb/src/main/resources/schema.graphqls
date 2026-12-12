@@ -23,6 +23,12 @@ type Query {
 		dataChangeLog(query: String, pageno: Int, pagesize: Int, order: String, orderBy: String): DataChangeLogPage!
 		"Whether one change, and the rest of the action it was part of, could be undone now. Tried and rolled back."
 		dataChangeUndoCheck(id: ID!): DataChangeUndoCheck!
+		"What deleting a library would remove, and what stops it. ADMIN and CONSORTIUM_ADMIN."
+		previewDeletion(request: DeletionRequest!): DeletionPlan!
+		"One deletion job. ADMIN and CONSORTIUM_ADMIN."
+		deletionJob(id: ID!): DeletionJob
+		"Deletion jobs, newest first; size at most 100. ADMIN and CONSORTIUM_ADMIN."
+		deletionJobs(page: Int, size: Int): [DeletionJob!]!
 		roles(query: String, pageno: Int, pagesize: Int, order: String, orderBy: String): RolePage!
 		functionalSettings(query: String, pageno: Int, pagesize: Int, order: String, orderBy: String): FunctionalSettingPage!
 		alarms(query: String, pageno: Int, pagesize: Int, order: String, orderBy: String): AlarmPage!
@@ -98,6 +104,12 @@ type Mutation {
 		undoDataChange(input: UndoDataChangeInput!): UndoDataChangeResult!
 		"ADMIN only. Deletes every data change log entry before the date, and records that it did."
 		purgeDataChangeLog(input: PurgeDataChangeLogInput!): PurgeDataChangeLogResult!
+		"Starts the deletion previewed with planToken. A refusal is started false, with its blockers."
+		startDeletion(request: DeletionRequest!, planToken: String!, confirmName: String!, reason: String!, changeCategory: String!): DeletionStartResult!
+		"Stops a deletion job after the batch in flight."
+		cancelDeletion(id: ID!): DeletionJob
+		"Switches back on what a cancelled, failed or blocked deletion switched off, as the job recorded it, and leaves the job cancelled. Refused as DELETION_RUNNING while the job runs or waits, and as DELETION_FINISHED once it has finished and deleted what it switched off. Same roles as starting the deletion."
+		restoreLibraryParticipation(id: ID!): DeletionRestoreResult!
 
 }
 
@@ -1373,3 +1385,47 @@ type LibraryUser {
 	dateCreated: String
 	lastEditedBy: String
 }
+
+enum DeletionScope {
+	LIBRARY
+	LIBRARY_AND_HOST_LMS
+	HOST_LMS
+	CUSTOM
+	"The Host LMS's bibs, source records and raw records, so a library can move to a new library system. The Host LMS, its agencies, locations, mappings, patron identities and requests stay. ADMIN only. Refused while an agency using the Host LMS supplies, borrows or has a request not yet settled."
+	HOST_LMS_CATALOGUE
+}
+enum DeletionCategory { LIBRARY_PROFILE STAFF_ACCOUNTS AGENCY_AND_LOCATIONS FINISHED_REQUESTS PATRONS STATISTICS HOST_LMS CATALOGUE }
+"Finished requests are kept, as they are or anonymised. They are never deleted here."
+enum FinishedRequestHandling {
+	KEEP
+	"Clears each request the library borrowed of its requester note, and the library's patron identities of their barcode and names, and of their local id in a patron's home identity. Audit entries and notes are kept as they are."
+	ANONYMISE
+}
+enum DeletionBlockerCode { REQUESTS_NOT_FINALISED HOST_LMS_IN_USE DELETION_RUNNING DELETION_FINISHED HOST_LMS_PARTICIPATING }
+enum DeletionJobState { RUNNING BLOCKED WAITING CANCELLED FAILED FINISHED }
+
+input DeletionRequest {
+	libraryId: ID
+	hostLmsId: ID
+	scope: DeletionScope!
+	"Read for CUSTOM only."
+	categories: [DeletionCategory!]
+	"ANONYMISE when absent."
+	finishedRequests: FinishedRequestHandling
+	"True when absent."
+	disableSignIn: Boolean
+	"Read for LIBRARY, CUSTOM and LIBRARY_AND_HOST_LMS, and refused with HOST_LMS and HOST_LMS_CATALOGUE. The library, or each library on the Host LMS, keeps its profile, contacts, groups, staff accounts and statistics, and loses its link to the agency, which is deleted: CUSTOM must include AGENCY_AND_LOCATIONS. It keeps its agency code, so an agency made again with that code is its agency. False when absent."
+	keepLibraryProfiles: Boolean
+}
+
+type DeletionStatusCount { status: String! count: Int! unchangedFor90Days: Int! }
+type DeletionBlocker { code: DeletionBlockerCode! count: Int! byStatus: [DeletionStatusCount!]! requestsQuery: String jobId: ID "The library it is at, when a Host LMS deletion lists its libraries." libraryName: String }
+type DeletionCategoryPlan { category: DeletionCategory! included: Boolean! required: Boolean! requiredBecause: String rows: Int! }
+"A library a Host LMS deletion takes with it. No libraryId for an agency with no library."
+type DeletionPlanLibrary { libraryId: ID agencyCode: String name: String! "Unlinked, not deleted: the Host LMS is its second system, or its profile is kept." unlinkedOnly: Boolean! }
+type DeletionPlan { scope: DeletionScope! targetName: String! categories: [DeletionCategoryPlan!]! "What a Host LMS deletion deletes or unlinks; the plan token binds them. Empty for a library deletion." libraries: [DeletionPlanLibrary!]! blockers: [DeletionBlocker!]! canStart: Boolean! planToken: String! }
+type DeletionPhase { name: String! done: Int! total: Int! state: String! }
+type DeletionJob { id: ID! targetName: String! scope: DeletionScope! state: DeletionJobState! phases: [DeletionPhase!]! startedBy: String startedAt: String! heartbeatAt: String finishedAt: String errorCode: String "Why a failed job stopped, and that a person restarts it." errorMessage: String blockers: [DeletionBlocker!]! }
+type DeletionStartResult { started: Boolean! job: DeletionJob blockers: [DeletionBlocker!]! }
+"What restoring a stopped deletion put back. A refusal is restored false, with its blockers."
+type DeletionRestoreResult { restored: Boolean! job: DeletionJob blockers: [DeletionBlocker!]! "The agency supplies and borrows as it did before the job." agencyParticipation: Boolean! pickupLocations: Int! "None where there is no identity provider: the accounts stay disabled." staffAccounts: Int! "The Host LMS's ingest setting is as it was before the job." ingest: Boolean! "What the job recorded that no longer exists." missing: [String!]! }

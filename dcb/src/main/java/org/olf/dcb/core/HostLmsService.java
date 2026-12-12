@@ -1,5 +1,6 @@
 package org.olf.dcb.core;
 
+import io.micronaut.core.annotation.Nullable;
 import static java.util.stream.Collectors.groupingBy;
 
 import java.time.Duration;
@@ -26,6 +27,7 @@ import org.olf.dcb.core.model.RecordCount;
 import org.olf.dcb.core.model.RecordCountSummary;
 import org.olf.dcb.core.svc.BibRecordService;
 import org.olf.dcb.dataimport.job.SourceRecordDataSource;
+import org.olf.dcb.dataimport.job.SourceRecordImportJob;
 import org.olf.dcb.dataimport.job.SourceRecordService;
 import org.olf.dcb.ingest.IngestSource;
 import org.olf.dcb.ingest.IngestSourcesProvider;
@@ -205,67 +207,15 @@ public class HostLmsService implements IngestSourcesProvider {
 		return Flux.from(hostLmsRepository.queryAll());
 	}
 
-	@Transactional(propagation = Propagation.MANDATORY)
-	protected Mono<Long> deleteAllHostLmsBibs ( UUID owner ) {
-		
-		final int reportChunkSize = 1_000;
-		final Pageable page = Pageable.from(0, reportChunkSize);
-		
-		return Flux.just( page )
-			.repeat()
-			.concatMap( p -> Mono.from( bibRecordService.getPageOfHostLmsBibs( owner, p ) )
-					.flatMap(this::deleteChunkOfBibs) )
-			.takeWhile( deleted -> deleted > 0 )
-			.reduce(0L, (total, removed) -> {
-				log.info("Removed chunk of [{}] bibs for host lms [{}]", removed, owner);
-				return total + removed;
-			})
-			.doOnSuccess( total -> log.info("Removed [{}] bibs in total for host lms [{}]", total, owner) );
-	}
-
-	@Transactional(propagation = Propagation.REQUIRES_NEW)
-	protected Mono<Long> deleteChunkOfBibs(Iterable<BibRecord> chunk) {
-		
-		return Flux.fromIterable( chunk )
-			.concatMap( bib -> bibRecordService.deleteBibAndUpdateCluster(bib).thenReturn(bib) )
-			.count();
-	}
-	
-	@Transactional(propagation = Propagation.MANDATORY)
-	protected Mono<Integer> deleteAllSourceRecords (UUID hostId) {
-		log.info("Delete all source records for host lms [{}]", hostId);
-		return Mono.from(sourceRecordRepository.deleteAllByHostLmsId(hostId))
-			.doOnSuccess( count -> log.info("Removed [{}] source records for HostLms [{}]", count, hostId) );
-	}
-
-	@Transactional(propagation = Propagation.MANDATORY)
-	protected Mono<Integer> deleteAllRawSourceRecords (UUID hostId) {
-		log.info("Delete all raw source records for host lms [{}]", hostId);
-		return Mono.from(rawSourceRepo.deleteAllByHostLmsId(hostId))
-			.doOnSuccess( count -> log.info("Removed [{}] RAW source records for HostLms [{}]", count, hostId) );
-	}
-	
-	@Transactional(propagation = Propagation.REQUIRES_NEW)
-	public Mono<UUID> deleteHostLmsData( @NonNull DataHostLms lms, AuditContext context ) {
-
-		final UUID id = lms.getId();
-
-    // We should set enabled = false in the host LMS config to disable future ingests
-    Map<String,Object> cc = lms.getClientConfig();
-    if ( cc != null ) {
-      cc.put("ingest",Boolean.FALSE);
-    }
-
-		// Joins the transaction this method opens, so the whole removal is one audited operation
-		return auditedWrites.run(context, () -> Mono.from(hostLmsRepository.update(lms))
-      .then( Mono.defer(() -> deleteAllHostLmsBibs( id )))
-			.then( Mono.defer(() -> deleteAllRawSourceRecords(id)) )
-			.then( Mono.defer(() -> deleteAllSourceRecords(id)) )
-			.then( Mono.defer(() -> Mono.from(hostLmsRepository.delete(id))) )
-			.thenReturn(id));
-		
-		// Need to fetch all bibs, soft delete them and then expunge the source records from the database.
-		
+	/**
+	 * The id of the Host LMS's source record import job, and so of its checkpoint, whether or not its
+	 * import is switched on; empty when it harvests some other way.
+	 */
+	public Mono<UUID> importJobId(UUID hostLmsId) {
+		return findById(hostLmsId)
+			.flatMap(this::getIngestSourceFor)
+			.filter(SourceRecordDataSource.class::isInstance)
+			.map(source -> new SourceRecordImportJob((SourceRecordDataSource) source).getId());
 	}
 
 	/**
@@ -404,5 +354,40 @@ public class HostLmsService implements IngestSourcesProvider {
 		static ImportCheckpoint failed(String error) {
 			return new ImportCheckpoint(null, null, null, List.of(error));
 		}
+	}
+
+	/** Deletes up to {@code limit} of the Host LMS's source records, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> deleteSourceRecords(UUID hostLmsId, int limit) {
+		return Mono.from(sourceRecordRepository.deleteSomeOfHostLms(hostLmsId, limit));
+	}
+
+	/**
+	 * Sets the Host LMS's ingest switch, or removes it when {@code ingest} is null, in the transaction
+	 * already open. It goes through the entity, so a harvest running on this instance is told.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> setIngest(UUID hostLmsId, @Nullable Boolean ingest) {
+		return Mono.from(hostLmsRepository.findById(hostLmsId))
+			.flatMap(lms -> {
+				final var config = new HashMap<String, Object>(lms.getClientConfig() == null ? Map.of() : lms.getClientConfig());
+				if (ingest == null) {
+					config.remove("ingest");
+				}
+				else {
+					config.put("ingest", ingest);
+				}
+				lms.setClientConfig(config);
+
+				return Mono.from(hostLmsRepository.update(lms));
+			})
+			.map(updated -> 1L)
+			.defaultIfEmpty(0L);
+	}
+
+	/** Deletes the Host LMS only while nothing harvested still refers to it, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> deleteIfUnreferenced(UUID hostLmsId) {
+		return Mono.from(hostLmsRepository.deleteIfUnreferenced(hostLmsId));
 	}
 }

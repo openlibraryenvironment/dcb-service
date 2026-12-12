@@ -296,7 +296,6 @@ The test suite is large and covers the major functional layers:
 For a first pass through the code, test classes are often the best executable documentation. Good
 starting points include:
 
-- `PatronRequestWorkflowTests`
 - `PatronRequestResolutionServiceTests`
 - `StandardWorkflowPatronRequestApiTests`
 - `PickupAnywhereWorkflowPatronRequestApiTests`

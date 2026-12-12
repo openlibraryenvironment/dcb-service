@@ -79,4 +79,12 @@ public interface PostgresAlarmRepository extends ReactiveStreamsPageableReposito
 		@NonNull Instant now, Instant expires, @NonNull String detailKey,
 		@NonNull String value, int maxValues);
 
+
+	// alarm_idx leads with code but cannot serve starts_with; the table holds a few alarms per Host LMS and condition
+	@Override
+	@NonNull
+	@SingleResult
+	@Query(value = "DELETE FROM alarm WHERE id IN (SELECT a.id FROM alarm a WHERE starts_with(a.code, :prefix) LIMIT :limit)",
+		nativeQuery = true)
+	Publisher<Long> deleteByCodePrefix(@NonNull String prefix, int limit);
 }

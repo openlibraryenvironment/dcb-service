@@ -89,6 +89,10 @@ public interface BibRepository {
 	@SingleResult
 	Publisher<Page<BibRecord>> findAllBySourceSystemId( UUID sourceSystemId, Pageable page );
 
+	/** A page of the Host LMS's bibs, with no count of the rest. */
+	@NonNull
+	Publisher<BibRecord> findBySourceSystemId(@NonNull UUID sourceSystemId, @NonNull Pageable page);
+
 	@NonNull
 	@SingleResult
 	Publisher<Page<BibRecord>> queryAll(Pageable page);

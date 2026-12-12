@@ -179,7 +179,11 @@ public class DataChangeUndoService {
 
 				return undone(entry.operation())
 					.flatMap(already -> already
-						? Mono.<List<Entry>>error(new Refused(Refusal.ALREADY_UNDONE, "This change has already been undone."))
+						? Mono.<Boolean>error(new Refused(Refusal.ALREADY_UNDONE, "This change has already been undone."))
+						: recordsMoreThanRowChanges(entry.operation()))
+					.flatMap(more -> more
+						? Mono.<List<Entry>>error(new Refused(Refusal.ACTION_NOT_UNDOABLE,
+							"This change was part of an action that also anonymised or removed records in bulk, so it cannot be undone."))
 						: operationEntries(entry.operation()));
 			})
 			.flatMap(entries -> {
@@ -266,6 +270,18 @@ public class DataChangeUndoService {
 			select id, entity_type, action_info, timestamp_logged, operation_id, changes::text
 			from data_change_log where operation_id = $1
 			order by sequence desc limit %d""".formatted(MAX_ENTRIES + 1), operation).collectList();
+	}
+
+	// An action recorded as well as its row changes, such as ANONYMISE, is one restoring rows cannot reverse
+	private Mono<Boolean> recordsMoreThanRowChanges(UUID operation) {
+		return Mono.from(operations.withTransaction(status ->
+			Flux.from(status.getConnection()
+					.createStatement("""
+						select exists (select 1 from data_change_log
+						where operation_id = $1 and action_info not in ('INSERT', 'UPDATE', 'DELETE'))""")
+					.bind("$1", operation)
+					.execute())
+				.concatMap(result -> result.map((row, metadata) -> Boolean.TRUE.equals(row.get(0, Boolean.class))))));
 	}
 
 	private Mono<Boolean> undone(UUID operation) {

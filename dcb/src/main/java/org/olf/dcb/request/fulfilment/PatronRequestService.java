@@ -1,5 +1,9 @@
 package org.olf.dcb.request.fulfilment;
 
+import io.micronaut.transaction.TransactionDefinition.Propagation;
+import io.micronaut.transaction.annotation.Transactional;
+import java.util.Collection;
+import java.util.UUID;
 import static org.olf.dcb.core.model.PatronRequest.Status.ERROR;
 import static org.olf.dcb.core.model.PatronRequest.Status.SUBMITTED_TO_DCB;
 import static org.olf.dcb.utils.PropertyAccessUtils.getValueOrNull;
@@ -514,5 +518,17 @@ public class PatronRequestService {
 
 	private Mono<PatronRequestAudit> audit(PatronRequest patronRequest, String message, Map<String, Object> auditData) {
 		return patronRequestAuditService.get().addAuditEntry(patronRequest, message, auditData);
+	}
+
+	/** Clears what the patron wrote on these requests, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> clearRequesterNotes(Collection<UUID> requestIds) {
+		return Mono.from(patronRequestRepository.clearRequesterNotes(requestIds));
+	}
+
+	/** Keeps the requests these identities made, without the link to them, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> unlinkRequestingIdentities(Collection<UUID> identityIds) {
+		return Mono.from(patronRequestRepository.unlinkRequestingIdentities(identityIds));
 	}
 }

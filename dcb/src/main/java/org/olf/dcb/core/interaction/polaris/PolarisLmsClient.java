@@ -1,5 +1,7 @@
 package org.olf.dcb.core.interaction.polaris;
 
+import jakarta.inject.Inject;
+import org.olf.dcb.core.interaction.InteractionWaits;
 import org.olf.dcb.rules.RulesetNames;
 import static io.micronaut.http.MediaType.APPLICATION_JSON;
 import static java.lang.Boolean.FALSE;
@@ -230,9 +232,22 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 
 	// Retried within the run because a failed import waits for every other import to finish
 	// before it is scheduled again
-	private static final Retry FAILED_HARVEST_PAGE_RETRY = Retry.backoff(2, Duration.ofSeconds(2))
-		.filter(FailedHarvestPageException.class::isInstance)
-		.onRetryExhaustedThrow((spec, signal) -> signal.failure());
+	private Retry failedHarvestPageRetry() {
+		return Retry.backoff(2, waits().getPolarisHarvestPageRetry())
+			.filter(FailedHarvestPageException.class::isInstance)
+			.onRetryExhaustedThrow((spec, signal) -> signal.failure());
+	}
+
+	private InteractionWaits waits = InteractionWaits.DEFAULTS;
+
+	@Inject
+	void setWaits(InteractionWaits waits) {
+		this.waits = waits;
+	}
+
+	InteractionWaits waits() {
+		return waits;
+	}
 
 	private final PolarisConfig polarisConfig;
 	
@@ -405,7 +420,7 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 
 	@Retryable(attempts = "2", delay = "2s")
 	protected <T> Mono<T> delayAndRetryTransformer ( Mono<T> targetFunction ) {
-		return Mono.delay(Duration.ofSeconds(2))
+		return Mono.delay(waits().getPolarisHoldLookup())
 			.then(targetFunction);
 	}
 
@@ -2504,7 +2519,7 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 					// functioned out for different implementations
 					.flatMap(params -> Mono.defer(() -> fetchBibs(params))
 						.flatMap(this::refuseFailedPage)
-						.retryWhen(FAILED_HARVEST_PAGE_RETRY))
+						.retryWhen(failedHarvestPageRetry()))
 
           .doOnNext ( bibsPaged -> log.trace("bibsPaged {}",bibsPaged) )
 					

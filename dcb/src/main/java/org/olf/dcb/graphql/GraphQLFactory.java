@@ -44,6 +44,7 @@ public class GraphQLFactory {
 			CreateConsortiumDataFetcher createConsortiumDataFetcher,
 			UpdateAgencyParticipationStatusDataFetcher updateAgencyParticipationStatusDataFetcher,
 			DeleteLibraryDataFetcher deleteLibraryDataFetcher,
+			DeletionDataFetchers deletionDataFetchers,
 			DeleteLocationDataFetcher deleteLocationDataFetcher, UpdateLocationDataFetcher updateLocationDataFetcher,
 			UpdateLibraryDataFetcher updateLibraryDataFetcher, UpdateContactDataFetcher updateContactDataFetcher,
 			UpdateReferenceValueMappingDataFetcher updateReferenceValueMappingDataFetcher,
@@ -93,6 +94,9 @@ public class GraphQLFactory {
 						.dataFetcher("agencies", dataFetchers.getAgenciesDataFetcher())
 						.dataFetcher("hostLms", dataFetchers.getHostLMSDataFetcher())
 						.dataFetcher("dataChangeUndoCheck", dataChangeLogDataFetchers.dataChangeUndoCheck())
+						.dataFetcher("previewDeletion", deletionDataFetchers.previewDeletion())
+						.dataFetcher("deletionJob", deletionDataFetchers.deletionJob())
+						.dataFetcher("deletionJobs", deletionDataFetchers.deletionJobs())
 						.dataFetcher("locations", dataFetchers.getLocationsDataFetcher())
 						.dataFetcher("agencyGroups", dataFetchers.getPaginatedAgencyGroupsDataFetcher())
 						.dataFetcher("patronRequests", dataFetchers.getPatronRequestsDataFetcher())
@@ -165,6 +169,9 @@ public class GraphQLFactory {
 						.dataFetcher("retractPatronRequestNote", patronRequestNoteDataFetchers.retractPatronRequestNote())
 						.dataFetcher("undoDataChange", dataChangeLogDataFetchers.undoDataChange())
 						.dataFetcher("purgeDataChangeLog", dataChangeLogDataFetchers.purgeDataChangeLog())
+						.dataFetcher("startDeletion", deletionDataFetchers.startDeletion())
+						.dataFetcher("cancelDeletion", deletionDataFetchers.cancelDeletion())
+						.dataFetcher("restoreLibraryParticipation", deletionDataFetchers.restoreLibraryParticipation())
 						.dataFetcher("tagPatronRequest", patronRequestNoteDataFetchers.tagPatronRequest())
 						.dataFetcher("untagPatronRequest", patronRequestNoteDataFetchers.untagPatronRequest())
 						.dataFetcher("createRequestTag", patronRequestNoteDataFetchers.createRequestTag())

@@ -9,6 +9,8 @@ import java.util.concurrent.CompletableFuture;
 
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
+import org.olf.dcb.core.LibraryDeletionGuard;
+import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.storage.LocationRepository;
 import org.olf.dcb.storage.LibraryRepository;
@@ -35,15 +37,17 @@ public class DeleteLibraryDataFetcher implements DataFetcher<CompletableFuture<M
 
 	private LibraryGroupMemberRepository libraryGroupMemberRepository;
 	private final AuditedWrites auditedWrites;
+	private final LibraryDeletionGuard libraryDeletionGuard;
 
 	public DeleteLibraryDataFetcher(LibraryRepository libraryRepository,
 																	PersonRepository personRepository,
 																	LibraryContactRepository libraryContactRepository, LibraryGroupMemberRepository libraryGroupMemberRepository, LocationRepository locationRepository,
-																	AuditedWrites auditedWrites) {
+																	AuditedWrites auditedWrites, LibraryDeletionGuard libraryDeletionGuard) {
 		this.libraryRepository = libraryRepository;
 		this.libraryContactRepository = libraryContactRepository;
 		this.libraryGroupMemberRepository = libraryGroupMemberRepository;
 		this.auditedWrites = auditedWrites;
+		this.libraryDeletionGuard = libraryDeletionGuard;
 	}
 
 
@@ -74,7 +78,28 @@ public class DeleteLibraryDataFetcher implements DataFetcher<CompletableFuture<M
 			throw new HttpStatusException(HttpStatus.UNAUTHORIZED, "Access denied: you do not have the required role to perform this action.");
 		}
 
-		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
+		final var audit = GraphQLAudit.from(env);
+
+		return Mono.from(libraryRepository.findById(entityId))
+			.flatMap(libraryDeletionGuard::refusalFor)
+			.defaultIfEmpty(Optional.empty())
+			.flatMap(refusal -> refusal
+				.map(text -> {
+					log.info("deleteLibrary refused for library {}: {}", entityId, text);
+					return Mono.just(createResult(false, text));
+				})
+				.orElseGet(() -> deleteLibrary(audit, entityId, reason, userString, changeCategory, changeReferenceUrl)))
+			.onErrorResume(e -> {
+				log.error("Error deleting library", e);
+				return Mono.just(createResult(false, "Error deleting library: " + e.getMessage()));
+			})
+			.toFuture();
+	}
+
+	private Mono<Map<String, Object>> deleteLibrary(AuditContext audit, UUID entityId, String reason,
+		String userString, String changeCategory, String changeReferenceUrl) {
+
+		return Mono.from(auditedWrites.inTransaction(audit, status ->
 				Mono.from(libraryRepository.findById(entityId))
 					.flatMap(library -> {
 						if (library == null) {
@@ -93,12 +118,7 @@ public class DeleteLibraryDataFetcher implements DataFetcher<CompletableFuture<M
 					))
 					.thenReturn(true)
 			))
-			.map(success -> createResult(success, success ? "Library deleted successfully" : "Failed to delete library"))
-			.onErrorResume(e -> {
-				log.error("Error deleting library", e);
-				return Mono.just(createResult(false, "Error deleting library: " + e.getMessage()));
-			})
-			.toFuture();
+			.map(success -> createResult(success, success ? "Library deleted successfully" : "Failed to delete library"));
 	}
 
 	private Map<String, Object> createResult(boolean success, String message) {

@@ -1,5 +1,9 @@
 package org.olf.dcb.request.resolution;
 
+import io.micronaut.transaction.TransactionDefinition.Propagation;
+import io.micronaut.transaction.annotation.Transactional;
+import java.util.Collection;
+import java.util.UUID;
 import static java.util.UUID.randomUUID;
 import static org.olf.dcb.core.Constants.UUIDs.NAMESPACE_DCB;
 import static org.olf.dcb.request.fulfilment.SupplierRequestStatusCode.PENDING;
@@ -187,5 +191,13 @@ public class SupplierRequestService {
 		}
 
 		return agencyService.findById(resolvedAgencyId);
+	}
+
+	/** Keeps the supplier requests, active and inactive, made for these identities, without the link to them, in the transaction already open. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Mono<Long> unlinkVirtualIdentities(Collection<UUID> identityIds) {
+		return Mono.from(supplierRequestRepository.unlinkVirtualIdentities(identityIds))
+			.flatMap(active -> Mono.from(inactiveSupplierRequestRepository.unlinkVirtualIdentities(identityIds))
+				.map(inactive -> active + inactive));
 	}
 }

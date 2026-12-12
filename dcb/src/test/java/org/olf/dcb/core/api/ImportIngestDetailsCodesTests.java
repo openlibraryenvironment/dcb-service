@@ -14,6 +14,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
+import org.olf.dcb.core.HostLmsDeletionGuard;
+import org.olf.dcb.core.deletion.DeletionJobService;
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.storage.HostLmsRepository;
 import org.olf.dcb.core.audit.ActorNameResolver;
@@ -37,7 +39,8 @@ class ImportIngestDetailsCodesTests {
 			.thenReturn(Mono.just(List.of()));
 
 		controller = new HostLmssController(mock(HostLmsRepository.class), hostLmsService,
-			mock(ApplicationEventPublisher.class), new PassThroughAuditedWrites(), mock(ActorNameResolver.class));
+			mock(ApplicationEventPublisher.class), new PassThroughAuditedWrites(), mock(ActorNameResolver.class),
+			mock(HostLmsDeletionGuard.class), mock(DeletionJobService.class), mock(StaffActionRateLimiter.class));
 	}
 
 	@ParameterizedTest

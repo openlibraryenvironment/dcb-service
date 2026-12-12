@@ -38,7 +38,7 @@ import reactor.core.publisher.Mono;
 
 /**
  * The outcomes of retrying a lender checkout, with the lender's system mocked. Who may retry, and
- * when, is covered through the API by RetryLenderCheckoutApiTests.
+ * when, is covered through the API by RetryLenderCheckoutTests.
  */
 class RetryLenderCheckoutServiceTests {
 	private static final String LENDER = "LENDER";

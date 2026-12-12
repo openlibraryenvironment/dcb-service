@@ -1,5 +1,6 @@
 package org.olf.dcb.storage;
 
+import io.micronaut.core.annotation.Vetoed;
 import io.micronaut.core.annotation.Introspected;
 import io.micronaut.core.annotation.NonNull;
 import io.micronaut.core.annotation.Nullable;
@@ -42,6 +43,10 @@ public interface AgencyRepository {
 	@NonNull
 	@SingleResult
 	Publisher<Boolean> existsById(@NonNull UUID id);
+
+	@NonNull
+	@SingleResult
+	Publisher<Long> countByHostLmsId(@NonNull UUID hostLmsId);
 
 	@NonNull
 	@SingleResult
@@ -168,4 +173,10 @@ public interface AgencyRepository {
 		return Mono.from(this.existsById(agency.getId()))
 			.flux().concatMap(update -> Mono.from(update ? this.update(agency) : this.save(agency)));
 	}
+
+	/** Sets whether the agency supplies and borrows. */
+	@Vetoed
+	@NonNull
+	@SingleResult
+	Publisher<Long> setParticipation(@NonNull UUID id, boolean supplying, boolean borrowing);
 }
