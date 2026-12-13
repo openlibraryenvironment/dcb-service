@@ -1,5 +1,125 @@
 # Changelog
 
+## Version 9.4.0
+
+### Additions
+* [Graphql]
+	* a patron identity names its library system, so staff can see where each virtual patron is
+* [Polaris]
+	* a library can set a shorter response timeout for its Polaris
+	* the PAPI harvest removes bibs Polaris reports deleted
+* [Resolution]
+	* a request that finds no item names the libraries whose own settings keep their copies from it
+* [General]
+	* retain request bibs through reclustering
+
+### Changes
+* [Chore]
+	* polaris - four comments name no customer
+	* tags - merge tag and note search into tag colour
+	* db - number the request tag colour migration V9_0_022, in merge order
+* [Ci]
+	* print the stack trace when the build fails
+* [Docs]
+	* leave the Markdown notes page to main; tag colours are documented in Antora
+	* record the DCB regression test convention
+	* polaris - the operator pages leave this branch for the Antora docs branch
+	* polaris - describe the measured deployments without naming a customer or library
+	* polaris - the default agency stands in only for an item with no location
+	* polaris - the location code is the branch, and shelf rules belong in the policy map or suppression rules
+	* requests - the cause of the Polaris delete failures with no detail is inferred
+	* placement - the catalogue, its Javadoc and the architecture note point at the Antora pages, not deleted Markdown
+	* polaris - item enrichment is bounded per item, not per call
+* [Merge]
+	* request tag colour, and search by tag and note text, into OpenRS for Libraries
+	* fix/alma-canonical-patron-type (merge-plan row 5) into the supplier refusal work
+* [Perf]
+	* polaris - read each library's item statuses and material types once an hour
+* [Refactor]
+	* polaris - delete commented-out code from the Polaris client
+* [Test]
+	* workflow - build HandleBorrowerItemLoaned with a mocked refused-checkout alarm, as main's tests now do
+	* audit - the provisioning audit test removes the account and library it inserts
+	* audit - read a recorded name's entry as one row, once its transaction has committed
+	* audit - an action that deleted an agency and its location is refused undo as a whole
+	* lifecycle - run ArchUnit boundary checks in a dedicated JVM
+	* sierra - cover delta checkpoint resume in the existing bib fixture
+	* sierra - expose the fixture used by checkpoint regression tests
+	* workflow - import await for the stays-LOANED check after the rebase
+	* branding - fictional values in the stored-blob-URL test
+	* hazelcast - take the test Hazelcast configuration for pods back out
+	* hazelcast - drop the check on the test Hazelcast configuration
+	* placement - give the refusal API tests a CI runner's time, and say where a request stopped
+	* polaris - give the sign-in resend test room on a busy runner
+	* patrons - the virtual patron removal tests clear consortium settings first
+	* requests - the concurrent retry test is bounded, so a missing guard fails it instead of hanging it
+	* polaris - each PAPI request is signed with its own patron's secret
+
+### Fixes
+* [Agencies]
+	* an administrator may set the consortial loan cap
+	* an administrator may update an agency
+* [Audit]
+	* a data change log retention shorter than the undo window is raised to it instead of stopping startup
+	* an absent or empty actor-name-claims names people from preferred_username instead of stopping startup
+	* a check or undo of a purge entry is refused, not an index error
+	* a retention shorter than the undo window stops startup, as documented
+	* a trial undo is marked to roll back, so a cancelled check commits nothing
+	* a process's change is recorded as that process, not the row's last editor
+	* log lines name the caller as before; only the audit records the configured name
+	* serve the data change log in pages of up to 1000, as DCB Admin's export asks
+* [Availability]
+	* an item not loanable outside its system is lent within it, and copies a library does not lend are counted
+* [Bibs]
+	* consortium administrators may read a bib's match points
+* [Koha]
+	* a virtual item says which library its copy goes back to [DCB-2143, DCB-2147]
+* [Library]
+	* Re-working of delete library and Host LMS jobs, consolidation of some tests
+* [Model]
+	* records print their identifiers, not the personal data they hold
+* [Patrons]
+	* the virtual patron removal limit is a constant, not a setting
+* [Polaris]
+	* say what happens over Polaris's stream limit
+	* a refused workflow says what Polaris refused, and a completed return names the library
+	* an answer Polaris leaves unclear is reported, not turned into a failed request
+	* an item whose status is not in its library's list is unknown, not a failed bib
+	* with several matching virtual patrons, use the one DCB used last
+	* a harvested page of MARC is logged at TRACE, each record's date at DEBUG
+	* the harvest watermark never passes the start of the walk
+* [Preferences]
+	* always send a watch page's list, empty or not [OL-75]
+* [Requests]
+	* a lender checkout retry writes only its flag, runs once at a time, and keeps a flag set for another reason
+* [Rulesets]
+	* consortium administrators may read rulesets
+* [Security]
+	* a refused request is logged by method and path, not printed whole
+* [Sierra]
+	* treat a blank bib suppression ruleset as unconfigured
+* [Startup]
+	* a Host LMS from the configuration file is saved as the configuration file's change, and one that cannot be saved does not stop startup
+* [Suppliers]
+	* an administrator may skip, cancel or reactivate a supplier
+* [Tracking]
+	* a lender hold that cannot be read slows only a request still waiting on it
+* [Workflow]
+	* a request enters ERROR from the status it had when the step began
+	* a failed in-transit update writes its audit entry
+* [General]
+	* availability timer tags, native image registrations and blank rule set names for 9.4.0
+	* DCB-2233
+	* Low confidence + titles, should go through 2nd phase matching
+	* Race condition leads to incorrectly split clusters
+	* #DCB-2272
+	* Ensure we set the title when changing selectedBib
+	* Ingest job running twice!
+
+### References
+* [Fixes]
+	* Issue #DCB-2276
+
 ## Version 9.3.0
 
 ### Additions
@@ -8,6 +128,7 @@
 
 ### Changes
 * [Chore]
+	* Changelog - Generate the changelog
 	* Don't test info endpoint -_-
 	* Tests
 	* Add javadocs to build
