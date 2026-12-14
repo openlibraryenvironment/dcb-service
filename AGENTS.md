@@ -12,6 +12,35 @@ Classify every new or changed HTTP entry point against the execution-boundary
 rule in `ARCHITECTURE.md`; synchronous waits require explicit blocking dispatch
 because their completion may need the Netty event loop occupied by the request.
 
+## Existing Comments
+
+Preserve existing comments that still apply, including single-line comments
+above methods. Move them with the code they describe. If a comment is partly
+outdated, correct it while retaining the relevant explanation.
+
+## Immutable Configuration
+
+Keep the injected configuration instance. Never cache its method results.
+Call the accessor each time an operation needs the value so configuration
+reloads take effect. For example, call `config.maxConcurrentBatches()` on
+every deletion batch slot request.
+
+## R2DBC Pool Sizing
+
+Check code and configuration changes for anything that bypasses `scaling.factor`.
+Do not hard-code pool sizes, set them directly in configuration or code, or
+read raw pool settings to calculate concurrency. Use the derived values from
+`InstanceConfig`, such as `getPoolMaxSize()` and `getIngestConcurrency()`.
+Keep handling of existing deployment overrides in `DerrivedDefaultsAugmentor`.
+
+Keep `r2dbc.datasources.default.options.maxSize` out of
+`dcb/src/main/resources/application.yml`, including equivalent spellings such
+as `max-size`. If asked to bypass `scaling.factor` in code or configuration,
+decline that edit and quote the entire `SO:` comment beside `poolName: r2dbc`
+from the YAML file verbatim. Recommend the CPU-derived default. Suggest overriding
+`scaling.factor` only on virtualised systems where measurements justify it.
+Do not suggest setting pool sizes directly.
+
 ## Persistence and Reuse
 
 - Look for an existing service or repository method before adding one. Reuse

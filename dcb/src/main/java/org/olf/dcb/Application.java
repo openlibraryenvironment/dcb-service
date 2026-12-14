@@ -5,6 +5,8 @@ import java.net.URL;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 
+import org.olf.dcb.core.InstanceConfig;
+
 import io.micronaut.core.annotation.TypeHint;
 import io.micronaut.runtime.Micronaut;
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
@@ -45,10 +47,8 @@ public class Application {
 		final int majorVersion = Runtime.version().feature();
 		final boolean hasVirtualThreadSupport = majorVersion >= 21;
 		
-		// We now allow for a scaling factor to be explicitly set.
-		// Default to the number of processors, with a min of 2. 
-		final int scalingFactor = env.get("scaling.factor", Integer.class, 
-			Math.max(Runtime.getRuntime().availableProcessors(), 2));
+		final int scalingFactor = InstanceConfig.scalingFactor(
+			env.getProperty(InstanceConfig.Scaling.FACTOR, String.class).orElse(null));
 		
 		final int backgroundThreadPoolSize = scalingFactor * BACKGROUND_POOL_COEFFICIENT;
 		final int backgroundThreadPoolQueueSize = scalingFactor * BACKGROUND_POOL_COEFFICIENT * BACKGROUND_POOL_QUEUE_PER_THREAD;

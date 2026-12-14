@@ -1,7 +1,8 @@
 package services.k_int.r2dbc;
 
+import org.olf.dcb.core.InstanceConfig;
+
 import io.micronaut.context.annotation.Requires;
-import io.micronaut.context.annotation.Value;
 import io.micronaut.context.event.BeanCreatedEvent;
 import io.micronaut.context.event.BeanCreatedEventListener;
 import io.micronaut.core.annotation.NonNull;
@@ -15,35 +16,14 @@ import lombok.extern.slf4j.Slf4j;
 @Singleton
 public class DerrivedDefaultsAugmentor implements BeanCreatedEventListener<ConnectionFactoryOptions> {
 
-	private static final int MIN_POOLSIZE = 4;
+	private static final int DEFAULT_INITIAL_SIZE = 5;
 	private static final Option<Integer> OPT_MAX_SIZE = Option.valueOf("maxSize");
 	private static final Option<Integer> OPT_INITIAL_SIZE = Option.valueOf("initialSize");
 
-	@Value("${jvm.available-processors}")
-	int availableProcessors;
-	
-	
-	private int getRecommendedPoolsize() {
-		if (availableProcessors < 1) {
-			log.atWarn()
-				.log("Could not determine number of available processors. Default database pool of [{}], will be used", MIN_POOLSIZE);
-			
-			return MIN_POOLSIZE;
-		}
-		
-		// final int recommendation = (availableProcessors / 2) + 1;
-		final int recommendation = (availableProcessors) + 1;
-		if (recommendation < 4) {
-			log.atWarn()
-				.log("Based on the available proceesor information [{}], recommended pool size of [{}] would be used. "
-						+ "A default of [{}] will be used instead as this is too low, and you should consider increasing the available cores", availableProcessors, recommendation, MIN_POOLSIZE);
-			return MIN_POOLSIZE;
-		}
-		
-		log.atInfo()
-			.log("Based on the available proceesor information [{}], a pool size of [{}] will be used.", availableProcessors, recommendation);
+	private final InstanceConfig instanceConfig;
 
-		return recommendation;
+	public DerrivedDefaultsAugmentor(InstanceConfig instanceConfig) {
+		this.instanceConfig = instanceConfig;
 	}
 
 	@Override
@@ -54,25 +34,27 @@ public class DerrivedDefaultsAugmentor implements BeanCreatedEventListener<Conne
 		var opts = event.getBean();
 		var newOptsBuilder = ConnectionFactoryOptions.builder().from(opts);
 		
-		final int recommendation = getRecommendedPoolsize();
-		int initial = recommendation; // Default the initial poolsize to our recommendation.
-		if (!opts.hasOption(OPT_MAX_SIZE)) {
-			log.atWarn().log("Using recommended pool size {}",recommendation);
-			newOptsBuilder.option(OPT_MAX_SIZE, recommendation);
-		} else {
-			var valObj = opts.getValue(OPT_MAX_SIZE);
-			log.atWarn().log("Using specified pool size {}",valObj);
-			try {
-				if (valObj != null) {
-					initial = Integer.valueOf("" + valObj);
-				}
-			} catch (NumberFormatException e) {
-				log.error("Could not convert the supplied max pool size [{}], to an integer.", valObj);
+		final int recommendedMaxSize = instanceConfig.getPoolMaxSize();
+		final int maxSize;
+		if (opts.hasOption(OPT_MAX_SIZE)) {
+			maxSize = Integer.parseInt(opts.getRequiredValue(OPT_MAX_SIZE).toString());
+			if (maxSize < recommendedMaxSize) {
+				log.warn("R2DBC maxSize {} is below the scaling.factor recommendation of {}. "
+					+ "Ingest and deletion may exhaust the pool and cause connection timeouts. "
+					+ "Unset r2dbc.datasources.default.options.maxSize. Leave scaling.factor unset for "
+					+ "CPU-based defaults or set it to tune concurrency.", maxSize, recommendedMaxSize);
+			} else {
+				log.info("Using specified pool size {}", maxSize);
 			}
+		} else {
+			maxSize = recommendedMaxSize;
+			log.info("Using recommended pool size {}", maxSize);
+			newOptsBuilder.option(OPT_MAX_SIZE, maxSize);
 		}
 	
 		if (!opts.hasOption(OPT_INITIAL_SIZE)) {
-			newOptsBuilder.option(OPT_INITIAL_SIZE, initial);
+			// Keep the default initial size within the maximum on small CPU allocations.
+			newOptsBuilder.option(OPT_INITIAL_SIZE, Math.min(DEFAULT_INITIAL_SIZE, maxSize));
 		}
 		
 		return newOptsBuilder.build();

@@ -117,6 +117,11 @@ public interface ClusterRecordRepository {
 	@NonNull
 	Publisher<ClusterRecord> findAllByIdInList(@NonNull Collection<UUID> id);
 
+	/** One row per contributing bib. Repeated clusters carry the weight of the match. */
+	@Vetoed
+	@NonNull
+	Publisher<ClusterRecord> findClustersForBibs(@NonNull Collection<UUID> bibIds);
+
 	@Vetoed
 	@NonNull
 	Publisher<ClusterRecord> findByIdInListWithBibs(@NonNull Collection<UUID> id);

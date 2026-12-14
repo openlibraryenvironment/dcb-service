@@ -21,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import io.micronaut.context.annotation.Requires;
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.transaction.TransactionDefinition.Propagation;
 import io.micronaut.transaction.annotation.Transactional;
@@ -172,7 +173,9 @@ public class MatchpointService {
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
-	public Flux<MatchPoint> getMatchesByDerrivedType(String derrivedType, Collection<UUID> matchPointValues) {
-		return Flux.from(matchPointRepository.getMatchesByDerrivedType(derrivedType, matchPointValues));
+	public Flux<MatchPoint> findMatchPage(BibRecord bib, Collection<UUID> values, @Nullable MatchPoint after, int pageSize) {
+		// One bib can match several identifiers, including on either side of a page boundary.
+		return Flux.from(matchPointRepository.findMatchPage(bib.getDerivedType(), values, bib.getId(),
+			after == null ? null : after.getBibId(), after == null ? null : after.getId(), pageSize));
 	}
 }

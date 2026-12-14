@@ -22,7 +22,6 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.DoubleStream;
-import java.util.stream.Stream;
 
 import org.apache.commons.codec.language.DoubleMetaphone;
 import org.olf.dcb.core.HostLmsService;
@@ -49,6 +48,7 @@ import info.debatty.java.stringsimilarity.JaroWinkler;
 import io.micronaut.context.BeanProvider;
 import io.micronaut.context.env.Environment;
 import io.micronaut.core.annotation.NonNull;
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
@@ -81,9 +81,8 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 	private static final Logger log = LoggerFactory.getLogger(DefaultRecordClusteringService.class);
 
 	private static final double COMPARISON_THRESHOLD = 0.9;
-
-	// Up to this many matched bibs on a value, or outdated clusters, are audited one row each; above it, one row names this many
-	private static final int AUDITED_IDS = 100;
+	private static final int MATCH_PAGE_SIZE = 500;
+	private static final int COMPARISON_BATCH_SIZE = 200;
 
 	private final ClusterRecordRepository clusterRecords;
 	private final PatronRequestRepository patronRequests;
@@ -119,25 +118,19 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 		log.info("***** Using Improved Clustering Service *****");
 	}
 
-	private static Comparator<Collection<ClusterRecord>> clusterCompare(Optional<ClusterRecord> currentCluster) {
+	private record ClusterMatch(ClusterRecord cluster, int votes) {
+		ClusterMatch combine(ClusterMatch other) {
+			return new ClusterMatch(cluster, votes + other.votes);
+		}
+	}
 
+	private static Comparator<ClusterMatch> clusterCompare(Optional<ClusterRecord> currentCluster) {
 		return (cluster1, cluster2) -> {
-
-			int val1Size = cluster1.size();
-			int val2Size = cluster2.size();
-
-			int comp = Integer.compare(val2Size, val1Size);
-			if (comp == 0 && (val1Size + val2Size) > 0) {
-				var currentId = currentCluster.map(current -> current.getId().toString()).orElse(null);
-
-				if (cluster1.iterator().next().getId().toString().equals(currentId)) {
+			int comp = Integer.compare(cluster2.votes(), cluster1.votes());
+			if (comp == 0 && currentCluster.isPresent()) {
+				comp = Boolean.compare(cluster2.cluster().equals(currentCluster.get()), cluster1.cluster().equals(currentCluster.get()));
+				if (comp != 0) {
 					log.trace("Current cluster used as equal weight tie-breaker.");
-					return -1;
-				}
-
-				if (cluster2.iterator().next().getId().toString().equals(currentId)) {
-					log.trace("Current cluster used as equal weight tie-breaker.");
-					return 1;
 				}
 			}
 
@@ -179,9 +172,12 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 	@Override
 	@Transactional(propagation = Propagation.MANDATORY)
 	public Mono<Void> softDeleteByIdInList(Collection<UUID> ids) {
+		// A large merge can exhaust the connection's request queue if retirements race the read.
 		return findAllByIdInList(ids)
-				.flatMap(this::softDelete)
-				.then();
+			.collectList()
+			.flatMapMany(Flux::fromIterable)
+			.concatMap(this::softDelete)
+			.then();
 	}
 
 	@Override
@@ -225,7 +221,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 		return Flux.from(clusterRecords.findByIdInListWithBibs(ids));
 	}
 
-	// Remove the items in a new transaction.
+	// Move the bibs and retire their former clusters in the caller's transaction.
 	@Transactional(propagation = Propagation.MANDATORY)
 	protected Mono<ClusterRecord> mergeClusterRecords(ClusterRecord to, Collection<ClusterRecord> from) {
 
@@ -239,27 +235,23 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
-	protected Mono<ClusterRecord> reduceClusterRecords(final int pointsCreated,
-			final List<ClusterRecord> matchedClusterList, Optional<ClusterRecord> currentCluster) {
+	protected Mono<ClusterRecord> reduceClusterRecords(Map<String, ClusterMatch> matchedClusters,
+			Optional<ClusterRecord> currentCluster) {
 
 		final var comp = clusterCompare(currentCluster);
 
-		// Create a map with the id of the cluster against the number of times it
-		// matched.
-		return Flux.fromIterable(matchedClusterList)
-			.collectMultimap(cr -> cr.getId().toString())
-			.map(ocurrences -> {
+		return Mono.just(matchedClusters)
+			.map(occurrences -> {
 
-				if ((log.isDebugEnabled() && ocurrences.size() > 1) || log.isTraceEnabled()) {
-					ocurrences.forEach(
-							(id, occs) -> log.debug("Matched Cluster [{}], on [{}] match points", id, occs.size()));
+				if ((log.isDebugEnabled() && occurrences.size() > 1) || log.isTraceEnabled()) {
+					occurrences.forEach(
+							(id, match) -> log.debug("Matched Cluster [{}], on [{}] match points", id, match.votes()));
 				}
 
-				// Now take the entrySet and turn into an ordered list where the top result is
-				// The highest matched on record
-				final List<ClusterRecord> sortedOccurences = ocurrences.values().stream()
+				// Order the matched clusters with the highest vote count first.
+				final List<ClusterRecord> sortedOccurrences = occurrences.values().stream()
 						.sorted(comp)
-						.map(coll -> coll.iterator().next())
+						.map(ClusterMatch::cluster)
 						.collect(Collectors.toList());
 
 				// The list contains the sorted (weighted) matches via the match points. We should
@@ -269,10 +261,10 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 				// had changed so much. If we don't add this cluster, it would be left orphaned in
 				// the database in certain circumstances.
 				currentCluster
-						.filter(current -> !ocurrences.containsKey(current.getId().toString()))
-						.ifPresent(sortedOccurences::add);
+						.filter(current -> !occurrences.containsKey(current.getId().toString()))
+						.ifPresent(sortedOccurrences::add);
 
-				return sortedOccurences;
+				return sortedOccurrences;
 			})
 			.flatMap(prioritisedClusters -> {
 
@@ -380,58 +372,36 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 //	private final Queue<String> priorityReprocessingQueue = new ConcurrentLinkedQueue<>();
 	
 	@Transactional(propagation = Propagation.MANDATORY)
-	protected Mono<Tuple2<List<ClusterRecord>, Optional<ClusterRecord>>> filterOutdatedClustersAndReprocess(List<ClusterRecord> potentialMatches, Optional<ClusterRecord> currentCluster) {
-		
-		var allClusters = potentialMatches.stream()
-			.map(ClusterRecord::getId)
-			.toList();
-		
-		return Flux.from( clusterRecords.getClusterIdsWithBibsPriorToVersionInList(IngestService.getProcessVersion(), allClusters))
-			// Read whole first: from 448 rows, any statement on this connection while the select streams waits for ever
-			.collectList()
-			.flatMapMany(Flux::fromIterable)
+	protected Mono<Tuple2<Map<String, ClusterMatch>, Optional<ClusterRecord>>> filterOutdatedClustersAndReprocess(
+			Map<String, ClusterMatch> potentialMatches, Optional<ClusterRecord> currentCluster) {
+
+		// Read each batch of outdated cluster IDs before inserting audit rows on the same connection.
+		return Flux.fromIterable(potentialMatches.values())
+			.map(match -> match.cluster().getId())
+			.buffer(MATCH_PAGE_SIZE)
+			.concatMap(ids -> processAuditService.auditQueryResults(
+				clusterRecords.getClusterIdsWithBibsPriorToVersionInList(IngestService.getProcessVersion(), ids),
+				id -> "Cluster [%s] contains outdated bibs, flag for reprocessing and ignore match at this time".formatted(id)), 0)
+			.concatMapIterable(Function.identity())
 			.transformDeferred(transactionalBehaviours.doOnCommittal(cluster -> {
-				if (currentCluster.isPresent()) {
-					if (cluster.equals(currentCluster.get().getId())) return;
-				}
+				if (currentCluster.isPresent() && cluster.equals(currentCluster.get().getId())) return;
 				housekeepingProvider.get().prioritiseReprocessing(cluster.toString());
 			}))
-			.collectList()
-			.flatMap(clustersToReprocess -> auditOutdatedClusters(clustersToReprocess).thenReturn(clustersToReprocess))
-			.flatMapMany( clustersToReprocess -> Flux.fromIterable( potentialMatches )
-		  	.filter(cr -> !clustersToReprocess.contains( cr.getId() )))
-			.collectList()
-			.map(matches -> Tuples.of(matches, currentCluster));
-	}
-
-	private Mono<Void> auditOutdatedClusters(List<UUID> outdated) {
-		if (outdated.size() <= AUDITED_IDS) {
-			return Flux.fromIterable(outdated)
-				.concatMap(cluster -> processAuditService.auditMessage(
-					"Cluster [%s] contains outdated bibs, flag for reprocessing and ignore match at this time".formatted(cluster)), 0)
-				.then();
-		}
-
-		return processAuditService.auditMessage(
-			"[%d] matched clusters contain outdated bibs; flagged for reprocessing and their matches ignored this time%s"
-				.formatted(outdated.size(), firstIds(outdated)))
-			.then();
-	}
-
-	/** The first {@link #AUDITED_IDS} of more than that many ids, in id order, so the same matches always audit the same text. */
-	private static String firstIds(Collection<UUID> ids) {
-		return ", the first %d by id: [%s]".formatted(AUDITED_IDS, ids.stream()
-			.map(UUID::toString)
-			.sorted()
-			.limit(AUDITED_IDS)
-			.collect(Collectors.joining(", ")));
+			.collect(Collectors.toSet())
+			.map(excluded -> {
+				excluded.forEach(id -> potentialMatches.remove(id.toString()));
+				return Tuples.of(potentialMatches, currentCluster);
+			});
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
 	protected Mono<Tuple2<BibRecord, ClusterRecord>> clusterUsingMatchPoints(BibRecord bib,
 			Collection<MatchPoint> matchPoints) {
 		return matchClusters(bib, matchPoints)
-			.collectList()
+			// Map each cluster ID to its record and vote count. A set would give every cluster
+			// equal weight, while a list would retain a copy of the cluster for every matching bib.
+			.collect(Collectors.toMap(cluster -> cluster.getId().toString(),
+				cluster -> new ClusterMatch(cluster, 1), ClusterMatch::combine))
 			.zipWith(bibRecords.getClusterRecordForBib(bib.getId()).singleOptional())
 			// Check to see if we want to reprocess any of these cluster records.
 			// We need to if they contain any bibs not on the latest processing version.
@@ -439,7 +409,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			// Simply filter out those cluster records, allowing this bib to only match with
 			// Up-to-date entries.
 			.flatMap( TupleUtils.function( this::filterOutdatedClustersAndReprocess ))
-			.flatMap( curry(matchPoints.size(), this::reduceClusterRecords) )
+			.flatMap( TupleUtils.function( this::reduceClusterRecords ))
 			.switchIfEmpty(Mono.just(bib)
 				.flatMap(processAuditService.withAuditMessage("No existing cluster, create a new one"))
 				.map(this::newOrExistingClusterRecord))
@@ -514,8 +484,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
-	protected Flux<ClusterRecord> doCompareBibs(BibRecord compareTo, Map<BibRecord, List<MatchPoint>> clusterBibs,
-			List<ClusterRecord> alreadyMatchedClusers) {
+	protected Flux<ClusterRecord> doCompareBibs(BibRecord compareTo, Map<BibRecord, List<MatchPoint>> clusterBibs) {
 
 		return Mono.just(clusterBibs)
 			.flatMapMany(bibs -> {
@@ -596,16 +565,15 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 					}
 				});
 
-				// Flux of the matches...
-				return Flux.fromIterable( auditLog )
-					.concatMap( processAuditService::auditMessage, 0)
+				// Emit the matches after auditing this batch of comparisons.
+				return processAuditService.auditQueryResults(Flux.fromIterable(auditLog), Function.identity())
 					.thenMany(Flux.fromIterable(matches));
 			});
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
 	protected Flux<ClusterRecord> doExtraProcessing(BibRecord compareTo, Collection<MatchPoint> candidates,
-			List<ClusterRecord> alreadyMatchedClusters) {
+			Collection<ClusterRecord> alreadyMatchedClusters) {
 
 		if (candidates.isEmpty()) {
 			log.debug("No extra processing for bib [{}] required", compareTo.getId());
@@ -613,15 +581,14 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			return Flux.empty();
 		}
 		
-		var matchedClusters = new HashSet<>(alreadyMatchedClusters);
 		return Mono.just(candidates.stream()
 			.filter( mp -> !mp.getBibId().equals(compareTo.getId()) )
 			.collect(Collectors.groupingBy(MatchPoint::getBibId)))
 
-			.flatMap(bibIdMap -> chunkLoadBibsAndCluster(bibIdMap.keySet(), 200)
-				.filter(bib -> !matchedClusters.contains(bib.getContributesTo()))
+			.flatMap(bibIdMap -> chunkLoadBibsAndCluster(bibIdMap.keySet(), COMPARISON_BATCH_SIZE)
+				.filter(bib -> !alreadyMatchedClusters.contains(bib.getContributesTo()))
 				.collectMap(Function.identity(), bib -> bibIdMap.get(bib.getId()), LinkedHashMap::new))
-			.flatMapMany(bibsToCheck -> doCompareBibs(compareTo, bibsToCheck, alreadyMatchedClusters));
+			.flatMapMany(bibsToCheck -> doCompareBibs(compareTo, bibsToCheck));
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
@@ -634,6 +601,22 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 		return Flux.fromIterable(matchPoints)
 			.collectMultimap( DefaultRecordClusteringService::initialMatchConfidence )
 			.flatMapMany( rankedPoints -> getListOfMatchedClusters(bib, rankedPoints) );
+	}
+
+	private Flux<MatchPoint> readMatches(BibRecord bib, Collection<UUID> values,
+			@Nullable Function<MatchPoint, String> auditMessage) {
+		if (values.isEmpty()) {
+			return Flux.empty();
+		}
+
+		// Read each page before writing its audit entries. Interleaving the two stalled at 448 rows.
+		Function<MatchPoint, Mono<List<MatchPoint>>> readPage = after -> {
+			var matches = matchpointService.findMatchPage(bib, values, after, MATCH_PAGE_SIZE);
+			return auditMessage == null ? matches.collectList() : processAuditService.auditQueryResults(matches, auditMessage);
+		};
+		return readPage.apply(null)
+			.expand(page -> page.size() < MATCH_PAGE_SIZE ? Mono.empty() : readPage.apply(page.getLast()))
+			.concatMapIterable(Function.identity(), 1);
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
@@ -658,76 +641,41 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			.map(MatchPoint::getValue)
 			.collect(Collectors.toUnmodifiableSet());
 		
-		return matchpointService.getMatchesByDerrivedType(bib.getDerivedType(), highConfidenceValues)
-			// Read whole first: from 448 rows, any statement on this connection while the select streams waits for ever
-			.collectList()
-			.map(matches -> matches.stream()
-				.filter( mp -> !mp.getBibId().equals(bib.getId()) )
-				.toList())
-			.flatMap(matches -> Flux.fromIterable(highConfidenceMatchAudits(matches, matchPointValueMap))
-				.concatMap(processAuditService::auditMessage, 0)
-				.then(Mono.just(matches)))
-			.flatMapIterable(matches -> matches)
+		var primaryMatches = readMatches(bib, highConfidenceValues, hit -> {
+				// The database match point omits the source text. Look it up on the incoming bib's
+				// own match point so we can explain the match without storing debug data on every point.
+				var own = matchPointValueMap.get(hit.getValue());
+				return "High confidence match with Bib [%s] on [%s] = [%s]".formatted(
+					hit.getBibId(), own.getDomain(), own.getSourceValueHint());
+			})
+			// Audit every hit, but give each distinct bib one vote for its cluster.
 			.map(MatchPoint::getBibId)
-			.collect(Collectors.toUnmodifiableSet())
-			.flatMapMany( ids -> chunkLoadBibsAndCluster(ids, 200) )
-			.mapNotNull( BibRecord::getContributesTo )
-			
-			// Returns a list of ClusterRecord matches. The re-occurences of Clusters is
-			// important as it equates to the number of matches. i.e. If it's in the list
-			// twice it was matched on 2 match points.
-			// Hence List and NOT Set
-			.collectList()
-			.flatMapMany(primaryMatchedClusters -> {
-				var primaryMatches = Flux.fromIterable(primaryMatchedClusters);
-				if (lowConfidenceValues.isEmpty()) {
-					return primaryMatches;
-				}
+			.distinctUntilChanged()
+			.buffer(MATCH_PAGE_SIZE)
+			.concatMap(clusterRecords::findClustersForBibs, 0);
+		if (lowConfidenceValues.isEmpty()) {
+			return primaryMatches;
+		}
 
-				var secondaryMatches = matchpointService.getMatchesByDerrivedType(bib.getDerivedType(), lowConfidenceValues)
-					// Older stored points can lack a domain. The value identifies the generated point's domain.
-					.map(hit -> hit.getDomain() == null
-						? hit.toBuilder().domain(matchPointValueMap.get(hit.getValue()).getDomain()).build()
-						: hit)
-					.collectList()
-					.flatMapMany(hits -> doExtraProcessing(bib, hits, primaryMatchedClusters));
-				return primaryMatches.concatWith(secondaryMatches);
-			});
+		return Flux.defer(() -> {
+			var matchedClusters = new HashSet<ClusterRecord>();
+			var secondaryMatches = readMatches(bib, lowConfidenceValues, null)
+				// Older stored points can lack a domain. The value identifies the generated point's domain.
+				.map(hit -> hit.getDomain() == null
+					? hit.toBuilder().domain(matchPointValueMap.get(hit.getValue()).getDomain()).build()
+					: hit)
+				// Compare all the evidence for a bib together, even if it spans two pages.
+				.bufferUntilChanged(MatchPoint::getBibId)
+				.buffer(COMPARISON_BATCH_SIZE)
+				.concatMap(groups -> doExtraProcessing(bib, groups.stream().flatMap(List::stream).toList(), matchedClusters), 0);
+			return primaryMatches.concatWith(secondaryMatches).doOnNext(matchedClusters::add);
+		});
 	}
 	
-	/**
-	 * One message per match, in the order given, for a value at most {@link #AUDITED_IDS} bibs share; then one
-	 * message per value more bibs share, in text order: its domain and source text, how many bibs share it, and the
-	 * first of them. The database match carries no source text, so it is read from this bib's own point for the value.
-	 */
-	private static List<String> highConfidenceMatchAudits(List<MatchPoint> matches, Map<UUID, MatchPoint> ownPoints) {
-		final var bibsByValue = matches.stream()
-			.collect(Collectors.groupingBy(MatchPoint::getValue, Collectors.mapping(MatchPoint::getBibId, Collectors.toSet())));
-
-		final var perBib = matches.stream()
-			.filter(match -> bibsByValue.get(match.getValue()).size() <= AUDITED_IDS)
-			.map(match -> {
-				final var own = ownPoints.get(match.getValue());
-				return "High confidence match with Bib [%s] on [%s] = [%s]".formatted(match.getBibId(), own.getDomain(),
-					own.getSourceValueHint());
-			});
-
-		final var summaries = bibsByValue.entrySet().stream()
-			.filter(byValue -> byValue.getValue().size() > AUDITED_IDS)
-			.map(byValue -> {
-				final var own = ownPoints.get(byValue.getKey());
-				return "High confidence matches on [%s] = [%s] with [%d] bibs%s".formatted(own.getDomain(),
-					own.getSourceValueHint(), byValue.getValue().size(), firstIds(byValue.getValue()));
-			})
-			.sorted();
-
-		return Stream.concat(perBib, summaries).toList();
-	}
-
 	@Transactional(propagation = Propagation.REQUIRED)
 	protected Flux<BibRecord> chunkLoadBibsAndCluster( Collection<UUID> ids, int max ) {
 		return Flux.fromIterable(ids)
-			.buffer(500)
+			.buffer(max)
 			.concatMap( bibRecords::findAllIncludingClusterByIdIn );
 	}
 

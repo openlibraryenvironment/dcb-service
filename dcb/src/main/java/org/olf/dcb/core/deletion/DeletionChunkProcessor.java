@@ -77,6 +77,7 @@ public class DeletionChunkProcessor implements JobChunkProcessor {
 		this.store = store;
 		this.batches = batches;
 		this.config = config;
+		log.info("Deletion runs up to {} batches at once", config.maxConcurrentBatches());
 		this.mapper = mapper;
 		this.bibRecordService = bibRecordService;
 		this.hostLmsService = hostLmsService;

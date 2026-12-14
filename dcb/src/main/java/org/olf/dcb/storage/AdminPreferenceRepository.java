@@ -10,6 +10,7 @@ import org.reactivestreams.Publisher;
 import io.micronaut.core.annotation.Introspected;
 import io.micronaut.core.annotation.NonNull;
 import io.micronaut.core.annotation.Nullable;
+import io.micronaut.core.annotation.Vetoed;
 import io.micronaut.core.async.annotation.SingleResult;
 
 /** Preferences and watched requests, every statement scoped by the caller's key. */
@@ -22,6 +23,7 @@ public interface AdminPreferenceRepository {
 	@SingleResult
 	Publisher<Long> deleteByAdminKey(@NonNull String adminKey);
 
+	@Vetoed
 	@NonNull
 	@SingleResult
 	Publisher<Long> upsertDisplay(@NonNull String adminKey, @Nullable String themeMode, @Nullable String textSize,

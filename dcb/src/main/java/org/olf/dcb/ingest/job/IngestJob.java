@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.olf.dcb.core.HostLmsService;
+import org.olf.dcb.core.InstanceConfig;
 import org.olf.dcb.core.audit.ProcessAuditService;
 import org.olf.dcb.core.clustering.RecordClusteringService;
 import org.olf.dcb.core.error.DcbError;
@@ -65,6 +66,7 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 	
 	private final int PAGE_SIZE = 500;
 	private static final long SLOW_OP_MS = 2000;
+	private final InstanceConfig instanceConfig;
 	private final Map<String, Mono<SourceToIngestRecordConverter>> sourceRecConverterCache = new ConcurrentHashMap<>();
 	
 	
@@ -78,7 +80,9 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 	private final ApplicationEventPublisher<IngestEvent> ingestEventPublisher;
 	
 	public IngestJob(SourceRecordService sourceRecordService, ConversionService conversionService, ReactiveJobRunnerService jobRunnerService, HostLmsService hostLmsService, RecordClusteringService recordClusteringService, BibRecordService bibRecordService, ReactorFederatedLockService lockService,
-		ApplicationEventPublisher<IngestEvent> ingestEventPublisher) {
+		ApplicationEventPublisher<IngestEvent> ingestEventPublisher, InstanceConfig instanceConfig) {
+		this.instanceConfig = instanceConfig;
+
 		this.conversionService = conversionService;
 		this.sourceRecordService = sourceRecordService;
 		this.jobRunnerService = jobRunnerService;
@@ -114,7 +118,7 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 			.checkpoint( newCheckpoint );
 		
 		return Flux.fromIterable( page )
-			.flatMap( this::createOperation )
+			.flatMap( this::createOperation, instanceConfig.getIngestConcurrency() )
 			.collectList()
 			.elapsed()
 			.doOnNext( result -> log.info("Built ingest chunk with {} ops from {} source records in {} ms (terminal={})",
@@ -258,18 +262,19 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 		Instant processedTime = Instant.now();
 		IngestJobChunk ijc = (IngestJobChunk)chunk;
 		
-    int MAX_CONCURRENCY=32;
 		final int chunkSize = Optional.ofNullable(ijc.getData()).map(Collection::size).orElse(0);
 		final Instant chunkStart = Instant.now();
+		// Limit in-flight operations even when they are waiting for asynchronous database work.
+		final int maxConcurrency = instanceConfig.getIngestConcurrency();
 //		final AtomicInteger inFlight = new AtomicInteger();
-		log.info("Processing ingest chunk size={} maxConcurrency={}", chunkSize, MAX_CONCURRENCY);
+		log.info("Processing ingest chunk size={} maxConcurrency={}", chunkSize, maxConcurrency);
 		return Flux.fromIterable( ijc.getData() )
 //			.doOnRequest(req -> log.debug("processChunk demand={} currentInFlight={}", req, inFlight.get()))
 			.flatMap(op -> processSingleOperation(op, processedTime)
 //				.doOnSubscribe(_s -> {
 //					int current = inFlight.incrementAndGet();
-//					if (current > MAX_CONCURRENCY) {
-//						log.warn("processChunk inFlight {} exceeds maxConcurrency {}", current, MAX_CONCURRENCY);
+//					if (current > maxConcurrency) {
+//						log.warn("processChunk inFlight {} exceeds maxConcurrency {}", current, maxConcurrency);
 //					} else if (log.isDebugEnabled()) {
 //						log.debug("processChunk inFlight {}", current);
 //					}
@@ -285,7 +290,7 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 					if ( err instanceof IllegalStateException && err.getMessage().contains("connection is closed"))
 						return Mono.error(err);
 					return opFail(op, processedTime, "Failed to process bib: %s", err);
-				}), MAX_CONCURRENCY)
+				}), maxConcurrency)
 			.then( Mono.fromCallable(() -> {
 				long elapsedMs = Duration.between(chunkStart, Instant.now()).toMillis();
 				log.info("Processed ingest chunk size={} in {} ms", chunkSize, elapsedMs);

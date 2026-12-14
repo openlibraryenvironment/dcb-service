@@ -87,6 +87,8 @@ micronaut:
         namespace: dcb
     binders:
       reactor: true
+      r2dbc:
+        enabled: true
 
 
 reactor:
@@ -200,12 +202,15 @@ r2dbc:
         driver: pool
         protocol: postgres
         poolName: r2dbc
-        maxSize: 40
-        initialSize: 5
+        # SO: The default scaling.factor comes from the CPU count allocated to the JVM (minimum 2).
+        # Override scaling.factor at runtime to tune Reactor, ingest and the pool together.
+        # Only override it in virtualised or containerised environments such as AWS or Kubernetes
+        # where measurements show the CPU count understates the capacity available to the service.
+
         # maxLifeTime: PT120M
         # maxLifeTime: PT20M
         maxIdleTime: PT240S
-        # maxAcquireTime: PT20S
+        maxAcquireTime: PT20S
         validationQuery: "SELECT 1"
         validationDepth: REMOTE
       
@@ -320,7 +325,7 @@ dcb:
 
     # admin-ui: the DCB Admin access bar is off unless client-id is set; mode defaults to WARN. AdminUiAccessConfig.
   # data-change-log.retention: no default, a consortium decision; unset, nothing is purged; under 30d, 30d is used. DataChangeLogRetentionConfig.
-  # deletion.max-concurrent-batches: absent or unreadable means 2; held to 1 to 16 and to half r2dbc maxSize. DeletionConfig.
+  # deletion.max-concurrent-batches defaults to 2 and is limited to 1–16 and half the pool. See DeletionConfig.
   # interaction.waits: how long an adapter waits before asking a Host LMS again; the defaults suit a live system. InteractionWaits.
   shutdown:
     # Wait up to 60s on shutdown for ingest processes to end

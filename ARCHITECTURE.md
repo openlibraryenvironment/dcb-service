@@ -117,6 +117,44 @@ extension points, or constraints need more detail than this overview.
 Persistence is owned by repositories in `storage` and implementations in
 `storage.postgres`.
 
+Ingest commits each bib, its clustering changes and its process audit together.
+Clustering must finish consuming a query before waiting for writes triggered by
+its rows on the same R2DBC connection. Otherwise the write can block the read
+it depends on. Match queries read up to 500 points at a time in bib ID and
+match-point ID order. `ProcessAuditService.auditQueryResults` timestamps each
+high-confidence hit as it arrives and inserts the individual entries after
+reading that page. Page boundaries do not commit or release the connection.
+Each distinct matching bib contributes one vote to its cluster, even when
+its identifiers span pages. Low-confidence comparisons use all the evidence
+for each bib and skip clusters that already matched.
+
+Reactor, ingest and the R2DBC pool share `scaling.factor`. Keep the default,
+which uses the JVM's available processor count with a minimum of two.
+Override it only on virtualised systems where measured throughput shows
+that the instance can sustain more work than the CPU allocation suggests.
+An invalid value logs a warning and falls back to two. Before the full
+application context starts, Reactor setup reads the environment and calls
+the same static calculation as the immutable `InstanceConfig` interface.
+
+The recommended pool maximum is `max(4, scaling.factor + 1)`. The initial size
+defaults to the smaller of five and the pool maximum. Ingest limits source
+conversion and record processing to half the recommendation per stage,
+rounded down. R2DBC still reads existing pool overrides directly. They do
+not change the concurrency limits calculated from `scaling.factor`.
+
+`DeletionConfig` binds `dcb.deletion.max-concurrent-batches` and limits deletion
+to half the same recommended maximum as ingest. The default is two batches,
+with an upper bound of 16. Each active batch holds a database connection
+until the runner commits its checkpoint.
+
+Ingest and deletion retain their immutable configuration instances and read
+the current limits for each page, processing chunk and batch slot request.
+This lets new work pick up configuration reloads. A running ingest stage
+keeps the limit it started with.
+
+The pool waits up to 20 seconds per acquisition attempt. Monitor
+`r2dbc.pool.pending` alongside `r2dbc.pool.acquired` and `r2dbc.pool.max.allocated`.
+
 `PatronRequest.status` records workflow state. `PatronRequest.outcome` separately
 records the business result (`SUPPLIED`, `NOT_SUPPLIED`, `CANCELLED`, or
 `UNKNOWN`) so finalisation does not erase whether fulfilment succeeded.

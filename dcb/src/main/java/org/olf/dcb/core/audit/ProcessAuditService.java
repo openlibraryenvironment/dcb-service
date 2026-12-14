@@ -1,5 +1,7 @@
 package org.olf.dcb.core.audit;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,7 +15,8 @@ import org.reactivestreams.Publisher;
 import org.slf4j.event.Level;
 
 import io.micronaut.core.annotation.NonNull;
-import io.micronaut.data.r2dbc.operations.R2dbcOperations;
+import io.micronaut.data.r2dbc.transaction.R2dbcReactorTransactionOperations;
+import io.micronaut.transaction.TransactionDefinition;
 import io.micronaut.transaction.TransactionDefinition.Propagation;
 import io.micronaut.transaction.annotation.Transactional;
 import jakarta.inject.Singleton;
@@ -30,10 +33,12 @@ import services.k_int.utils.ReactorUtils;
 public class ProcessAuditService {
 	
 	private static final String KEY_AUDIT_CONTEXT = "AUDIT_CONTEXT";
+	private static final int INSERT_BATCH_SIZE = 500;
+	private static final TransactionDefinition EXISTING_TRANSACTION = TransactionDefinition.of(Propagation.MANDATORY);
 	private final ProcessAuditRepository processAuditRepository;
 	
-	private final R2dbcOperations operations;
-	public ProcessAuditService(R2dbcOperations operations, ProcessAuditRepository processAuditRepository) {
+	private final R2dbcReactorTransactionOperations operations;
+	public ProcessAuditService(R2dbcReactorTransactionOperations operations, ProcessAuditRepository processAuditRepository) {
 		this.processAuditRepository = processAuditRepository;
 		this.operations = operations;
 		
@@ -106,7 +111,7 @@ public class ProcessAuditService {
 	@Transactional(propagation = Propagation.MANDATORY)
 	protected <T> Mono<T> doAuditMessage(T item, Function<T, String> messageCreator) {
 		return Mono.deferContextual(con -> {
-			return Mono.from(operations.withTransaction(trx -> {
+			return Mono.from(operations.withTransaction(EXISTING_TRANSACTION, trx -> {
 				final ProcessAuditContext context = con.get(KEY_AUDIT_CONTEXT);
 				final Mono<T> returnVal = Mono.just(item);
 				
@@ -126,6 +131,38 @@ public class ProcessAuditService {
 		});
 	}
 	
+	/**
+	 * Timestamp each result as it arrives. An insert on the same connection can block waiting for
+	 * the rest of the query, so finish reading the page before writing, then return it in order.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public <T> Mono<List<T>> auditQueryResults(Publisher<T> results, Function<T, String> messageCreator) {
+		return Mono.deferContextual(context -> {
+			ProcessAuditContext audit = context.get(KEY_AUDIT_CONTEXT);
+			var entries = new ArrayList<ProcessAuditLogEntry>();
+			return Flux.from(results)
+				.doOnNext(row -> entries.add(ProcessAuditLogEntry.builder(audit)
+					.message(messageCreator.apply(row)).build()))
+				.collectList()
+				.flatMap(rows -> saveEntries(entries).thenReturn(rows));
+		});
+	}
+
+	private Mono<Void> saveEntries(List<ProcessAuditLogEntry> entries) {
+		if (entries.isEmpty()) {
+			return Mono.empty();
+		}
+		if (entries.size() == 1) {
+			return doAuditEntry(entries.getFirst()).then();
+		}
+		return operations.withTransaction(EXISTING_TRANSACTION, status -> Flux.fromIterable(entries)
+			.buffer(INSERT_BATCH_SIZE)
+			.concatMap(batch -> processAuditRepository.insertBatch(status.getConnection(), batch), 0))
+			.reduce(0L, Long::sum)
+			.flatMap(written -> written == entries.size() ? Mono.empty() :
+				Mono.error(new IllegalStateException("Expected %d audit entries, inserted %d".formatted(entries.size(), written))));
+	}
+
 	public <T> Function<T, Mono<T>> withAuditMessage( Function<T, String> messageCreator ) {
 		return item -> doAuditMessage(item, messageCreator);
 	}

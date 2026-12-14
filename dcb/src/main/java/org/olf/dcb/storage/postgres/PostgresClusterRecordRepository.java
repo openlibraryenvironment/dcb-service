@@ -108,6 +108,16 @@ public interface PostgresClusterRecordRepository extends
 	
 	@NonNull
 	@Override
+	@Transactional(Transactional.TxType.MANDATORY)
+	@Query("""
+		SELECT cr.* FROM bib_record b
+		JOIN cluster_record cr ON cr.id = b.contributes_to
+		WHERE b.id IN (:bibIds)
+		""")
+	Publisher<ClusterRecord> findClustersForBibs(@NonNull Collection<UUID> bibIds);
+
+	@NonNull
+	@Override
 	@Query(
 		"SELECT cr.id FROM cluster_record cr " +
 		"WHERE cr.id IN (:ids)" +

@@ -7,6 +7,7 @@ import org.olf.dcb.core.clustering.model.MatchPoint;
 import org.reactivestreams.Publisher;
 
 import io.micronaut.core.annotation.NonNull;
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.annotation.Vetoed;
 import jakarta.validation.constraints.NotNull;
 
@@ -28,5 +29,6 @@ public interface MatchPointRepository {
 
 	@NonNull
 	@Vetoed
-	Publisher<MatchPoint> getMatchesByDerrivedType(String derivedType, Collection<UUID> points);
+	Publisher<MatchPoint> findMatchPage(String derivedType, Collection<UUID> points, UUID incomingId,
+		@Nullable UUID afterBibId, @Nullable UUID afterPointId, int pageSize);
 }
