@@ -1,5 +1,11 @@
 # Changelog
 
+## Version 9.4.1
+
+### Fixes
+* [Clustering]
+	* a record sharing an identifier with 448 or more bibs no longer stops ingest
+
 ## Version 9.4.0
 
 ### Additions
@@ -15,6 +21,7 @@
 
 ### Changes
 * [Chore]
+	* Changelog - Generate the changelog
 	* polaris - four comments name no customer
 	* tags - merge tag and note search into tag colour
 	* db - number the request tag colour migration V9_0_022, in merge order
