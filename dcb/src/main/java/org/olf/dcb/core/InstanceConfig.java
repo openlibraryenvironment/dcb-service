@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import io.micronaut.context.annotation.ConfigurationProperties;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.annotation.Vetoed;
+import io.micronaut.core.bind.annotation.Bindable;
 
 /** Controls how much work this service instance can run concurrently. */
 @ConfigurationProperties("")
@@ -20,7 +21,9 @@ public interface InstanceConfig {
 		// The JVM reports available CPUs. Override only if measurements on a virtualised
 		// or containerised system show additional capacity.
 		/** Defaults to the available CPU count, with a minimum of two. */
-		@Nullable String getFactor();
+		@Nullable
+		@Bindable("2")
+		String getFactor();
 	}
 
 	// Only the scaling factor is bound. Veto derived values and helpers so Micronaut
@@ -64,6 +67,6 @@ public interface InstanceConfig {
 
 	@Vetoed
 	static int recommendedPoolSize(int scalingFactor) {
-		return Math.clamp(scalingFactor + 1L, 4, Integer.MAX_VALUE);
+		return Math.clamp((scalingFactor / 2) + 1, 5, Integer.MAX_VALUE);
 	}
 }
