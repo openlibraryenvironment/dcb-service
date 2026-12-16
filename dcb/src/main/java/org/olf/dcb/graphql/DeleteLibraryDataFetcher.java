@@ -99,7 +99,7 @@ public class DeleteLibraryDataFetcher implements DataFetcher<CompletableFuture<M
 	private Mono<Map<String, Object>> deleteLibrary(AuditContext audit, UUID entityId, String reason,
 		String userString, String changeCategory, String changeReferenceUrl) {
 
-		return Mono.from(auditedWrites.inTransaction(audit, status ->
+		return auditedWrites.run(audit, () ->
 				Mono.from(libraryRepository.findById(entityId))
 					.flatMap(library -> {
 						if (library == null) {
@@ -117,7 +117,7 @@ public class DeleteLibraryDataFetcher implements DataFetcher<CompletableFuture<M
 						Mono.from(libraryRepository.delete(entityId))
 					))
 					.thenReturn(true)
-			))
+			)
 			.map(success -> createResult(success, success ? "Library deleted successfully" : "Failed to delete library"));
 	}
 
