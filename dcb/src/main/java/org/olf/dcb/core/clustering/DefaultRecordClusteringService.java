@@ -22,6 +22,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.DoubleStream;
+import java.util.stream.Stream;
 
 import org.apache.commons.codec.language.DoubleMetaphone;
 import org.olf.dcb.core.HostLmsService;
@@ -80,6 +81,9 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 	private static final Logger log = LoggerFactory.getLogger(DefaultRecordClusteringService.class);
 
 	private static final double COMPARISON_THRESHOLD = 0.9;
+
+	// Up to this many matched bibs on a value, or outdated clusters, are audited one row each; above it, one row names this many
+	private static final int AUDITED_IDS = 100;
 
 	private final ClusterRecordRepository clusterRecords;
 	private final PatronRequestRepository patronRequests;
@@ -383,18 +387,44 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			.toList();
 		
 		return Flux.from( clusterRecords.getClusterIdsWithBibsPriorToVersionInList(IngestService.getProcessVersion(), allClusters))
+			// Read whole first: from 448 rows, any statement on this connection while the select streams waits for ever
+			.collectList()
+			.flatMapMany(Flux::fromIterable)
 			.transformDeferred(transactionalBehaviours.doOnCommittal(cluster -> {
 				if (currentCluster.isPresent()) {
 					if (cluster.equals(currentCluster.get().getId())) return;
 				}
 				housekeepingProvider.get().prioritiseReprocessing(cluster.toString());
 			}))
-			.concatMap(processAuditService.withAuditMessage( c -> "Cluster [%s] contains outdated bibs, flag for reprocessing and ignore match at this time".formatted(c)), 0)
 			.collectList()
+			.flatMap(clustersToReprocess -> auditOutdatedClusters(clustersToReprocess).thenReturn(clustersToReprocess))
 			.flatMapMany( clustersToReprocess -> Flux.fromIterable( potentialMatches )
 		  	.filter(cr -> !clustersToReprocess.contains( cr.getId() )))
 			.collectList()
 			.map(matches -> Tuples.of(matches, currentCluster));
+	}
+
+	private Mono<Void> auditOutdatedClusters(List<UUID> outdated) {
+		if (outdated.size() <= AUDITED_IDS) {
+			return Flux.fromIterable(outdated)
+				.concatMap(cluster -> processAuditService.auditMessage(
+					"Cluster [%s] contains outdated bibs, flag for reprocessing and ignore match at this time".formatted(cluster)), 0)
+				.then();
+		}
+
+		return processAuditService.auditMessage(
+			"[%d] matched clusters contain outdated bibs; flagged for reprocessing and their matches ignored this time%s"
+				.formatted(outdated.size(), firstIds(outdated)))
+			.then();
+	}
+
+	/** The first {@link #AUDITED_IDS} of more than that many ids, in id order, so the same matches always audit the same text. */
+	private static String firstIds(Collection<UUID> ids) {
+		return ", the first %d by id: [%s]".formatted(AUDITED_IDS, ids.stream()
+			.map(UUID::toString)
+			.sorted()
+			.limit(AUDITED_IDS)
+			.collect(Collectors.joining(", ")));
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
@@ -629,19 +659,15 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			.collect(Collectors.toUnmodifiableSet());
 		
 		return matchpointService.getMatchesByDerrivedType(bib.getDerivedType(), highConfidenceValues)
-			.filter( mp -> !mp.getBibId().equals(bib.getId()) )
-			.concatMap( processAuditService.withAuditMessage( match -> {
-				// The match here is the matchpoint from the database so contains no extra debug information
-				// we can look it up from the map to add an audit message without polluting the database with
-				// debug only data.
-				var matchSource = matchPointValueMap.get(match.getValue());
-				
-//				matchPointValueMap.get(match.)
-				
-				return "High confidence match with Bib [%s] on [%s] = [%s]".formatted(
-					match.getBibId(),
-					matchSource.getDomain(), matchSource.getSourceValueHint());
-			}), 0)
+			// Read whole first: from 448 rows, any statement on this connection while the select streams waits for ever
+			.collectList()
+			.map(matches -> matches.stream()
+				.filter( mp -> !mp.getBibId().equals(bib.getId()) )
+				.toList())
+			.flatMap(matches -> Flux.fromIterable(highConfidenceMatchAudits(matches, matchPointValueMap))
+				.concatMap(processAuditService::auditMessage, 0)
+				.then(Mono.just(matches)))
+			.flatMapIterable(matches -> matches)
 			.map(MatchPoint::getBibId)
 			.collect(Collectors.toUnmodifiableSet())
 			.flatMapMany( ids -> chunkLoadBibsAndCluster(ids, 200) )
@@ -669,6 +695,35 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			});
 	}
 	
+	/**
+	 * One message per match, in the order given, for a value at most {@link #AUDITED_IDS} bibs share; then one
+	 * message per value more bibs share, in text order: its domain and source text, how many bibs share it, and the
+	 * first of them. The database match carries no source text, so it is read from this bib's own point for the value.
+	 */
+	private static List<String> highConfidenceMatchAudits(List<MatchPoint> matches, Map<UUID, MatchPoint> ownPoints) {
+		final var bibsByValue = matches.stream()
+			.collect(Collectors.groupingBy(MatchPoint::getValue, Collectors.mapping(MatchPoint::getBibId, Collectors.toSet())));
+
+		final var perBib = matches.stream()
+			.filter(match -> bibsByValue.get(match.getValue()).size() <= AUDITED_IDS)
+			.map(match -> {
+				final var own = ownPoints.get(match.getValue());
+				return "High confidence match with Bib [%s] on [%s] = [%s]".formatted(match.getBibId(), own.getDomain(),
+					own.getSourceValueHint());
+			});
+
+		final var summaries = bibsByValue.entrySet().stream()
+			.filter(byValue -> byValue.getValue().size() > AUDITED_IDS)
+			.map(byValue -> {
+				final var own = ownPoints.get(byValue.getKey());
+				return "High confidence matches on [%s] = [%s] with [%d] bibs%s".formatted(own.getDomain(),
+					own.getSourceValueHint(), byValue.getValue().size(), firstIds(byValue.getValue()));
+			})
+			.sorted();
+
+		return Stream.concat(perBib, summaries).toList();
+	}
+
 	@Transactional(propagation = Propagation.REQUIRED)
 	protected Flux<BibRecord> chunkLoadBibsAndCluster( Collection<UUID> ids, int max ) {
 		return Flux.fromIterable(ids)

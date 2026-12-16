@@ -3,15 +3,19 @@ package org.olf.dcb.core.clustering;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.olf.dcb.core.audit.ProcessAuditService;
+import org.olf.dcb.core.audit.model.ProcessAuditLogEntry;
 import org.olf.dcb.core.clustering.matching.MatchpointService;
 import org.olf.dcb.core.clustering.model.ClusterRecord;
 import org.olf.dcb.core.clustering.model.MatchPoint;
@@ -22,6 +26,7 @@ import org.olf.dcb.storage.BibIdentifierRepository;
 import org.olf.dcb.storage.BibRepository;
 import org.olf.dcb.storage.ClusterRecordRepository;
 import org.olf.dcb.test.DcbTestContainerContextBuilder;
+import org.olf.dcb.test.TransactionSql;
 
 import io.micronaut.data.r2dbc.transaction.R2dbcReactorTransactionOperations;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
@@ -33,6 +38,8 @@ import reactor.core.publisher.Mono;
 	contextBuilder = DcbTestContainerContextBuilder.class)
 class LowConfidenceClusteringIntegrationTests {
 	private static final Duration TIMEOUT = Duration.ofSeconds(30);
+	// Streamed into an audit insert on the same connection, a select of 448 rows or more never finished
+	private static final int MANY = 1_000;
 
 	@Inject private DefaultRecordClusteringService clustering;
 	@Inject private MatchpointService matchpoints;
@@ -40,6 +47,8 @@ class LowConfidenceClusteringIntegrationTests {
 	@Inject private BibIdentifierRepository identifiers;
 	@Inject private ClusterRecordRepository clusters;
 	@Inject private R2dbcReactorTransactionOperations transactions;
+	@Inject private ProcessAuditService audit;
+	@Inject private TransactionSql sql;
 
 	@Test
 	void joinsAPeerClusterWhenOnlyLowConfidencePointsMatch() {
@@ -113,6 +122,64 @@ class LowConfidenceClusteringIntegrationTests {
 		assertEquals(Set.of(firstUnmatched.getId(), secondUnmatched.getId()), Set.copyOf(matches));
 	}
 
+	@Test
+	void joinsThePeerClusterWhenManyBibsShareAHighConfidenceIdentifier() {
+		var lccn = "many-" + UUID.randomUUID();
+		var peer = createBib("Widely shared serial", "LCCN", List.of(lccn), newCluster("Widely shared serial"));
+		copies(peer, MANY - 1, false);
+		var firstHundred = String.join(", ", idsOfBibsLike(peer).subList(0, 100));
+		var incoming = createBib("Widely shared serial newcomer", "LCCN", List.of(lccn), null);
+
+		assertEquals(peer.getContributesTo().getId(), cluster(incoming));
+		assertEquals(List.of("High confidence matches on [LCCN] = [id:LCCN:%s] with [%d] bibs, the first 100 by id: [%s]"
+			.formatted(lccn, MANY, firstHundred)), audits(incoming, "High confidence match"));
+	}
+
+	@Test
+	void ignoresManyOutdatedClustersAndJoinsTheCurrentOne() {
+		var lccn = "outdated-" + UUID.randomUUID();
+		var peer = createBib("Outdated serial", "LCCN", List.of(lccn), newCluster("Outdated serial"));
+		copies(peer, MANY, true);
+		var incoming = createBib("Outdated serial newcomer", "LCCN", List.of(lccn), null);
+
+		assertEquals(peer.getContributesTo().getId(), cluster(incoming));
+		assertEquals(1, audits(incoming, ("[%d] matched clusters contain outdated bibs; flagged for reprocessing and "
+			+ "their matches ignored this time, the first 100 by id: [").formatted(MANY)).size());
+	}
+
+	@Test
+	void auditsEachMatchOnAValueAHundredBibsShareAndOnceForAValueAHundredAndOneShare() {
+		var onHundred = "hundred-" + UUID.randomUUID();
+		var onHundredAndOne = "hundred-and-one-" + UUID.randomUUID();
+		var shared = newCluster("Boundary serial");
+		var hundred = createBib("Boundary serial", "LCCN", List.of(onHundred), shared);
+		copies(hundred, 99, false);
+		var hundredAndOne = createBib("Boundary serial supplement", "LCCN", List.of(onHundredAndOne), shared);
+		copies(hundredAndOne, 100, false);
+		var incoming = createBib("Boundary serial newcomer", "LCCN", List.of(onHundred, onHundredAndOne), null);
+
+		assertEquals(shared.getId(), cluster(incoming));
+		var expected = new ArrayList<>(idsOfBibsLike(hundred).stream()
+			.map(id -> "High confidence match with Bib [%s] on [LCCN] = [id:LCCN:%s]".formatted(id, onHundred)).toList());
+		expected.add("High confidence matches on [LCCN] = [id:LCCN:%s] with [101] bibs, the first 100 by id: [%s]"
+			.formatted(onHundredAndOne, String.join(", ", idsOfBibsLike(hundredAndOne).subList(0, 100))));
+		assertEquals(expected.stream().sorted().toList(), audits(incoming, "High confidence match"));
+	}
+
+	@Test
+	void auditsEachOfAHundredOutdatedClusters() {
+		var lccn = "few-outdated-" + UUID.randomUUID();
+		var peer = createBib("Briefly outdated serial", "LCCN", List.of(lccn), newCluster("Briefly outdated serial"));
+		copies(peer, 100, true);
+		var incoming = createBib("Briefly outdated serial newcomer", "LCCN", List.of(lccn), null);
+
+		assertEquals(peer.getContributesTo().getId(), cluster(incoming));
+		var outdated = audits(incoming, "Cluster [");
+		assertEquals(100, outdated.size());
+		assertTrue(outdated.stream().allMatch(message -> message.matches(
+			"Cluster \\[[0-9a-f-]{36}] contains outdated bibs, flag for reprocessing and ignore match at this time")));
+	}
+
 	private List<UUID> secondaryMatches(BibRecord incoming, List<MatchPoint> hits, List<ClusterRecord> alreadyMatched) {
 		return transactions.withTransactionMono(status -> clustering.doExtraProcessing(incoming, hits, alreadyMatched)
 			.transform(ProcessAuditService.withNewProcessAudit("low-match-test",
@@ -151,18 +218,55 @@ class LowConfidenceClusteringIntegrationTests {
 	}
 
 	private BibRecord createBib(String title, List<String> isbns, ClusterRecord cluster) {
+		return createBib(title, "ISBN-N", isbns, cluster);
+	}
+
+	private BibRecord createBib(String title, String namespace, List<String> values, ClusterRecord cluster) {
 		var id = UUID.randomUUID();
 		var bib = BibRecord.builder().id(id).sourceSystemId(UUID.randomUUID()).sourceRecordId(id.toString())
 			.title(title).blockingTitle(title).derivedType("BOOK").contributesTo(cluster)
 			.processVersion(IngestService.getProcessVersion()).build();
 		return transactions.withTransactionMono(status -> Mono.<BibRecord>from(bibs.save(bib))
 			.flatMap(saved -> Flux.concat(
-				Flux.fromIterable(isbns).concatMap(isbn -> identifiers.save(identifier(saved, "ISBN-N", isbn))),
+				Flux.fromIterable(values).concatMap(value -> identifiers.save(identifier(saved, namespace, value))),
 				identifiers.save(identifier(saved, "BLOCKING_TITLE", title)))
 				.then(Mono.just(saved)))
 			.flatMap(saved -> clustering.generateMatchPoints(saved).collectList()
 				.flatMap(points -> matchpoints.reconcileMatchPoints(points, saved))
 				.thenReturn(saved))).block(TIMEOUT);
+	}
+
+	/**
+	 * {@code count} more bibs with the peer's match points, in one insert per table: in the peer's cluster, or each
+	 * alone in a cluster of its own and one process version behind.
+	 */
+	private void copies(BibRecord peer, int count, boolean inOwnOutdatedClusters) {
+		sql.run(Map.of(), """
+			with copies as (select gen_random_uuid() as bib, gen_random_uuid() as cluster, n from generate_series(1, %d) n),
+			clusters as (
+				insert into cluster_record (id, title, selected_bib, date_created, date_updated)
+				select cluster, 'Copy ' || n, bib, now(), now() from copies where %s),
+			bibs as (
+				insert into bib_record (id, source_system_id, source_record_id, title, blocking_title, derived_type,
+					contributes_to, process_version, date_created, date_updated)
+				select c.bib, p.source_system_id, c.bib::text, p.title || ' copy ' || c.n, p.blocking_title || ' copy ' || c.n,
+					p.derived_type, %s, p.process_version - %d, now(), now()
+				from copies c, bib_record p where p.id = '%s')
+			insert into match_point (id, value, bib_id, domain)
+			select gen_random_uuid(), m.value, c.bib, m.domain from copies c, match_point m where m.bib_id = '%s'"""
+			.formatted(count, inOwnOutdatedClusters, inOwnOutdatedClusters ? "c.cluster" : "p.contributes_to",
+				inOwnOutdatedClusters ? 1 : 0, peer.getId(), peer.getId()));
+	}
+
+	/** The peer and its copies, as text in text order: the order an audit summary names them in. */
+	private List<String> idsOfBibsLike(BibRecord peer) {
+		return sql.column("select id::text from bib_record where source_system_id = $1", String.class,
+			peer.getSourceSystemId()).stream().sorted().toList();
+	}
+
+	private List<String> audits(BibRecord bib, String starting) {
+		return audit.getProcessAudits(bib.getId()).map(ProcessAuditLogEntry::getMessage)
+			.filter(message -> message.startsWith(starting)).sort().collectList().block(TIMEOUT);
 	}
 
 	private BibIdentifier identifier(BibRecord bib, String namespace, String value) {
