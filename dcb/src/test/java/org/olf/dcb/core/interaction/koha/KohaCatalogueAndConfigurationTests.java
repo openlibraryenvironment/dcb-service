@@ -38,6 +38,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Inject;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -1437,6 +1438,8 @@ class KohaCatalogueAndConfigurationTests {
 
 		@Inject
 		private HostLmsFixture hostLmsFixture;
+		@Inject
+		private MeterRegistry meterRegistry;
 
 		private MockKohaFixture koha;
 
@@ -1463,11 +1466,28 @@ class KohaCatalogueAndConfigurationTests {
 		@Test
 		void shouldAskAsAnAnonymousOpacUser() {
 			// A token would be the API patron, whose category may be exempt from the rules
-			koha.replaceOpacVisibleItems(BIBLIO_ID, SHELVED);
+			final var client = client(Map.of());
+			meterRegistry.find("http.client.requests").tag("serviceId", KOHA_HOST)
+				.meters().forEach(meterRegistry::remove);
 
-			itemsById(client(Map.of()));
+			// Different bibliography IDs must share timers, not accumulate one timer per record.
+			for (var biblioId : List.of("78", "79")) {
+				final var visible = item(701L);
+				visible.setBiblioId(Long.valueOf(biblioId));
+				koha.mockItemsForBiblio(biblioId, visible);
 
-			koha.verifyOpacVisibleItemsReadWithoutAToken(BIBLIO_ID);
+				assertThat(client.getItems(BibRecord.builder().sourceRecordId(biblioId).build()).block(), hasSize(1));
+				koha.verifyOpacVisibleItemsReadWithoutAToken(biblioId);
+			}
+
+			final var timers = meterRegistry.find("http.client.requests").tag("serviceId", KOHA_HOST).timers();
+			assertThat(timers.stream().map(timer -> timer.getId().getTag("uri")).distinct().toList(),
+				containsInAnyOrder("UNKNOWN", "/api/v1/public/biblios/{biblioId}/items", "/api/v1/biblios/{biblioId}/items"));
+			for (var template : List.of("/api/v1/public/biblios/{biblioId}/items", "/api/v1/biblios/{biblioId}/items")) {
+				final var operationTimers = timers.stream().filter(timer -> template.equals(timer.getId().getTag("uri"))).toList();
+				assertThat(operationTimers, hasSize(1));
+				assertThat(operationTimers.getFirst().count(), is(2L));
+			}
 		}
 
 		@Test

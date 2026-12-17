@@ -35,6 +35,15 @@ dropped R2DBC `The connection is closed` error fails Gradle.
 
 Electronic availability is transient. Add fields only to `AvailabilityResponseViewV2`; never extend the fragile legacy view.
 
+## HTTP-client metrics
+
+HTTP-client timers use URI templates rather than individual record paths. The default
+`k-int.metrics.static-templates` list groups Koha public and staff bibliography-item reads
+by operation; requests without a template use `UNKNOWN`, retaining destination, method and
+outcome labels. Additional templates must be fixed patterns, never expanded IDs. Deployment
+overrides of the list replace the defaults. A release starts a fresh metric registry;
+existing per-record timers are not removed from an already running process.
+
 ## Availability backfill
 
 The scheduled availability backfill refreshes the location facets. Its ISO-8601 grace periods are

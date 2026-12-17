@@ -33,9 +33,9 @@ import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Flux;
 
 /**
- * The core filter used to drop through to the request URI if no template was present.
- * This behaviour has been altered, in the core library, to return UNKNOWN if the URI is not templated and not include the host (only service ID)
- * This method reinstates the old behaviour as defaults for unset values.
+ * Supplies configured URI templates and a host fallback for an unset service ID.
+ * Untemplated requests retain the framework's UNKNOWN category so individual
+ * record IDs cannot create an ever-growing set of HTTP-client timers.
  * 
  * @author Steve Osguthorpe
  */
@@ -120,7 +120,7 @@ public class ExtendedClientRequestMetricRegistryFilter implements HttpClientFilt
 			// Allows a default to be supplied if the URI template isn't present.
 			String path = staticRoute
 				.or(() -> request.getAttribute(METRIC_TEMPLATE_DEFAULT, String.class))
-				.orElse(request.getPath());
+				.orElse("UNKNOWN");
 
 			// Write it to the template attribute.
 			BasicHttpAttributes.setUriTemplate(request, path);
