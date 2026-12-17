@@ -17,6 +17,7 @@ import org.junit.jupiter.api.extension.ParameterContext;
 import org.junit.jupiter.api.extension.ParameterResolver;
 import org.mockserver.client.MockServerClient;
 import org.mockserver.configuration.Configuration;
+import org.mockserver.configuration.ConfigurationProperties;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.socket.tls.KeyStoreFactory;
@@ -56,10 +57,13 @@ public class MockServerMicronautJunit5Extension implements BeforeAllCallback, Af
 
 		MN_PROPS.forEach(key -> STASHED.put(key, System.getProperty(key)));
 		stashedSocketFactory = HttpsURLConnection.getDefaultSSLSocketFactory();
+		
+		var config = Configuration.configuration().maxSocketTimeoutInMillis(40_000L);
+		
 		HttpsURLConnection.setDefaultSSLSocketFactory(
-			new KeyStoreFactory(Configuration.configuration(), new MockServerLogger()).sslContext().getSocketFactory());
-
-		final var server = ClientAndServer.startClientAndServer();
+			new KeyStoreFactory(config, new MockServerLogger()).sslContext().getSocketFactory());
+		
+		final var server = ClientAndServer.startClientAndServer(config);
 		context.getStore(NAMESPACE).put(SERVER, server);
 
 		final var address = "localhost:%d".formatted(server.getPort());
