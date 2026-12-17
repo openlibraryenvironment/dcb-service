@@ -1,6 +1,20 @@
 # Changelog
 
+## Version 9.4.2
+
+### Changes
+* [Rework]
+	* clustering - Preserve transactional boudaries
+
+### Fixes
+* [General]
+	* Test wasn't waiting for transaction to complete.
+
 ## Version 9.4.1
+
+### Changes
+* [Chore]
+	* Changelog - Generate the changelog
 
 ### Fixes
 * [Clustering]
