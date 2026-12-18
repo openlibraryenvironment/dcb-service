@@ -1,3 +1,9 @@
+k-int:
+  metrics:
+    static-templates:
+      - /api/v1/public/biblios/{biblioId}/items
+      - /api/v1/biblios/{biblioId}/items
+
 micronaut:
   executors:
     health-check:

@@ -1,5 +1,8 @@
 # Roadmap
 
+- Verify HTTP-client metric counts stay bounded under sustained catalogue activity, then qualify
+  Prometheus collection and memory/pool correlation dashboards.
+
 - Merge and release `/items/availability-v2`; keep legacy response compatibility.
 
 - [Add DCB Admin NCIP onboarding readiness and invitation issuance](backlog/current/dcb-ncip-onboarding.md).
