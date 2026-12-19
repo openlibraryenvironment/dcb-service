@@ -264,6 +264,8 @@ class SierraApiClientTests {
 			// Assert
 			assertThat(first.isLastChunk(), is(false));
 			assertThat(last.isLastChunk(), is(true));
+			assertThat(first.isIncremental(), is(false));
+			assertThat(last.isIncremental(), is(false));
 			assertThat(last.getData().size(), is(10));
 		}
 
@@ -282,6 +284,7 @@ class SierraApiClientTests {
 			final var chunk = singleValueFrom(harvestClient.getChunk(Optional.of(deltaCheckpoint)));
 
 			// Assert
+			assertThat(chunk.isIncremental(), is(true));
 			assertThat(chunk.getData().size(), is(10));
 		}
 

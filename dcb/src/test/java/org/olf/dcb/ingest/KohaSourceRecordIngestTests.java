@@ -32,6 +32,7 @@ import org.olf.dcb.test.HostLmsFixture;
 import org.olf.dcb.test.TestResourceLoaderProvider;
 
 import io.micronaut.data.r2dbc.transaction.R2dbcReactorTransactionOperations;
+import io.micronaut.json.tree.JsonNode;
 import jakarta.inject.Inject;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -96,6 +97,18 @@ class KohaSourceRecordIngestTests {
 			"KOHA-OAI-TEST:30", "KOHA-OAI-TEST:31", "KOHA-OAI-TEST:32"));
 		assertThat(harvested.get("KOHA-OAI-TEST:32").getSourceRecordData()
 			.get("header").get("status").getStringValue(), is("deleted"));
+	}
+
+	@Test
+	void shouldOnlyMarkDateBoundedPagesAsIncremental() {
+		final var first = singleValueFrom(source.getChunk(Optional.empty()));
+		final var continuation = JsonNode.from(Map.of("resumptionToken", "koha-page-token"));
+		final var lastFullPage = singleValueFrom(source.getChunk(Optional.of(continuation)));
+		final var delta = singleValueFrom(source.getChunk(Optional.of(first.getCheckpoint())));
+
+		assertThat(first.isIncremental(), is(false));
+		assertThat(lastFullPage.isIncremental(), is(false));
+		assertThat(delta.isIncremental(), is(true));
 	}
 
 	@Test

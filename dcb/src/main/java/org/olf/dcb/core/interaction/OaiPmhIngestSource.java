@@ -973,7 +973,8 @@ public class OaiPmhIngestSource implements MarcIngestSource<OaiRecord>, SourceRe
 							
 							// Create chunk builder and set last chunk marker.
 							final var builder = SourceRecordImportChunk.builder()
-									.lastChunk( isLastChunk );
+									.lastChunk( isLastChunk )
+									.incremental(optParams.map(ListRecordsParams::getFrom).isPresent());
 							
 							// Attempt to set the checkpoint.
 							try {

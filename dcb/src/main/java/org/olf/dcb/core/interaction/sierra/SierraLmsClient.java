@@ -451,6 +451,7 @@ public class SierraLmsClient implements HostLmsClient, MarcIngestSource<BibResul
 
 		final var builder = SourceRecordImportChunk.builder()
 			.lastChunk(lastChunk)
+			.incremental(apiParams.getUpdatedDate() != null)
 			.checkpoint(checkpointFrom(nextParams));
 
 		int withoutId = 0;

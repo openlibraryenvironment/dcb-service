@@ -182,6 +182,8 @@ class PolarisHarvestChunkTests {
 		assertThat(first.isLastChunk(), is(false));
 		assertThat(second, is(notNullValue()));
 		assertThat("An empty page ends the full harvest", second.isLastChunk(), is(true));
+		assertThat(first.isIncremental(), is(false));
+		assertThat(second.isIncremental(), is(false));
 
 		final var checkpoint = checkpointOf(second);
 		assertThat("Id cursor resets so the next run walks the delta window from the start",
@@ -232,11 +234,13 @@ class PolarisHarvestChunkTests {
 
 		// Assert
 		assertThat("A full id page continues the walk", first.isLastChunk(), is(false));
+		assertThat(first.isIncremental(), is(true));
 		assertThat(checkpointOf(first).getLastId(), is(30));
 
 		assertThat("An empty id page must still emit a chunk so the checkpoint is written",
 			second, is(notNullValue()));
 		assertThat(second.isLastChunk(), is(true));
+		assertThat(second.isIncremental(), is(true));
 		assertThat("No rows to fetch when no ids were returned", second.getData(), hasSize(0));
 
 		final var checkpoint = checkpointOf(second);

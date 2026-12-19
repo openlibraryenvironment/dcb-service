@@ -24,6 +24,9 @@ public class SourceRecordImportChunk implements JobChunk<SourceRecord> {
 	
 	private final boolean lastChunk;
 	
+	// The request that produced this page used a delta watermark.
+	private final boolean incremental;
+
 	@NonNull
 	private final JsonNode checkpoint;
 	
