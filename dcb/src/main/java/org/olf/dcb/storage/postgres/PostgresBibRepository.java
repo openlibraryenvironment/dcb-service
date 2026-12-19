@@ -34,7 +34,8 @@ public interface PostgresBibRepository extends ReactiveStreamsPageableRepository
 	@Query(value = """
 		SELECT bib_record.id as bib_id, contributes_to as cluster_id, source_system_id, bib_record.date_updated
 		FROM bib_record
-		WHERE NOT EXISTS (
+		WHERE bib_record.contributes_to IS NOT NULL
+		AND NOT EXISTS (
 			SELECT bib_availability_count.id
 			FROM bib_availability_count
 			WHERE bib_availability_count.bib_id = bib_record.id

@@ -460,7 +460,7 @@ public class AvailabilityCheckJob implements Job<MissingAvailabilityInfo>, JobCh
 	}
 
 	private void errorSubscriber(Throwable t) {
-		log.error("Error during import job", t);
+		log.error("Error during availability backfill", t);
 	}
 	
 	private static AvailabilityCheckChunk chunkPostProcess(AvailabilityCheckChunk chunk) {

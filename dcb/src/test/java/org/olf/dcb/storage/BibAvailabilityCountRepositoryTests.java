@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.olf.dcb.availability.job.BibAvailabilityCount;
 import org.olf.dcb.availability.job.BibAvailabilityCount.Status;
+import org.olf.dcb.core.clustering.RecordClusteringService.MissingAvailabilityInfo;
 import org.olf.dcb.core.clustering.model.ClusterRecord;
 import org.olf.dcb.core.model.DataHostLms;
 import org.olf.dcb.test.BibRecordFixture;
@@ -55,6 +56,23 @@ class BibAvailabilityCountRepositoryTests {
 		assertThat(singleValueFrom(counts.existsById(retained.getId())), is(true));
 		assertThat(singleValueFrom(counts.existsById(stale.getId())), is(false));
 		assertThat(singleValueFrom(counts.existsById(anotherBib.getId())), is(true));
+	}
+
+	@Test
+	void selectsClusteredBibsAndSkipsUnclusteredBibsWithMissingAvailability() {
+		final var host = hostLmsFixture.createDummyHostLms(
+			"missing-availability-" + UUID.randomUUID().toString().substring(0, 8));
+		final var cluster = cluster();
+		final var clusteredBibId = UUID.randomUUID();
+		final var unclusteredBibId = UUID.randomUUID();
+
+		bibRecordFixture.createBibRecord(clusteredBibId, host.getId(), "clustered", cluster);
+		bibRecordFixture.createBibRecord(unclusteredBibId, host.getId(), "unclustered", null);
+
+		final var selected = manyValuesFrom(bibs.findMissingAvailability(100, Instant.now()));
+
+		assertThat(selected, hasItem(new MissingAvailabilityInfo(cluster.getId(), clusteredBibId, host.getId())));
+		assertThat(selected.stream().map(MissingAvailabilityInfo::bibId).toList(), not(hasItem(unclusteredBibId)));
 	}
 
 	@Test
