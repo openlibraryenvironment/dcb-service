@@ -1,0 +1,26 @@
+# GitLab pods activate Micronaut's k8s environment. This test resource shadows
+# the production hazelcast-k8s.yaml so test contexts start a standalone member.
+# Removing it restores Kubernetes discovery and adds about 5s per context.
+# The November 2026 GitLab comparison took 21m 58s with this override and
+# 43m 06s after removal (jobs 18323462257 and 18324553531).
+#
+# Both earlier worker failures stopped during LifecycleArchitectureTests.
+# Since 5924ab886 that class runs in a separate JVM. If a worker fails again,
+# check its last test and exit diagnostics before attributing it to this file.
+# Keep the standalone settings in sync with hazelcast-test.yaml.
+hazelcast:
+  cluster-name: dcb-service-test-cluster
+  network:
+    join:
+      multicast:
+        enabled: false
+      tcp-ip:
+        enabled: false
+      auto-detection:
+        enabled: false
+  properties:
+    hazelcast.logging.type: slf4j
+    hazelcast.phone.home.enabled: false
+    hazelcast.shutdownhook.enabled: false
+    hazelcast.graceful.shutdown.max.wait: 1
+    hazelcast.logging.shutdown: false
