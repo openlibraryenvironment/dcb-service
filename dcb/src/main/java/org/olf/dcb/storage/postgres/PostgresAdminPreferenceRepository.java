@@ -27,11 +27,6 @@ public interface PostgresAdminPreferenceRepository
 	@Override
 	@NonNull
 	@SingleResult
-	Publisher<AdminPreference> findById(@NonNull String adminKey);
-
-	@Override
-	@NonNull
-	@SingleResult
 	@Query(value = "DELETE FROM admin_preference WHERE admin_key = :adminKey", nativeQuery = true)
 	Publisher<Long> deleteByAdminKey(@NonNull String adminKey);
 
