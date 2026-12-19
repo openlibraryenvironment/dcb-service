@@ -81,6 +81,18 @@ GRADLE_USER_HOME="$PWD/.gradle-codex" timeout 30m ./gradlew test --no-daemon --n
 
 Do not terminate full-suite runs early unless there is a confirmed infrastructure/process issue.
 
+## Hazelcast in GitLab tests
+
+Keep `dcb/src/test/resources/hazelcast-k8s.yaml` as the standalone Hazelcast
+configuration for GitLab test pods. Without this override, Kubernetes discovery
+adds about five seconds per application context. Removing it added 21 minutes
+in the November 2026 GitLab comparison
+([with override](https://gitlab.com/knowledge-integration/libraries/dcb-service/-/jobs/18323462257),
+[without override](https://gitlab.com/knowledge-integration/libraries/dcb-service/-/jobs/18324553531)).
+Both earlier worker failures occurred during the first ArchUnit rule, which now
+runs in its own JVM. Investigate worker failures using the last test and exit
+diagnostics before changing the Hazelcast setup.
+
 ## Regression Tests
 
 Cover a DCB behaviour that can regress. Reuse an existing integration fixture when it can exercise that behaviour. A new application or container setup needs a test case that the existing fixture cannot cover.
