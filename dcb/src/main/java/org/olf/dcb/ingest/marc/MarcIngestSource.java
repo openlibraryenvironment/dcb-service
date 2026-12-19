@@ -131,7 +131,7 @@ public interface MarcIngestSource<T> extends IngestSource, SourceToIngestRecordC
 		ControlField field008 = (ControlField) record.getVariableField("008");
 		if ( field008 != null ) {
 			String data008 = field008.getData();
-			if ( ( data008 != null ) && ( data008.length() >= 23 ) ) {
+			if ( ( data008 != null ) && ( data008.length() > 23 ) ) {
 				char formOfRecord = data008.charAt(23);
 				switch ( formOfRecord ) {
 					case 'a':
