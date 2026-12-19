@@ -120,9 +120,7 @@ public class CreateHostLmsDataFetcher implements DataFetcher<CompletableFuture<C
 			.lastEditedBy(userString)
 			.build();
 
-		return Mono.from(auditedWrites.inTransaction(GraphQLAudit.from(env), status ->
-				Mono.from(hostLmsRepository.save(newHostLms))
-			))
+		return auditedWrites.run(GraphQLAudit.from(env), () -> hostLmsRepository.save(newHostLms))
 			.doOnSuccess(saved -> {
 				log.info("Host LMS created: {}", saved.getCode());
 				// This is meant to clear the suppression caches. For if someone uses this to update a Host LMS instead of just creating it
