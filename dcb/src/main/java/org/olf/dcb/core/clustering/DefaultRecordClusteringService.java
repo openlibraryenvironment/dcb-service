@@ -603,20 +603,49 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			.flatMapMany( rankedPoints -> getListOfMatchedClusters(bib, rankedPoints) );
 	}
 
-	private Flux<MatchPoint> readMatches(BibRecord bib, Collection<UUID> values,
-			@Nullable Function<MatchPoint, String> auditMessage) {
+	private static final class MatchCursor {
+		private MatchPoint after;
+		private List<MatchPoint> pending = new ArrayList<>();
+
+		// Points are ordered by bib ID, then point ID. Only the last bib of a full page
+		// can have more evidence to come. A short (including empty) page completes it.
+		private Flux<MatchPoint> completeBibs(List<MatchPoint> page) {
+			after = page.size() == MATCH_PAGE_SIZE ? page.getLast() : null;
+			pending.addAll(page);
+			if (after != null && pending.getFirst().getBibId().equals(after.getBibId())) {
+				// A single bib can span several full pages. Keep accumulating its points.
+				return Flux.empty();
+			}
+
+			int end = pending.size();
+			while (after != null && end > 0 && pending.get(end - 1).getBibId().equals(after.getBibId())) {
+				end--;
+			}
+			var complete = pending.subList(0, end);
+			pending = new ArrayList<>(pending.subList(end, pending.size()));
+			return Flux.fromIterable(complete);
+		}
+	}
+
+	private Flux<ClusterRecord> matchPages(BibRecord bib, Collection<UUID> values,
+			@Nullable Function<MatchPoint, String> auditMessage,
+			Function<Flux<MatchPoint>, Flux<ClusterRecord>> processPage) {
 		if (values.isEmpty()) {
 			return Flux.empty();
 		}
 
-		// Read each page before writing its audit entries. Interleaving the two stalled at 448 rows.
-		Function<MatchPoint, Mono<List<MatchPoint>>> readPage = after -> {
-			var matches = matchpointService.findMatchPage(bib, values, after, MATCH_PAGE_SIZE);
-			return auditMessage == null ? matches.collectList() : processAuditService.auditQueryResults(matches, auditMessage);
-		};
-		return readPage.apply(null)
-			.expand(page -> page.size() < MATCH_PAGE_SIZE ? Mono.empty() : readPage.apply(page.getLast()))
-			.concatMapIterable(Function.identity(), 1);
+		return Flux.defer(() -> {
+			var cursor = new MatchCursor();
+			// Repeat the whole page operation. Starting the next query before comparisons
+			// and audit writes finish can block those writes on the same connection.
+			return Flux.defer(() -> {
+				// Read each page before writing its audit entries. Interleaving the two stalled at 448 rows.
+				var matches = matchpointService.findMatchPage(bib, values, cursor.after, MATCH_PAGE_SIZE);
+				var page = auditMessage == null ? matches.collectList()
+					: processAuditService.auditQueryResults(matches, auditMessage);
+				return page.flatMapMany(rows -> processPage.apply(cursor.completeBibs(rows)));
+			}).repeat(() -> cursor.after != null);
+		});
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
@@ -641,25 +670,25 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			.map(MatchPoint::getValue)
 			.collect(Collectors.toUnmodifiableSet());
 		
-		var primaryMatches = readMatches(bib, highConfidenceValues, hit -> {
+		var primaryMatches = matchPages(bib, highConfidenceValues, hit -> {
 				// The database match point omits the source text. Look it up on the incoming bib's
 				// own match point so we can explain the match without storing debug data on every point.
 				var own = matchPointValueMap.get(hit.getValue());
 				return "High confidence match with Bib [%s] on [%s] = [%s]".formatted(
 					hit.getBibId(), own.getDomain(), own.getSourceValueHint());
-			})
-			// Audit every hit, but give each distinct bib one vote for its cluster.
-			.map(MatchPoint::getBibId)
-			.distinctUntilChanged()
-			.buffer(MATCH_PAGE_SIZE)
-			.concatMap(clusterRecords::findClustersForBibs, 0);
+			}, hits -> hits
+				// Audit every hit, but give each distinct bib one vote for its cluster.
+				.map(MatchPoint::getBibId)
+				.distinctUntilChanged()
+				.buffer(MATCH_PAGE_SIZE)
+				.concatMap(clusterRecords::findClustersForBibs, 0));
 		if (lowConfidenceValues.isEmpty()) {
 			return primaryMatches;
 		}
 
 		return Flux.defer(() -> {
 			var matchedClusters = new HashSet<ClusterRecord>();
-			var secondaryMatches = readMatches(bib, lowConfidenceValues, null)
+			var secondaryMatches = matchPages(bib, lowConfidenceValues, null, hits -> hits
 				// Older stored points can lack a domain. The value identifies the generated point's domain.
 				.map(hit -> hit.getDomain() == null
 					? hit.toBuilder().domain(matchPointValueMap.get(hit.getValue()).getDomain()).build()
@@ -667,7 +696,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 				// Compare all the evidence for a bib together, even if it spans two pages.
 				.bufferUntilChanged(MatchPoint::getBibId)
 				.buffer(COMPARISON_BATCH_SIZE)
-				.concatMap(groups -> doExtraProcessing(bib, groups.stream().flatMap(List::stream).toList(), matchedClusters), 0);
+				.concatMap(groups -> doExtraProcessing(bib, groups.stream().flatMap(List::stream).toList(), matchedClusters), 0));
 			return primaryMatches.concatWith(secondaryMatches).doOnNext(matchedClusters::add);
 		});
 	}

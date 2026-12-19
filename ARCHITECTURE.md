@@ -123,7 +123,10 @@ its rows on the same R2DBC connection. Otherwise the write can block the read
 it depends on. Match queries read up to 500 points at a time in bib ID and
 match-point ID order. `ProcessAuditService.auditQueryResults` timestamps each
 high-confidence hit as it arrives and inserts the individual entries after
-reading that page. Page boundaries do not commit or release the connection.
+reading that page. Finish cluster lookups, comparisons and audit writes for
+the page before starting the next query on the same connection. Carry the
+last bib of a full page forward until all its match points have been read.
+Page boundaries do not commit or release the connection.
 Each distinct matching bib contributes one vote to its cluster, even when
 its identifiers span pages. Low-confidence comparisons use all the evidence
 for each bib and skip clusters that already matched.

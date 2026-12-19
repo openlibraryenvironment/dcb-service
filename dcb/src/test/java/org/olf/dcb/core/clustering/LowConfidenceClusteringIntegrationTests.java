@@ -83,6 +83,21 @@ class LowConfidenceClusteringIntegrationTests {
 		assertSeparateWithoutTitle(List.of("9780062316097", "9780140449136", "9780140449143"));
 	}
 
+	@Test
+	void auditsEachLowConfidenceCandidateOnceAcrossMatchPages() {
+		// Three hits per bib split candidates across 500-row pages. Distinct titles keep
+		// every comparison in play, so each batch must write its audit on the same connection.
+		var isbns = List.of("9780261102354", "9780261102361", "9780261102378");
+		var peer = createBib("Quantum mechanics", isbns, newCluster("Quantum mechanics"));
+		copies(peer, 499, false, IngestService.getProcessVersion());
+		var incoming = createBib("Gardening with roses", isbns, null);
+
+		assertNotEquals(peer.getContributesTo().getId(), cluster(incoming));
+		var comparisons = audits(incoming, "One or more low confidence matches with bib");
+		assertEquals(500, comparisons.size());
+		assertEquals(500, Set.copyOf(comparisons).size());
+	}
+
 	private void assertSeparateWithoutTitle(List<String> isbns) {
 		var peerTitle = "Quantum mechanics " + isbns.size();
 		var peerCluster = newCluster(peerTitle);
