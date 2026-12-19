@@ -408,11 +408,10 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
   // this method called anywhere.. This is note to self as I try to unpick whats going so wrong.
   // call possibly comes from IngestJob
 	@Transactional(propagation = Propagation.MANDATORY)
-	public @NonNull Mono<UUID> requireProcessing (@NonNull UUID sourceRecordId) {
+	public @NonNull Mono<Integer> requireProcessing (@NonNull UUID sourceRecordId) {
 		return Mono.from(sourceRecords.updateProcessingStateById(sourceRecordId, ProcessingStatus.PROCESSING_REQUIRED))
 				.transform(	withMonoLogging(log, l ->
-					l.doOnSubscribe(Level.DEBUG, _s -> log.debug("Flagging source record [{}] for reprocessing", sourceRecordId))))
-				.thenReturn(sourceRecordId);
+					l.doOnSubscribe(Level.DEBUG, _s -> log.debug("Flagging source record [{}] for reprocessing", sourceRecordId))));
 	}
 	
 	// Technically because we are using LIKE here we "could" find more than one. Handle that outside of this method if
@@ -441,9 +440,10 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 	/**
 	 * Records the outcome of processing the version of a source record fetched at {@code lastFetched}.
 	 * A newer version harvested meanwhile is left as it is, still requiring processing.
+	 * Returns whether the outcome was written.
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
-	public Mono<Void> updateProcessingInformationUnlessRefetched(
+	public Mono<Boolean> updateProcessingInformationUnlessRefetched(
 			@NonNull UUID id,
 			@NonNull Instant lastFetched,
 			@NonNull Instant lastProcessed,
@@ -453,7 +453,7 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 		return Mono.from(sourceRecords.updateProcessingIfNotRefetched(id, lastFetched, lastProcessed,
 				processingState.name(), processingInformation))
 			.flatMap(count -> switch (count) {
-				case 1 -> Mono.<Void>empty();
+				case 1 -> Mono.just(true);
 				case 0 -> notUpdated(id, lastFetched, lastProcessed, processingState, processingInformation);
 				default -> Mono.error(new IllegalStateException(
 					"Source record processing information update returned %d results. Expected at most 1".formatted(count)));
@@ -466,24 +466,26 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 	 * driver disagree about one stored value, which must never pass silently: the outcome is recorded
 	 * and an alarm raised, so ingest neither stalls nor reprocesses the record on every pass.
 	 */
-	private Mono<Void> notUpdated(UUID id, Instant lastFetched, Instant lastProcessed,
+	private Mono<Boolean> notUpdated(UUID id, Instant lastFetched, Instant lastProcessed,
 		ProcessingStatus processingState, @Nullable String processingInformation) {
 
 		return Mono.from(sourceRecords.lockLastFetched(id))
 			.flatMap(stored -> {
 				if (stored.isAfter(lastFetched)) {
 					log.debug("Source record [{}] was harvested again while it was processed; the newer version is left to process", id);
-					return Mono.<Void>empty();
+					return Mono.just(false);
 				}
 
 				if (stored.equals(lastFetched)) {
 					return Mono.from(sourceRecords.updateById(id, lastProcessed, processingState, processingInformation))
-						.then(raiseVersionCheckAlarm(id, "outcome recorded after the database compared its own version unequal"));
+						.flatMap(count -> raiseVersionCheckAlarm(id, "outcome recorded after the database compared its own version unequal")
+							.thenReturn(count == 1));
 				}
 
 				return raiseVersionCheckAlarm(id, "stored version %s is older than the processed %s; outcome not recorded"
-					.formatted(stored, lastFetched));
-			});
+					.formatted(stored, lastFetched)).thenReturn(false);
+			})
+			.defaultIfEmpty(false);
 	}
 
 	private Mono<Void> raiseVersionCheckAlarm(UUID id, String what) {

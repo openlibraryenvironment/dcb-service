@@ -23,6 +23,7 @@ import org.olf.dcb.dataimport.job.model.SourceRecord.ProcessingStatus;
 import org.olf.dcb.storage.HostLmsRepository;
 import org.olf.dcb.test.DcbTestContainerContextBuilder;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micronaut.data.r2dbc.transaction.R2dbcReactorTransactionOperations;
 import io.micronaut.json.tree.JsonNode;
 import io.micronaut.serde.ObjectMapper;
@@ -44,6 +45,7 @@ class IngestJobTests implements TestPropertyProvider {
 	@Inject private HostLmsRepository hosts;
 	@Inject private R2dbcReactorTransactionOperations transactions;
 	@Inject private ObjectMapper objectMapper;
+	@Inject private MeterRegistry meterRegistry;
 
 	// The ingest job is left out of the test environment; this context has it, with no scheduled runs
 	public static class ContextBuilder extends DcbTestContainerContextBuilder {
@@ -71,6 +73,8 @@ class IngestJobTests implements TestPropertyProvider {
 		final var secondVersion = source(host.getId(), "1", "Second title", Instant.now());
 		save(secondVersion);
 
+		final var committed = meterRegistry.get("dcb.ingest.records.committed").counter();
+		final double previous = committed.count();
 		process(operation);
 
 		final var stored = read(secondVersion);
@@ -79,6 +83,7 @@ class IngestJobTests implements TestPropertyProvider {
 			"The second version has not been ingested, so it must not be marked processed");
 		assertTrue(stored.getLastFetched().isAfter(firstVersion.getLastFetched()),
 			"The second version is the one stored");
+		assertEquals(previous, committed.count(), "The pending version has no committed outcome");
 	}
 
 	@Test
@@ -88,11 +93,19 @@ class IngestJobTests implements TestPropertyProvider {
 
 		save(onlyVersion);
 
+		final var pending = meterRegistry.get("dcb.ingest.pending.at.poll").gauge();
+		final var page = ingestJob.fetchPage().block(TIMEOUT);
+		assertTrue(page.stream().anyMatch(record -> record.getId().equals(onlyVersion.getId())));
+		assertEquals((double) page.size(), pending.value());
+
 		final var operation = ingestJob.createOperation(read(onlyVersion)).block(TIMEOUT);
 
+		final var committed = meterRegistry.get("dcb.ingest.records.committed").counter();
+		final double previous = committed.count();
 		process(operation);
 
 		assertEquals(ProcessingStatus.SUCCESS, read(onlyVersion).getProcessingState());
+		assertEquals(previous + 1, committed.count());
 	}
 
 	private void process(IngestOperation operation) {

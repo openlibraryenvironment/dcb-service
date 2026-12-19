@@ -14,6 +14,8 @@ import java.util.stream.Collectors;
 import org.olf.dcb.ingest.IngestService;
 import org.olf.dcb.storage.ClusterRecordRepository;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.scheduling.annotation.Scheduled;
@@ -37,13 +39,16 @@ public class ClusterHousekeepingService {
 	private static final int BATCH_SIZE = 2000;
 	private final ClusterRecordRepository clusterRecordRepo;
 	private final RecordClusteringService recordClusteringService;
+	private final Counter processedClusters;
 	private final LinkedHashSet<String> priorityReprocessingQueue = new LinkedHashSet<>();
   private final ReactorFederatedLockService lockService;
 	
-	public ClusterHousekeepingService(ClusterRecordRepository clusterRecordRepo, RecordClusteringService recordClusteringService, ReactorFederatedLockService lockService) {
+	public ClusterHousekeepingService(ClusterRecordRepository clusterRecordRepo, RecordClusteringService recordClusteringService,
+			ReactorFederatedLockService lockService, MeterRegistry meterRegistry) {
 		this.clusterRecordRepo = clusterRecordRepo;
 		this.recordClusteringService = recordClusteringService;
 		this.lockService = lockService;
+		this.processedClusters = meterRegistry.counter("dcb.clustering.housekeeping.clusters.processed");
 	}
 	
 	public void prioritiseReprocessing(String idStr) {
@@ -122,7 +127,8 @@ public class ClusterHousekeepingService {
 	// Intentionally not transactional as the disperse op uses a new transaction.
 	private Mono<UUID> performClusterHousekeeping(UUID id) {
 		log.debug("Disperse and recluster [{}]", id);
-		return recordClusteringService.disperseAndRecluster(id);
+		return recordClusteringService.disperseAndRecluster(id)
+			.doOnNext(clusterId -> processedClusters.increment());
 	}
 	
 

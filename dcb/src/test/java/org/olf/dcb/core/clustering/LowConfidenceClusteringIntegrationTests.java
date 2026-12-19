@@ -33,6 +33,7 @@ import org.olf.dcb.storage.ClusterRecordRepository;
 import org.olf.dcb.test.DcbTestContainerContextBuilder;
 import org.olf.dcb.test.TransactionSql;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micronaut.data.r2dbc.transaction.R2dbcReactorTransactionOperations;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
@@ -52,6 +53,7 @@ class LowConfidenceClusteringIntegrationTests {
 	@Inject private R2dbcReactorTransactionOperations transactions;
 	@Inject private ProcessAuditService audit;
 	@Inject private TransactionSql sql;
+	@Inject private MeterRegistry meterRegistry;
 
 	@Test
 	void joinsAPeerClusterWhenOnlyLowConfidencePointsMatch() {
@@ -150,7 +152,12 @@ class LowConfidenceClusteringIntegrationTests {
 		copies(peer, peers - 1, false, IngestService.getProcessVersion());
 		var incoming = createBib("Widely shared serial newcomer", "LCCN", List.of(lccn), null);
 
+		var matchPages = meterRegistry.get("dcb.clustering.match.page.rows").tag("trigger", "ingest").summary();
+		long previousPages = matchPages.count();
+		double previousRows = matchPages.totalAmount();
 		assertEquals(peer.getContributesTo().getId(), cluster(incoming));
+		assertTrue(matchPages.count() - previousPages >= Math.ceilDiv((long) peers, 500));
+		assertTrue(matchPages.totalAmount() - previousRows >= peers);
 		var expected = sql.column("select id from bib_record where source_system_id = $1", UUID.class,
 			peer.getSourceSystemId()).stream().map(id -> matchMessage(id, lccn)).sorted().toList();
 		assertEquals(peers, expected.size());

@@ -45,6 +45,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import info.debatty.java.stringsimilarity.JaroWinkler;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.DistributionSummary;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micronaut.context.BeanProvider;
 import io.micronaut.context.env.Environment;
 import io.micronaut.core.annotation.NonNull;
@@ -76,6 +79,11 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 		LOW
 	}
 
+	private enum MatchTrigger {
+		INGEST,
+		RECLUSTER
+	}
+
 //	public static final String FEATURE_IMPROVED_CLUSTERING = "improved-clustering";
 
 	private static final Logger log = LoggerFactory.getLogger(DefaultRecordClusteringService.class);
@@ -94,6 +102,9 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 	private final ReactiveTransactionalBehaviours transactionalBehaviours;
 	private final ProcessAuditService processAuditService;
 	private final BeanProvider<ClusterHousekeepingService> housekeepingProvider; 
+	private final DistributionSummary ingestMatchPageRows;
+	private final DistributionSummary reclusterMatchPageRows;
+	private final Counter sourceRecordsFlagged;
 
 	public DefaultRecordClusteringService(
 			ClusterRecordRepository clusterRecordRepository,
@@ -103,7 +114,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			MatchPointRepository matchPointRepository,
 			Optional<SourceRecordService> sourceRecordService,
 			BeanProvider<SharedIndexService> sharedIndexService, MatchpointService matchpointservice, ReactiveTransactionalBehaviours transactionalBehaviours, ProcessAuditService genericAuditService, BeanProvider<ClusterHousekeepingService> housekeepingProvider,
-			BeanProvider<HostLmsService> hostLmsService) {
+			BeanProvider<HostLmsService> hostLmsService, MeterRegistry meterRegistry) {
 		this.clusterRecords = clusterRecordRepository;
 		this.patronRequests = patronRequests;
 		this.sourceRecordService = sourceRecordService;
@@ -114,6 +125,9 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 		this.transactionalBehaviours = transactionalBehaviours;
 		this.processAuditService = genericAuditService;
 		this.housekeepingProvider = housekeepingProvider;
+		this.ingestMatchPageRows = meterRegistry.summary("dcb.clustering.match.page.rows", "trigger", "ingest");
+		this.reclusterMatchPageRows = meterRegistry.summary("dcb.clustering.match.page.rows", "trigger", "recluster");
+		this.sourceRecordsFlagged = meterRegistry.counter("dcb.clustering.source.records.flagged");
 
 		log.info("***** Using Improved Clustering Service *****");
 	}
@@ -634,8 +648,10 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			return Flux.empty();
 		}
 
-		return Flux.defer(() -> {
+		return Flux.deferContextual(context -> {
 			var cursor = new MatchCursor();
+			var trigger = context.getOrDefault(MatchTrigger.class, MatchTrigger.INGEST);
+			var pageRows = trigger == MatchTrigger.RECLUSTER ? reclusterMatchPageRows : ingestMatchPageRows;
 			// Repeat the whole page operation. Starting the next query before comparisons
 			// and audit writes finish can block those writes on the same connection.
 			return Flux.defer(() -> {
@@ -643,7 +659,9 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 				var matches = matchpointService.findMatchPage(bib, values, cursor.after, MATCH_PAGE_SIZE);
 				var page = auditMessage == null ? matches.collectList()
 					: processAuditService.auditQueryResults(matches, auditMessage);
-				return page.flatMapMany(rows -> processPage.apply(cursor.completeBibs(rows)));
+				return page
+					.doOnNext(rows -> pageRows.record(rows.size()))
+					.flatMapMany(rows -> processPage.apply(cursor.completeBibs(rows)));
 			}).repeat(() -> cursor.after != null);
 		});
 	}
@@ -776,6 +794,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	protected Mono<Void> processReachableBibs() {
 		return Mono.from( clusterRecords.reprocessOrphanedBibsWithSource() )
+			.doOnNext(sourceRecordsFlagged::increment)
 			.doOnSuccess( num -> log.info("Flagged [{}] reachable bibs with no cluster for reprocessing", num) )
 			.then();
 	}
@@ -947,6 +966,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 				"Source record %s did not convert to retained bib %s".formatted(source.getId(), bibId))))
 			.flatMap(bibRecords::process)
 			.flatMap(bib -> clusterBib(bib)
+				.contextWrite(context -> context.put(MatchTrigger.class, MatchTrigger.RECLUSTER))
 				.switchIfEmpty(Mono.error(() -> new IllegalStateException(
 					"Clustering returned no result for retained bib " + bibId))))
 			.then(Mono.defer(() -> sourceRecords.updateProcessingInformation(
@@ -962,6 +982,7 @@ public class DefaultRecordClusteringService implements RecordClusteringService {
 			.map(SourceRecord::getId)
 			.distinct()
 			.flatMap(sourceRecords::requireProcessing)
+			.doOnNext(sourceRecordsFlagged::increment)
 			.then();
 	}
 

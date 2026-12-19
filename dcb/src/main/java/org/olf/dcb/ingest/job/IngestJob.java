@@ -9,6 +9,7 @@ import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.InstanceConfig;
@@ -28,6 +29,9 @@ import org.olf.dcb.ingest.job.IngestOperation.IngestOperationBuilder;
 import org.olf.dcb.ingest.model.IngestRecord;
 import org.reactivestreams.Publisher;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micronaut.context.annotation.Replaces;
 import io.micronaut.context.event.ApplicationEventPublisher;
 import io.micronaut.core.annotation.NonNull;
@@ -78,9 +82,12 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 	private final RecordClusteringService recordClusteringService;
   private final ReactorFederatedLockService lockService;
 	private final ApplicationEventPublisher<IngestEvent> ingestEventPublisher;
+	private final AtomicInteger lastFetchedPageSize = new AtomicInteger(-1);
+	private final Counter committedRecords;
 	
 	public IngestJob(SourceRecordService sourceRecordService, ConversionService conversionService, ReactiveJobRunnerService jobRunnerService, HostLmsService hostLmsService, RecordClusteringService recordClusteringService, BibRecordService bibRecordService, ReactorFederatedLockService lockService,
-		ApplicationEventPublisher<IngestEvent> ingestEventPublisher, InstanceConfig instanceConfig) {
+		ApplicationEventPublisher<IngestEvent> ingestEventPublisher, InstanceConfig instanceConfig,
+		MeterRegistry meterRegistry) {
 		this.instanceConfig = instanceConfig;
 
 		this.conversionService = conversionService;
@@ -91,6 +98,11 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 		this.recordClusteringService = recordClusteringService;
 		this.lockService = lockService;
 		this.ingestEventPublisher = ingestEventPublisher;
+		this.committedRecords = meterRegistry.counter("dcb.ingest.records.committed");
+		Gauge.builder("dcb.ingest.pending.at.poll", lastFetchedPageSize,
+				size -> size.get() < 0 ? Double.NaN : size.get())
+			.description("Pending source records returned by the last ingest poll, capped at " + PAGE_SIZE)
+			.register(meterRegistry);
 		
 		log.info("Ingest job construction complete");
 	}
@@ -161,6 +173,7 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 	@Transactional(readOnly = true)
 	protected Mono<List<SourceRecord>> fetchPage() {
 		return Mono.from( sourceRecordService.getUnprocessedRecords( Pageable.from(0, PAGE_SIZE) ))
+			.doOnNext(page -> lastFetchedPageSize.set(page.size()))
 			.elapsed()
 			.doOnNext( result -> log.info("Fetched {} unprocessed source records in {} ms", result.getT2().size(), result.getT1()))
 			.map( Tuple2::getT2 )
@@ -271,6 +284,10 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 		return Flux.fromIterable( ijc.getData() )
 //			.doOnRequest(req -> log.debug("processChunk demand={} currentInFlight={}", req, inFlight.get()))
 			.flatMap(op -> processSingleOperation(op, processedTime)
+				// The per-record transaction has committed when its result is emitted.
+				.doOnNext(written -> {
+					if (written) committedRecords.increment();
+				})
 //				.doOnSubscribe(_s -> {
 //					int current = inFlight.incrementAndGet();
 //					if (current > maxConcurrency) {
@@ -305,12 +322,12 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 	@SuppressWarnings("unused")
 	@Retryable
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
-	protected Mono<BibRecord> processSingleOperation( IngestOperation op, Instant processedTime ) {
+	protected Mono<Boolean> processSingleOperation( IngestOperation op, Instant processedTime ) {
 		
 		IngestRecord ir = op.getIngest();
 		var error = op.getException();
 		final Instant opStart = Instant.now();
-		final Mono<BibRecord> result;
+		final Mono<Boolean> result;
 		
 		if (error != null) {
       log.error("Error getting ingest record "+error);
@@ -325,9 +342,9 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 			// log.trace("processSingleOperation: title {} - {}",ir.getTitle(),ir.getIdentifiers());
 			
 			result = bibRecordService.process( ir )
-				// Returned bib (Not delete operation), try cluster.
-				.switchIfEmpty( opSuccess(op, processedTime, "No returned Bib. Assumed redacted or without sufficient title info") )
 				.flatMap( bib -> processNoneDelete( op, bib, processedTime ))
+				.switchIfEmpty(Mono.defer(() ->
+					opSuccess(op, processedTime, "No returned Bib. Assumed redacted or without sufficient title info")))
 				.onErrorResume(err -> {
 					if ( err instanceof IllegalStateException && err.getMessage().contains("connection is closed"))
 						return Mono.error(err);
@@ -348,7 +365,7 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 	
 
 	@Transactional(propagation = Propagation.MANDATORY)
-	protected Mono<BibRecord> processNoneDelete (IngestOperation op, BibRecord theBib, Instant processedTime) {
+	protected Mono<Boolean> processNoneDelete (IngestOperation op, BibRecord theBib, Instant processedTime) {
 		// Returned bib, try cluster.
     //
 
@@ -356,35 +373,34 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 				
 			// Successfully clustered the bib.
 			.flatMap( bib ->
-				opSuccess(op, processedTime, "Bib [%s] created/updated".formatted(bib.getId()) )
-					.thenReturn(bib))
+				opSuccess(op, processedTime, "Bib [%s] created/updated".formatted(bib.getId())))
 			
 			// Empty means there was an error.
 			// Log it, but assume that upstream has completed without error for a reason.
-			.switchIfEmpty( opFail(op, processedTime, "Failed to process bib, processing returned empty result.") );
+			.switchIfEmpty(Mono.defer(() -> opFail(op, processedTime, "Failed to process bib, processing returned empty result.")));
 	}
 	
 	@Transactional(propagation = Propagation.MANDATORY)
-	protected <T> Mono<T> opSuccess (IngestOperation op, Instant time, String info) {
+	protected Mono<Boolean> opSuccess (IngestOperation op, Instant time, String info) {
 		// Update the details of the SourceRecord
 		// if (log.isDebugEnabled()) {
 		// 	log.debug("Success: {}", info);
 		// }
 		return sourceRecordService.updateProcessingInformationUnlessRefetched(op.getSourceId(), op.getSourceLastFetched(),
-			time, ProcessingStatus.SUCCESS, info).then(Mono.empty());
+			time, ProcessingStatus.SUCCESS, info);
 	}
 	
 	@Transactional(propagation = Propagation.MANDATORY)
-	protected <T> Mono<T> opFail (IngestOperation op, Instant time, String info) {
+	protected Mono<Boolean> opFail (IngestOperation op, Instant time, String info) {
 		// Update the details of the SourceRecord
 		log.warn("opFail: {}", info);
 		return sourceRecordService.updateProcessingInformationUnlessRefetched(op.getSourceId(), op.getSourceLastFetched(),
-			time, ProcessingStatus.FAILURE, info).then(Mono.empty());
+			time, ProcessingStatus.FAILURE, info).thenReturn(false);
 	}
 	
 
 	@Transactional(propagation = Propagation.MANDATORY)
-	protected <T> Mono<T> opFail (IngestOperation op, Instant time, String infoTemplate, Throwable error) {
+	protected Mono<Boolean> opFail (IngestOperation op, Instant time, String infoTemplate, Throwable error) {
 		StringBuilder replacement = new StringBuilder(error.getMessage());
 		if (DcbException.class.isAssignableFrom( error.getClass() )) {
 			var cause = error.getCause();
