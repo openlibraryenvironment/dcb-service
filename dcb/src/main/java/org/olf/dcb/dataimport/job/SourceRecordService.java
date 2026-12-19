@@ -146,8 +146,9 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 	protected Mono<SourceRecordImportChunk> processSourceRecordImportChunk(final SourceRecordImportChunk chunk) {
 
 		try {
+			final boolean skipUnchanged = chunk.isIncremental() && sourceImportProperties.isSkipUnchangedRecords();
 			return Flux.fromIterable(chunk.getData())
-					.flatMap(this::save)
+					.flatMap(record -> save(record, skipUnchanged))
 					.then(Mono.just(chunk))
 					.transform( withMonoLogging(log, l -> 
 						l.doOnSuccess(Level.TRACE, processedChunk -> log.info("Processed chunk of [{}] items", processedChunk.getSize()))));
@@ -385,7 +386,11 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 
 	@Transactional(propagation = Propagation.MANDATORY)
 	public Mono<SourceRecord> save ( SourceRecord srcRec ) {
-		return Mono.from(sourceRecords.saveOrUpdate(srcRec))
+		return save(srcRec, false);
+	}
+
+	private Mono<SourceRecord> save(SourceRecord srcRec, boolean skipUnchanged) {
+		return Mono.from(sourceRecords.saveOrUpdate(srcRec, skipUnchanged))
 				.transform( withMonoLogging(log, l -> 
 					l.doOnSuccess(Level.TRACE, savedRecord -> log.trace("Save source record [{}]", srcRec))));
 	}

@@ -2604,7 +2604,8 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 										jsonArr.size(), apiParams.getNrecs(), requestLastId, lastId, isLastChunk);
 									
 									final var builder = SourceRecordImportChunk.builder()
-											.lastChunk( isLastChunk );
+											.lastChunk( isLastChunk )
+											.incremental(apiParams.getStartdatemodified() != null);
 
 									jsonArr.values().forEach(rawJson -> {
 

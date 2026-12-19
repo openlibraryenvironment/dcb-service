@@ -1,6 +1,8 @@
 package org.olf.dcb.ingest.job;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 
@@ -10,6 +12,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.marc4j.marc.MarcFactory;
@@ -17,6 +20,8 @@ import org.olf.dcb.core.audit.ProcessAuditService;
 import org.olf.dcb.core.interaction.koha.KohaHostLmsClient;
 import org.olf.dcb.core.interaction.koha.KohaOaiPmhIngestSource;
 import org.olf.dcb.core.model.DataHostLms;
+import org.olf.dcb.dataimport.SourceImportProperties;
+import org.olf.dcb.dataimport.job.SourceRecordImportChunk;
 import org.olf.dcb.dataimport.job.SourceRecordService;
 import org.olf.dcb.dataimport.job.model.SourceRecord;
 import org.olf.dcb.dataimport.job.model.SourceRecord.ProcessingStatus;
@@ -42,6 +47,7 @@ class IngestJobTests implements TestPropertyProvider {
 
 	@Inject private IngestJob ingestJob;
 	@Inject private SourceRecordService sources;
+	@Inject private SourceImportProperties sourceImportProperties;
 	@Inject private HostLmsRepository hosts;
 	@Inject private R2dbcReactorTransactionOperations transactions;
 	@Inject private ObjectMapper objectMapper;
@@ -59,8 +65,14 @@ class IngestJobTests implements TestPropertyProvider {
 		return Map.of("dcb.scheduled-tasks.enabled", "false");
 	}
 
+	@AfterEach
+	void resetSourceImportSettings() {
+		sourceImportProperties.setSkipUnchangedRecords(false);
+	}
+
 	@Test
 	void aRecordHarvestedAgainWhileItIsIngestedIsStillToBeIngested() throws Exception {
+		sourceImportProperties.setSkipUnchangedRecords(true);
 		final var host = createHost();
 		final var firstVersion = source(host.getId(), "1", "First title", Instant.now().minus(1, ChronoUnit.HOURS));
 
@@ -71,7 +83,7 @@ class IngestJobTests implements TestPropertyProvider {
 
 		// The harvest stores a second version before the ingest has finished with the first
 		final var secondVersion = source(host.getId(), "1", "Second title", Instant.now());
-		save(secondVersion);
+		importPage(secondVersion, true);
 
 		final var committed = meterRegistry.get("dcb.ingest.records.committed").counter();
 		final double previous = committed.count();
@@ -83,7 +95,71 @@ class IngestJobTests implements TestPropertyProvider {
 			"The second version has not been ingested, so it must not be marked processed");
 		assertTrue(stored.getLastFetched().isAfter(firstVersion.getLastFetched()),
 			"The second version is the one stored");
+		assertEquals(secondVersion.getSourceRecordData(), stored.getSourceRecordData());
 		assertEquals(previous, committed.count(), "The pending version has no committed outcome");
+	}
+
+	@Test
+	void anIdenticalDeltaKeepsTheSuccessfulOutcomeAndVersion() throws Exception {
+		sourceImportProperties.setSkipUnchangedRecords(true);
+		final var original = importAndIngestRecord();
+		final var refetched = refetch(original);
+
+		importPage(refetched, true);
+
+		final var stored = read(original);
+		assertEquals(ProcessingStatus.SUCCESS, stored.getProcessingState());
+		assertEquals(original.getLastProcessed(), stored.getLastProcessed());
+		assertEquals(original.getLastFetched(), stored.getLastFetched());
+		assertFalse(ingestJob.fetchPage().block(TIMEOUT).stream()
+			.anyMatch(record -> record.getId().equals(original.getId())));
+	}
+
+	@Test
+	void aDeltaQueuesAnIdenticalRecordWhenSkippingIsDisabled() throws Exception {
+		assertFalse(sourceImportProperties.isSkipUnchangedRecords());
+		final var original = importAndIngestRecord();
+		final var refetched = refetch(original);
+
+		importPage(refetched, true);
+
+		assertEquals(ProcessingStatus.PROCESSING_REQUIRED, read(original).getProcessingState());
+	}
+
+	@Test
+	void aFullHarvestQueuesAnIdenticalRecordEvenWithSkippingEnabled() throws Exception {
+		sourceImportProperties.setSkipUnchangedRecords(true);
+		final var original = importAndIngestRecord();
+		final var refetched = refetch(original);
+
+		importPage(refetched, false);
+
+		assertEquals(ProcessingStatus.PROCESSING_REQUIRED, read(original).getProcessingState());
+	}
+
+	@Test
+	void aDeltaQueuesADeletionAndRetriesAnIdenticalFailedRecord() throws Exception {
+		sourceImportProperties.setSkipUnchangedRecords(true);
+		final var original = importAndIngestRecord();
+		final var deletion = new OaiRecord(
+			new OaiRecord.Header(original.getRemoteId(), original.getLastFetched(), null, "deleted"), null);
+		final var deleted = refetch(original).toBuilder()
+			.sourceRecordData(objectMapper.writeValueToTree(deletion)).build();
+
+		importPage(deleted, true);
+
+		final var queued = read(original);
+		assertEquals(ProcessingStatus.PROCESSING_REQUIRED, queued.getProcessingState());
+		assertEquals("deleted", queued.getSourceRecordData().get("header").get("status").getStringValue());
+		transactions.withTransactionMono(status -> sources.updateProcessingInformation(
+			queued.getId(), Instant.now(), ProcessingStatus.FAILURE, "Transient failure")).block(TIMEOUT);
+
+		importPage(refetch(deleted), true);
+
+		final var retried = read(original);
+		assertEquals(ProcessingStatus.PROCESSING_REQUIRED, retried.getProcessingState());
+		assertNull(retried.getLastProcessed());
+		assertNull(retried.getProcessingInformation());
 	}
 
 	@Test
@@ -123,6 +199,34 @@ class IngestJobTests implements TestPropertyProvider {
 
 	private void save(SourceRecord source) {
 		transactions.withTransactionMono(status -> sources.save(source)).block(TIMEOUT);
+	}
+
+	private SourceRecord importAndIngestRecord() throws Exception {
+		final var original = source(createHost().getId(), "1", "Original title", Instant.now().minusSeconds(60));
+		importPage(original, true);
+		process(ingestJob.createOperation(read(original)).block(TIMEOUT));
+		return read(original);
+	}
+
+	private SourceRecord refetch(SourceRecord stored) {
+		return SourceRecord.builder()
+			.id(stored.getId())
+			.hostLmsId(stored.getHostLmsId())
+			.remoteId(stored.getRemoteId())
+			.lastFetched(Instant.now())
+			.sourceRecordData(stored.getSourceRecordData())
+			.build();
+	}
+
+	private void importPage(SourceRecord source, boolean incremental) {
+		final var chunk = SourceRecordImportChunk.builder()
+			.jobId(UUID.randomUUID())
+			.lastChunk(true)
+			.incremental(incremental)
+			.checkpoint(JsonNode.createObjectNode(Map.of()))
+			.dataEntry(source)
+			.build();
+		transactions.withTransactionMono(status -> sources.processChunk(chunk)).block(TIMEOUT);
 	}
 
 	private SourceRecord read(SourceRecord source) {

@@ -66,6 +66,11 @@ by design. `FolioOaiPmhIngestSource2` overrides this with `INTERNAL_CLOCK`, pres
 behaviour for feeds where many records can share one second-resolution datestamp. New OAI adapters should
 use the default unless their provider has a documented equivalent constraint.
 
+Set `DCB_SOURCE_IMPORT_SKIP_UNCHANGED_RECORDS=true` to keep successfully processed source records out
+of the ingest queue when a delta harvest returns identical JSON. Full harvests still queue every
+record. The setting defaults to `false`. To restore the original import behavior, set it to
+`false` and roll the DCB deployment. Both settings use the existing harvest checkpoints.
+
 ## Discovery metadata rebuild
 
 New MARC mappings require reharvest, reprocess and shared-index rebuild; deployment alone does not enrich

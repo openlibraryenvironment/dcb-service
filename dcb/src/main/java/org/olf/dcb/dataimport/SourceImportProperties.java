@@ -4,14 +4,21 @@ import io.micronaut.context.annotation.ConfigurationProperties;
 import lombok.Getter;
 
 /**
- * Limits on the manual source import recovery sweeps. What each one guards: docs/polaris_notes.md
+ * Settings for source imports and manual recovery sweeps.
  */
 @ConfigurationProperties("dcb.source-import")
 @Getter
 public class SourceImportProperties {
 
+	private boolean skipUnchangedRecords;
+
+	public void setSkipUnchangedRecords(boolean skipUnchangedRecords) {
+		this.skipUnchangedRecords = skipUnchangedRecords;
+	}
+
 	// Losing more than this share of a host's bibs at once is likelier to be a wrong set or a broken
 	// provider than real withdrawals, so a vanished sweep reports it and deletes nothing.
+	// See docs/polaris_notes.md for the recovery workflow.
 	private double vanishedMaxShare = 0.10;
 
 	public void setVanishedMaxShare(double vanishedMaxShare) {

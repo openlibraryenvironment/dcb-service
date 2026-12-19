@@ -16,6 +16,7 @@ import io.micronaut.core.annotation.Vetoed;
 import io.micronaut.core.async.annotation.SingleResult;
 import io.micronaut.data.model.Page;
 import io.micronaut.data.model.Pageable;
+import io.micronaut.json.tree.JsonNode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import reactor.core.publisher.Mono;
@@ -32,15 +33,29 @@ public interface SourceRecordRepository {
 	@SingleResult
 	@NonNull
 	default Publisher<SourceRecord> saveOrUpdate(@Valid @NotNull SourceRecord rawSource) {
-		
-		return Mono.deferContextual( context -> {
-			return Mono.from(this.existsById(rawSource.getId()))
-				.map( update -> update ? this.update(rawSource) : this.save(rawSource) )
-				.flatMap(Mono::from);
-		})
-		.thenReturn(rawSource);
+		return saveOrUpdate(rawSource, false);
 	}
-	
+
+	@SingleResult
+	@NonNull
+	default Publisher<SourceRecord> saveOrUpdate(@Valid @NotNull SourceRecord rawSource, boolean skipUnchanged) {
+		return Mono.defer(() -> Mono.from(existsById(rawSource.getId())))
+			.flatMap(exists -> {
+				if (!exists) return Mono.from(save(rawSource)).then();
+				if (!skipUnchanged) return Mono.from(update(rawSource)).then();
+
+				return Mono.from(updateForHarvestUnlessUnchanged(rawSource.getId(), rawSource.getHostLmsId(),
+					rawSource.getLastFetched(), rawSource.getSourceRecordData())).then();
+			})
+			.thenReturn(rawSource);
+	}
+
+	/** Stages a refetched record unless its payload already has a successful outcome. */
+	@Vetoed
+	@SingleResult
+	@NonNull
+	Publisher<Integer> updateForHarvestUnlessUnchanged(@NonNull UUID id, @NonNull UUID hostLmsId,
+		@NonNull Instant lastFetched, @Nullable JsonNode sourceRecordData);
 
 	@NonNull
 	@SingleResult

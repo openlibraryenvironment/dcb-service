@@ -13,9 +13,12 @@ import org.reactivestreams.Publisher;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.async.annotation.SingleResult;
 import io.micronaut.data.annotation.Query;
+import io.micronaut.data.annotation.TypeDef;
+import io.micronaut.data.model.DataType;
 import io.micronaut.data.model.query.builder.sql.Dialect;
 import io.micronaut.data.r2dbc.annotation.R2dbcRepository;
 import io.micronaut.data.repository.reactive.ReactiveStreamsPageableRepository;
+import io.micronaut.json.tree.JsonNode;
 import jakarta.inject.Singleton;
 import jakarta.transaction.Transactional;
 
@@ -33,6 +36,20 @@ public interface PostgresSourceRecordRepository extends ReactiveStreamsPageableR
 
 	@Query(value = "select remote_id from source_record where host_lms_id = :hostLmsId", nativeQuery = true)
 	public Publisher<String> findRemoteIdsByHostLmsId(UUID hostLmsId);
+
+	@Override
+	@SingleResult
+	@NonNull
+	@Query(value = """
+		update source_record
+		set last_fetched = :lastFetched, last_processed = null, processing_state = 'PROCESSING_REQUIRED',
+			processing_information = null, source_record_data = cast(:sourceRecordData as jsonb)
+		where host_lms_id = :hostLmsId and id = :id
+			and (processing_state is distinct from 'SUCCESS'
+				or source_record_data is distinct from cast(:sourceRecordData as jsonb))
+		""", nativeQuery = true)
+	Publisher<Integer> updateForHarvestUnlessUnchanged(@NonNull UUID id, @NonNull UUID hostLmsId,
+		@NonNull Instant lastFetched, @Nullable @TypeDef(type = DataType.JSON) JsonNode sourceRecordData);
 
 	@SingleResult
 	@Query(value = """

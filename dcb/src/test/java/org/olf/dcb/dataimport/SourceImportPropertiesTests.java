@@ -11,6 +11,11 @@ import org.junit.jupiter.api.Test;
 /** The vanished-record limit: a tenth unless set, and a share between none and all of a catalogue. */
 class SourceImportPropertiesTests {
 	@Test
+	void shouldDefaultToProcessingUnchangedRecords() {
+		assertThat(new SourceImportProperties().isSkipUnchangedRecords(), is(false));
+	}
+
+	@Test
 	void shouldDefaultTheVanishedLimitToATenth() {
 		assertThat(new SourceImportProperties().getVanishedMaxShare(), is(0.10));
 	}
