@@ -38,11 +38,18 @@ Electronic availability is transient. Add fields only to `AvailabilityResponseVi
 ## HTTP-client metrics
 
 HTTP-client timers use URI templates rather than individual record paths. The default
-`k-int.metrics.static-templates` list groups Koha public and staff bibliography-item reads
+`k-int.metrics.static-templates` list groups Koha public and staff bibliography-item reads,
+Sierra harvesting/item/hold calls, and Polaris harvesting/item/hold/workflow calls
 by operation; requests without a template use `UNKNOWN`, retaining destination, method and
 outcome labels. Additional templates must be fixed patterns, never expanded IDs. Deployment
 overrides of the list replace the defaults. A release starts a fresh metric registry;
 existing per-record timers are not removed from an already running process.
+
+Sierra item-ID patterns match numbers only, keeping `items/query` and `items/checkouts`
+out of that category. API-prefix parameters and Polaris workflow IDs are placeholders;
+protected PAPI paths also replace the inserted authentication token with `{token}`.
+Workflow types sharing the same path remain aggregated. HTTP method and status still
+distinguish reads, writes and failures. The default list contains 15 templates.
 
 ## Availability backfill
 

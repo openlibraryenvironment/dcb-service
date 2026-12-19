@@ -1,7 +1,7 @@
 # Features
 
 - Catalogue ingest, clustering, availability, and request orchestration.
-- HTTP-client timing by URI template, with an `UNKNOWN` fallback for untemplated requests.
+- HTTP-client timing by URI template for selected Koha, Sierra and Polaris operations, with an `UNKNOWN` fallback for untemplated requests.
 - Versioned electronic-item availability with an unchanged legacy contract.
 - Source-aware OAI-PMH checkpoint policies with observed-timestamp resumption by default and preserved
   FOLIO clock semantics.

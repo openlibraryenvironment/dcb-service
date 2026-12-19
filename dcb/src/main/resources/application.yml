@@ -3,6 +3,19 @@ k-int:
     static-templates:
       - /api/v1/public/biblios/{biblioId}/items
       - /api/v1/biblios/{biblioId}/items
+      - /iii/sierra-api/{version}/bibs
+      - /iii/sierra-api/{version}/items
+      - /iii/sierra-api/{version}/items/{itemId:[0-9]+}
+      - /iii/sierra-api/{version}/patrons/holds/{holdId}
+      - /PAPIService/REST/protected/{version}/{language}/{appId}/{orgId}/{token}/synch/bibs/MARCXML/paged
+      - /PAPIService/REST/protected/{version}/{language}/{appId}/{orgId}/{token}/synch/bibs/updated/paged
+      - /PAPIService/REST/protected/{version}/{language}/{appId}/{orgId}/{token}/synch/bibs/deleted/paged
+      - /PAPIService/REST/protected/{version}/{language}/{appId}/{orgId}/{token}/synch/bibs/MARCXML
+      - /PAPIService/REST/protected/{version}/{language}/{appId}/{orgId}/{token}/synch/items/bibid/{bibId}
+      - /polaris.applicationservices/api/{version}/{language}/{productId}/{siteDomain}/{orgId}/{workstationId}/itemrecords/{itemId}
+      - /polaris.applicationservices/api/{version}/{language}/{productId}/{siteDomain}/{orgId}/{workstationId}/holds/{holdId}
+      - /polaris.applicationservices/api/{version}/{language}/{productId}/{siteDomain}/{orgId}/{workstationId}/workflow
+      - /polaris.applicationservices/api/{version}/{language}/{productId}/{siteDomain}/{orgId}/{workstationId}/workflow/{workflowId}
 
 micronaut:
   executors:

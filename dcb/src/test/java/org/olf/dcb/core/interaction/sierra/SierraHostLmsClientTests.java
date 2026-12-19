@@ -84,6 +84,7 @@ import ch.qos.logback.classic.spi.IThrowableProxy;
 import ch.qos.logback.core.read.ListAppender;
 import io.micronaut.context.BeanContext;
 import io.micronaut.http.client.HttpClient;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Inject;
 import java.time.Duration;
 import java.time.Instant;
@@ -770,6 +771,9 @@ class SierraHostLmsClientTests {
 	@TestInstance(PER_CLASS)
 	@Nested
 	class SierraHostLmsClientGetItemTests {
+		@Inject
+		private MeterRegistry meterRegistry;
+
 		private static final String HOST_LMS_CODE = "sierra-get-item";
 
 		@Inject
@@ -805,33 +809,43 @@ class SierraHostLmsClientTests {
 		@SneakyThrows
 		void shouldFindItemByLocalId() {
 			// Arrange
-			final var localItemId = sierraItemsAPIFixture.generateLocalItemId();
-			final var barcode = "23646535";
+			meterRegistry.find("http.client.requests").tag("serviceId", "sierra-get-item.com")
+				.meters().forEach(meterRegistry::remove);
 
-			sierraItemsAPIFixture.mockGetItemById(localItemId,
-				SierraItem.builder()
-					.id(localItemId)
-					.barcode(barcode)
-					.statusCode("-")
-					.fixedFields(Map.of(71, FixedField.builder().value(1).build()))
-					.build());
+			// Different record IDs must share the same operation timer.
+			for (var localItemId : List.of(sierraItemsAPIFixture.generateLocalItemId(), sierraItemsAPIFixture.generateLocalItemId())) {
+				final var barcode = "23646535";
 
-			// Act
-			final var client = hostLmsFixture.createClient(HOST_LMS_CODE);
+				sierraItemsAPIFixture.mockGetItemById(localItemId,
+					SierraItem.builder()
+						.id(localItemId)
+						.barcode(barcode)
+						.statusCode("-")
+						.fixedFields(Map.of(71, FixedField.builder().value(1).build()))
+						.build());
 
-			final var hostLmsItem = HostLmsItem.builder().localId(localItemId).build();
+				// Act
+				final var client = hostLmsFixture.createClient(HOST_LMS_CODE);
 
-			final var item = singleValueFrom(client.getItem(hostLmsItem));
+				final var hostLmsItem = HostLmsItem.builder().localId(localItemId).build();
 
-			// Assert
-			assertThat(item, allOf(
-				notNullValue(),
-				hasLocalId(localItemId),
-				hasBarcode(barcode),
-				hasStatus(ITEM_AVAILABLE),
-				hasRawStatus("-"),
-				hasRenewalCount(1)
-			));
+				final var item = singleValueFrom(client.getItem(hostLmsItem));
+
+				// Assert
+				assertThat(item, allOf(
+					notNullValue(),
+					hasLocalId(localItemId),
+					hasBarcode(barcode),
+					hasStatus(ITEM_AVAILABLE),
+					hasRawStatus("-"),
+					hasRenewalCount(1)
+				));
+			}
+
+			final var timers = meterRegistry.find("http.client.requests").tag("serviceId", "sierra-get-item.com")
+				.tag("uri", "/iii/sierra-api/{version}/items/{itemId:[0-9]+}").timers();
+			assertThat(timers, hasSize(1));
+			assertThat(timers.iterator().next().count(), is(2L));
 		}
 
 		@Test

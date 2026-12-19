@@ -112,6 +112,7 @@ import ch.qos.logback.classic.spi.IThrowableProxy;
 import ch.qos.logback.core.read.ListAppender;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.json.tree.JsonNode;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Inject;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -974,6 +975,9 @@ class PolarisHostLmsClientTests {
 	@TestInstance(PER_CLASS)
 	@Nested
 	class PolarisLmsClientTests {
+		@Inject
+		private MeterRegistry meterRegistry;
+
 		private static final String CATALOGUING_HOST_LMS_CODE = "polaris-cataloguing";
 		private static final String TITLE_HOLDS_HOST_LMS_CODE = "polaris-title-holds";
 		private static final String TITLE_UNFILLED_HOST_LMS_CODE = "polaris-title-unfilled";
@@ -1090,54 +1094,64 @@ class PolarisHostLmsClientTests {
 			agencyFixture.defineAgency("default-agency-code", "Default Agency",
 				hostLmsFixture.findByCode(CIRCULATING_HOST_LMS_CODE));
 
-			final var bibId = generateNumericLocalId();
-			final var itemId = generateNumericLocalId();
-			final var barcode = generateBarcode();
-			final var dueDate = generateDueDate(7);
-			final var callNumber = "E Bellini Mario";
-
-			mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
-				ItemGetRow.builder()
-					.ItemRecordID(itemId)
-					.BibliographicRecordID(bibId)
-					.Barcode(barcode)
-					.MaterialType("Book")
-					.IsDisplayInPAC(true)
-					.CircStatus(checkedOutCirculationStatus())
-					.DueDate(formatDueDate(dueDate))
-					.LocationID(15)
-					.CallNumber(callNumber)
-					.build()));
-
 			mockPolarisFixture.mockGetMaterialTypes(List.of(bookMaterialType()));
 			mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus()));
 
-			// Act
-			final var items = getItems(bibId, CATALOGUING_HOST_LMS_CODE);
+			meterRegistry.find("http.client.requests").tag("serviceId", "polaris-hostlms-tests.com")
+				.meters().forEach(meterRegistry::remove);
 
-			// Assert
-			assertThat(items, hasSize(1));
+			// Different record IDs must share the same operation timer.
+			for (var bibId : List.of(generateNumericLocalId(), generateNumericLocalId())) {
+				final var itemId = generateNumericLocalId();
+				final var barcode = generateBarcode();
+				final var dueDate = generateDueDate(7);
+				final var callNumber = "E Bellini Mario";
 
-			assertThat(items.get(0), allOf(
-				ItemMatchers.hasLocalId(itemId),
-				hasStatus(CHECKED_OUT),
-				hasDueDate(dueDate),
-				hasNoLocation(),
-				hasBarcode(barcode),
-				hasCallNumber(callNumber),
-				hasLocalBibId(bibId),
-				hasLocalItemType("Book"),
-				hasLocalItemTypeCode("3"),
-				hasCanonicalItemType("loanable-item"),
-				hasZeroHoldCount(),
-				isNotSuppressed(),
-				ItemMatchers.isNotDeleted(),
-				hasAgencyCode("default-agency-code"),
-				hasAgencyName("Default Agency"),
-				hasHostLmsCode(CIRCULATING_HOST_LMS_CODE),
-				hasSourceHostLmsCode(CATALOGUING_HOST_LMS_CODE),
-				hasOwningContext(CIRCULATING_HOST_LMS_CODE)
-			));
+				mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
+					ItemGetRow.builder()
+						.ItemRecordID(itemId)
+						.BibliographicRecordID(bibId)
+						.Barcode(barcode)
+						.MaterialType("Book")
+						.IsDisplayInPAC(true)
+						.CircStatus(checkedOutCirculationStatus())
+						.DueDate(formatDueDate(dueDate))
+						.LocationID(15)
+						.CallNumber(callNumber)
+						.build()));
+
+				// Act
+				final var items = getItems(bibId, CATALOGUING_HOST_LMS_CODE);
+
+				// Assert
+				assertThat(items, hasSize(1));
+
+				assertThat(items.get(0), allOf(
+					ItemMatchers.hasLocalId(itemId),
+					hasStatus(CHECKED_OUT),
+					hasDueDate(dueDate),
+					hasNoLocation(),
+					hasBarcode(barcode),
+					hasCallNumber(callNumber),
+					hasLocalBibId(bibId),
+					hasLocalItemType("Book"),
+					hasLocalItemTypeCode("3"),
+					hasCanonicalItemType("loanable-item"),
+					hasZeroHoldCount(),
+					isNotSuppressed(),
+					ItemMatchers.isNotDeleted(),
+					hasAgencyCode("default-agency-code"),
+					hasAgencyName("Default Agency"),
+					hasHostLmsCode(CIRCULATING_HOST_LMS_CODE),
+					hasSourceHostLmsCode(CATALOGUING_HOST_LMS_CODE),
+					hasOwningContext(CIRCULATING_HOST_LMS_CODE)
+				));
+			}
+
+			final var timers = meterRegistry.find("http.client.requests").tag("serviceId", "polaris-hostlms-tests.com")
+				.tag("uri", "/PAPIService/REST/protected/{version}/{language}/{appId}/{orgId}/{token}/synch/items/bibid/{bibId}").timers();
+			assertThat(timers, hasSize(1));
+			assertThat(timers.iterator().next().count(), is(2L));
 		}
 
 		@Test
