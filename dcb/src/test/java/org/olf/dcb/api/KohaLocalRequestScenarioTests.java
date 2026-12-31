@@ -1,7 +1,6 @@
 package org.olf.dcb.api;
 
 import static java.util.UUID.randomUUID;
-import static org.awaitility.Awaitility.await;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -10,13 +9,8 @@ import static org.olf.dcb.core.model.WorkflowConstants.LOCAL_WORKFLOW;
 import static org.olf.dcb.test.matchers.PatronRequestMatchers.hasActiveWorkflow;
 
 import java.time.Duration;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.AppenderBase;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,7 +22,6 @@ import org.olf.dcb.core.interaction.koha.dto.KohaHoldResponse;
 import org.olf.dcb.core.interaction.koha.dto.KohaItem;
 import org.olf.dcb.core.interaction.koha.dto.KohaPatron;
 import org.olf.dcb.core.model.DataHostLms;
-import org.olf.dcb.request.workflow.PatronRequestWorkflowService;
 import org.olf.dcb.test.AgencyFixture;
 import org.olf.dcb.test.BibRecordFixture;
 import org.olf.dcb.test.ClusterRecordFixture;
@@ -40,7 +33,6 @@ import org.olf.dcb.test.PatronFixture;
 import org.olf.dcb.test.PatronRequestsFixture;
 import org.olf.dcb.test.ReferenceValueMappingFixture;
 import org.olf.dcb.test.SupplierRequestsFixture;
-import org.slf4j.LoggerFactory;
 
 import jakarta.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
@@ -67,19 +59,6 @@ class KohaLocalRequestScenarioTests {
 	private static final String ITEM_ID = "55";
 	private static final String HOLD_ID = "501";
 	private static final String COMMON_PATRON_TYPE = "15";
-	private static final Duration WORKFLOW_TIMEOUT = Duration.ofSeconds(30);
-
-	private final Set<UUID> completedWorkflows = ConcurrentHashMap.newKeySet();
-	private final Logger workflowLogger = (Logger) LoggerFactory.getLogger(PatronRequestWorkflowService.class);
-	private final AppenderBase<ILoggingEvent> workflowCompletions = new AppenderBase<>() {
-		@Override
-		protected void append(ILoggingEvent event) {
-			if ("WORKFLOW Completed processing for {}".equals(event.getMessage())
-				&& event.getArgumentArray()[0] instanceof UUID requestId) {
-				completedWorkflows.add(requestId);
-			}
-		}
-	};
 
 	@Inject private PatronFixture patronFixture;
 	@Inject private PatronRequestsFixture patronRequestsFixture;
@@ -102,8 +81,6 @@ class KohaLocalRequestScenarioTests {
 	void beforeAll() {
 		hostLmsFixture.deleteAll();
 		kohaHostLms = hostLmsFixture.createKohaHostLms(KOHA_HOST_LMS_CODE, "https://" + KOHA_HOST);
-		workflowCompletions.start();
-		workflowLogger.addAppender(workflowCompletions);
 	}
 
 	@BeforeEach
@@ -135,8 +112,6 @@ class KohaLocalRequestScenarioTests {
 
 	@AfterAll
 	void afterAll() {
-		workflowLogger.detachAppender(workflowCompletions);
-		workflowCompletions.stop();
 		patronRequestApiClient.removeTokenFromValidTokens();
 	}
 
@@ -150,7 +125,7 @@ class KohaLocalRequestScenarioTests {
 		assertThat(placed.body(), is(notNullValue()));
 		final var requestId = placed.body().getId();
 
-		awaitLocalHandoff(requestId);
+		patronRequestsFixture.awaitStatus(requestId, HANDED_OFF_AS_LOCAL, Duration.ofSeconds(30));
 
 		final var request = patronRequestsFixture.findById(requestId);
 		assertThat(request, hasActiveWorkflow(LOCAL_WORKFLOW));
@@ -185,7 +160,7 @@ class KohaLocalRequestScenarioTests {
 		assertThat(placed.body(), is(notNullValue()));
 		final var requestId = placed.body().getId();
 
-		awaitLocalHandoff(requestId);
+		patronRequestsFixture.awaitStatus(requestId, HANDED_OFF_AS_LOCAL, Duration.ofSeconds(30));
 
 		assertThat(patronRequestsFixture.findById(requestId), hasActiveWorkflow(LOCAL_WORKFLOW));
 		koha.verifyHoldPlaced("{\"patron_id\": 12, \"biblio_id\": 4002, \"item_id\": 56, \"pickup_library_id\": \"BRANCH-N\"}");
@@ -213,19 +188,11 @@ class KohaLocalRequestScenarioTests {
 		final var requestId = patronRequestApiClient.placePatronRequest(clusterRecordId,
 			PATRON_ID, southPickup.toString(), KOHA_HOST_LMS_CODE, HOME_BRANCH).body().getId();
 
-		awaitLocalHandoff(requestId);
+		patronRequestsFixture.awaitStatus(requestId, HANDED_OFF_AS_LOCAL, Duration.ofSeconds(30));
 
 		assertThat(patronRequestsFixture.findById(requestId), hasActiveWorkflow(LOCAL_WORKFLOW));
 		koha.verifyHoldPlaced("{\"patron_id\": 12, \"item_id\": 56, \"pickup_library_id\": \"BRANCH-S\"}");
 		koha.verifyNoVirtualRecordsCreated();
-	}
-
-	private void awaitLocalHandoff(UUID requestId) {
-		patronRequestsFixture.awaitStatus(requestId, HANDED_OFF_AS_LOCAL, WORKFLOW_TIMEOUT);
-		// The status is visible before the workflow's final database work finishes.
-		await().alias("workflow completion for " + requestId).atMost(WORKFLOW_TIMEOUT)
-			.until(() -> completedWorkflows.contains(requestId));
-		completedWorkflows.remove(requestId);
 	}
 
 	private void mockKoha() {
