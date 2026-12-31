@@ -1,4 +1,10 @@
 dependencies {
+	// Micronaut's Pulsar BOM requests Databind 2.22.2. Raise the Jackson 2
+	// baseline as a family so Core, Databind and XML stay on the same patch.
+	implementation(platform('com.fasterxml.jackson:jackson-bom:2.22.4')) {
+		because 'Fixes CVE-2026-89407, CVE-2026-89425, CVE-2026-91776 and CVE-2026-91777'
+	}
+
 	constraints {
 
 		// Define dependency versions as constraints 
