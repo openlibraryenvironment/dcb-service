@@ -125,6 +125,7 @@ import org.reactivestreams.Publisher;
 import org.zalando.problem.Problem;
 import org.zalando.problem.ThrowableProblem;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -2348,6 +2349,7 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 		@JsonProperty("LastID")
 		private Integer lastID;
 		@JsonProperty("GetBibsByIDRows")
+		@JsonAlias("GetBibsPagedRows")
 		private List<BibsPagedRow> getBibsPagedRows;
 	}
 

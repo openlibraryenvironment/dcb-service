@@ -163,6 +163,10 @@ class PolarisHarvestChunkTests {
 			final var decoded = client.convertSourceToInternalType(source);
 			assertThat(objectMapper.writeValueToTree(decoded).getValue(), is(expected.getValue()));
 		}
+		final var byIdPage = objectMapper.readValue(bibsByIdResponse(10, 20),
+			PolarisLmsClient.BibsPagedResult.class);
+		assertThat(byIdPage.getGetBibsPagedRows().stream()
+			.map(PolarisLmsClient.BibsPagedRow::getBibliographicRecordID).toList(), contains(10, 20));
 
 		final var checkpoint = checkpointOf(chunk);
 		assertThat("Cursor must advance to the LastID Polaris reported, not the last row",

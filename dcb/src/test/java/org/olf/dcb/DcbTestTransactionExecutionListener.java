@@ -3,6 +3,7 @@ package org.olf.dcb;
 import java.util.List;
 
 import io.micronaut.context.annotation.EachBean;
+import io.micronaut.context.annotation.Property;
 import io.micronaut.context.annotation.Replaces;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.util.StringUtils;
@@ -38,8 +39,9 @@ public class DcbTestTransactionExecutionListener extends DefaultTestTransactionE
 	
 	public DcbTestTransactionExecutionListener(
 			List<TransactionOperations<Object>> transactionManagers,
-			boolean rollback,
-			TransactionMode transactionMode) {
+				@Property(name = AbstractMicronautExtension.TEST_ROLLBACK, defaultValue = "true") boolean rollback,
+				@Property(name = AbstractMicronautExtension.TEST_TRANSACTION_MODE, defaultValue = "SEPARATE_TRANSACTIONS")
+				TransactionMode transactionMode) {
 		super(preferSynchronousFromReactiveTransactionManager(transactionManagers), rollback, transactionMode);
 	}
 
