@@ -7,17 +7,20 @@ import static org.hamcrest.Matchers.is;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.olf.dcb.test.DcbTest;
+import org.olf.dcb.test.DcbTestContainerContextBuilder;
 import org.olf.dcb.test.HostLmsFixture;
 import org.olf.dcb.test.PatronFixture;
 
 import graphql.ExecutionInput;
 import graphql.GraphQL;
+import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
 
-@DcbTest
+// Nested GraphQL fetchers read over their own reactive connections and need committed fixtures.
+@MicronautTest(transactional = false, contextBuilder = DcbTestContainerContextBuilder.class)
 class PatronIdentityHostLmsGraphQLTests {
 	@Inject
 	GraphQL graphQL;
@@ -27,7 +30,8 @@ class PatronIdentityHostLmsGraphQLTests {
 	HostLmsFixture hostLmsFixture;
 
 	@BeforeEach
-	void beforeEach() {
+	@AfterEach
+	void clearFixtures() {
 		patronFixture.deleteAllPatrons();
 		hostLmsFixture.deleteAll();
 	}
