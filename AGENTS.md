@@ -97,6 +97,15 @@ diagnostics before changing the Hazelcast setup.
 
 Cover a DCB behaviour that can regress. Reuse an existing integration fixture when it can exercise that behaviour. A new application or container setup needs a test case that the existing fixture cannot cover.
 
+Extend or consolidate existing tests before adding cases or classes. Preserve
+real wire payloads and saved checkpoint fixtures when adapting DTOs.
+
+## Dependency Upgrades
+
+Fix application compatibility when upgrading a dependency. Keep established
+wire formats and persisted data readable. Avoid holding a framework on an older
+release to defer that work.
+
 ## Definition Of Done
 
 - Relevant tests or a clear reason they were not run.

@@ -1945,7 +1945,7 @@ class ApplicationServicesClient {
 		public static final Integer RequestLimitReached = 100;
 
 		@JsonProperty("WorkflowPromptID")
-		private Integer WorkflowPromptID;
+		private Integer workflowPromptID;
 		@JsonProperty("Title")
 		private String title;
 		@JsonProperty("Message")

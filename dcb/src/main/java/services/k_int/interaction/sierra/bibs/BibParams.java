@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
+import io.micronaut.serde.annotation.SerdeableGenerated;
 import lombok.Builder;
 import lombok.Data;
 import lombok.Singular;
@@ -13,9 +14,11 @@ import services.k_int.interaction.sierra.DateTimeRange;
 
 // Serde reads a checkpoint through the builder Lombok generates. A setter written by hand is not
 // read, and a Consumer overload fails the read: either stops a harvest resuming from its checkpoint.
+// Keep the introspection serde for this builder-backed checkpoint.
 @Builder(toBuilder = true)
 @Data
 @Serdeable
+@SerdeableGenerated(skip = true)
 public class BibParams {
 
 	@Nullable

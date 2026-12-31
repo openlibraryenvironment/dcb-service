@@ -252,16 +252,16 @@ public class MockPolarisFixture {
 		mockServer.mock(patronSearchRequest(firstLastName),
 			okJson(PatronSearchResult.builder()
 				.papiErrorCode(1)
-				.PatronSearchRows(List.of(
+				.patronSearchRows(List.of(
 					PAPIClient.PatronSearchRow.builder()
-						.PatronID(patronId)
-						.Barcode(barcode)
-						.PatronFirstLastName(firstLastName)
-						.OrganizationID(18)
+						.patronID(patronId)
+						.barcode(barcode)
+						.patronFirstLastName(firstLastName)
+						.organizationID(18)
 						.build()
 				))
-				.TotalRecordsFound(1)
-				.WordList("DCB testid@testagency ")
+				.totalRecordsFound(1)
+				.wordList("DCB testid@testagency ")
 				.build()));
 	}
 
@@ -269,8 +269,8 @@ public class MockPolarisFixture {
 		mockServer.mock(patronSearchRequest(firstLastName),
 			okJson(PatronSearchResult.builder()
 				.papiErrorCode(rows.size())
-				.PatronSearchRows(rows)
-				.TotalRecordsFound(rows.size())
+				.patronSearchRows(rows)
+				.totalRecordsFound(rows.size())
 				.build()));
 	}
 
@@ -278,7 +278,7 @@ public class MockPolarisFixture {
 		mockServer.mock(patronSearchRequest(firstLastName),
 			okJson(PatronSearchResult.builder()
 				.papiErrorCode(papiErrorCode)
-				.ErrorMessage(errorMessage)
+				.errorMessage(errorMessage)
 				.build()));
 	}
 
@@ -391,7 +391,7 @@ public class MockPolarisFixture {
 	public void mockGetItemsForBib(Integer bibId, List<ItemGetRow> expectedItems) {
 		mockServer.mockGet(paths.itemsByBibId(bibId), okJson(
 			ItemGetResponse.builder()
-				.ItemGetRows(expectedItems)
+				.itemGetRows(expectedItems)
 				.build()));
 	}
 

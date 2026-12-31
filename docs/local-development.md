@@ -918,6 +918,9 @@ Two things to know before running the image:
   no `bash` and no `curl`. A container healthcheck has BusyBox `wget` and nothing else —
   `wget -qO- http://127.0.0.1:8080/health`. A `bash`-based check can only fail, and a
   healthcheck that cannot pass strands everything gated on `service_healthy`.
+- Builds using the default base pull Temurin and run `apk upgrade --no-cache` without
+  reusing Docker's build cache, so Alpine fixes apply as soon as the package repository
+  publishes them.
 - **It runs as root.** That is a property of the published artifact, not of local use.
 
 `./gradlew run` remains the faster loop for ordinary development; build the image when

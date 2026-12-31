@@ -333,7 +333,7 @@ class SierraApiClientTests {
 		}
 
 		@Test
-		void aDeltaWalkResumedFromAnOlderCheckpointReReadsItsWindow() {
+		void aDeltaWalkResumedFromAnOlderCheckpointReReadsItsWindow() throws IOException {
 			final var harvestClient = resetHarvestSierra();
 
 			// Arrange - as releases before walkStartedAt wrote it, part way through a delta
@@ -349,6 +349,10 @@ class SierraApiClientTests {
 			// Assert
 			assertThat(last.isLastChunk(), is(true));
 			assertThat(last.getData().size(), is(10));
+			final var original = objectMapper.readValueFromTree(olderCheckpoint, BibParams.class);
+			assertThat(original.getFields(), is(Set.of("id", "updatedDate")));
+			final var saved = last.getCheckpoint();
+			assertThat(saved.get("updatedDate").get("fromDate").isString(), is(true));
 			assertThat("The walk began no earlier than its window, so the next delta re-reads it",
 				windowStartOf(last), is(LocalDateTime.of(2026, 11, 20, 9, 50).toInstant(ZoneOffset.UTC)));
 		}

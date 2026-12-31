@@ -163,7 +163,7 @@ class PolarisMappingTests {
 
 			// Act
 			final var polarisItem = ItemGetRow.builder()
-				.ShelfLocation(locationName)
+				.shelfLocation(locationName)
 				.build();
 
 			final var item = mapItem(polarisItem, config);
@@ -183,8 +183,8 @@ class PolarisMappingTests {
 
 			// Act
 			final var item = mapItem(ItemGetRow.builder()
-				.ShelfLocation(locationName)
-				.Holdable(false)
+				.shelfLocation(locationName)
+				.holdable(false)
 				.build(), config);
 
 			// Assert
@@ -200,10 +200,10 @@ class PolarisMappingTests {
 
 			// Act
 			final var item = mapItem(ItemGetRow.builder()
-				.ShelfLocation(locationName)
-				.Holdable(true)
-				.NonCirculating(false)
-				.LoanableOutsideSystem(false)
+				.shelfLocation(locationName)
+				.holdable(true)
+				.nonCirculating(false)
+				.loanableOutsideSystem(false)
 				.build(), config);
 
 			// Assert - the library's own patrons still borrow it; other libraries do not
@@ -219,9 +219,9 @@ class PolarisMappingTests {
 
 			// Act
 			final var item = mapItem(ItemGetRow.builder()
-				.ShelfLocation(locationName)
-				.Holdable(true)
-				.LoanableOutsideSystem(false)
+				.shelfLocation(locationName)
+				.holdable(true)
+				.loanableOutsideSystem(false)
 				.build(), config);
 
 			// Assert
@@ -236,9 +236,9 @@ class PolarisMappingTests {
 
 			// Act
 			final var item = mapItem(ItemGetRow.builder()
-				.ShelfLocation(locationName)
-				.Holdable(true)
-				.LoanableOutsideSystem(true)
+				.shelfLocation(locationName)
+				.holdable(true)
+				.loanableOutsideSystem(true)
 				.build(), config);
 
 			// Assert
@@ -250,8 +250,8 @@ class PolarisMappingTests {
 			final var before = notLentCount("NO_LEND", "not_holdable");
 
 			mapItem(ItemGetRow.builder()
-				.ShelfLocation("Unmapped Location")
-				.Holdable(false)
+				.shelfLocation("Unmapped Location")
+				.holdable(false)
 				.build(), locationToPolicyMapConfig(Map.of()));
 
 			assertThat(notLentCount("NO_LEND", "not_holdable"), is(before + 1));
@@ -272,9 +272,9 @@ class PolarisMappingTests {
 
 			// Act
 			final var item = mapItem(ItemGetRow.builder()
-				.ShelfLocation("Unmapped Location")
-				.Holdable(true)
-				.NonCirculating(true)
+				.shelfLocation("Unmapped Location")
+				.holdable(true)
+				.nonCirculating(true)
 				.build(), config);
 
 			// Assert
@@ -288,7 +288,7 @@ class PolarisMappingTests {
 
 			// Act
 			final var polarisItem = ItemGetRow.builder()
-				.ShelfLocation("Unmapped Location")
+				.shelfLocation("Unmapped Location")
 				.build();
 
 			final var item = mapItem(polarisItem, config);
@@ -304,7 +304,7 @@ class PolarisMappingTests {
 		void shouldUseUnknownPolicyAndRaiseAlarmForInvalidConfiguredPolicy() {
 			final var shelfLocation = "Reference";
 			final var config = locationToPolicyMapConfig(Map.of(shelfLocation, "REFERENCE"));
-			final var polarisItem = ItemGetRow.builder().ShelfLocation(shelfLocation).build();
+			final var polarisItem = ItemGetRow.builder().shelfLocation(shelfLocation).build();
 
 			final var item = mapItem(polarisItem, config);
 

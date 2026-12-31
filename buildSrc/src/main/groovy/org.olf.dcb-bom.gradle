@@ -5,12 +5,6 @@ dependencies {
 
 		implementation 'org.marc4j:marc4j:2.9.5'
 		implementation 'info.debatty:java-string-similarity:2.0.0'
-		// opensearch-java / opensearch-rest-client versions are NOT pinned here on
-		// purpose. They come from micronaut-opensearch-bom 2.1.0, imported in
-		// dcb/build.gradle, which manages 3.9.0 / 3.7.0 -- the first releases with a
-		// Jackson 3 mapper. Pinning them here as well would put us ahead of the
-		// Micronaut BOM again and re-introduce the drift this replaced.
-
 
 		// commons-beanutils: opencsv 5.8 pulls 1.9.4 (CVE-2025-48734); this raises it to the fix.
 		implementation("commons-beanutils:commons-beanutils:1.11.0")
@@ -27,6 +21,9 @@ dependencies {
 
 
 		implementation 'org.apache.lucene:lucene-queryparser:9.7.0'
+		implementation('com.graphql-java:graphql-java:26.2') {
+			because 'GraphQL Java 26.2 updates its bundled Guava for CVE-2026-102554'
+		}
 
 		// 5.4.0 is the last release whose CP subsystem works in the Community edition.
 		// From 5.5.0 onward getCPSubsystem().getLock(...) resolves to CPSubsystemStubImpl,
