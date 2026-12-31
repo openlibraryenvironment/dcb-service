@@ -1,4 +1,6 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 
 buildscript {
 	repositories {
@@ -549,8 +551,24 @@ test {
 	// Keep machine-readable reports compact.
 	reports.junitXml.outputPerTestCase = false
 	if (System.getenv('CI')) {
+		def patronRequestDiagnostics = new ConcurrentHashMap<TestDescriptor, Queue<String>>()
 		beforeTest { descriptor ->
 			logger.lifecycle("[${java.time.Instant.now()}] ${descriptor.className} > ${descriptor.name} STARTED")
+		}
+		onOutput { descriptor, event ->
+			// Keep the fixture's response available in the CI trace for failed tests.
+			final String diagnostic = event.message
+			final int start = diagnostic.indexOf('Patron request API call failed:')
+			if (start >= 0) {
+				patronRequestDiagnostics.computeIfAbsent(descriptor) { new ConcurrentLinkedQueue<String>() }
+					.add(diagnostic.substring(start).stripTrailing())
+			}
+		}
+		afterTest { descriptor, result ->
+			final def diagnostics = patronRequestDiagnostics.remove(descriptor)
+			if (result.resultType == TestResult.ResultType.FAILURE && diagnostics) {
+				diagnostics.each { logger.lifecycle("${descriptor.className} > ${descriptor.name} | ${it}") }
+			}
 		}
 	}
 	testLogging {

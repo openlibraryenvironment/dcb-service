@@ -1,5 +1,6 @@
 package org.olf.dcb.api;
 
+import static org.apache.commons.lang3.StringUtils.abbreviate;
 import static org.olf.dcb.security.RoleNames.ADMINISTRATOR;
 
 import java.util.List;
@@ -8,6 +9,7 @@ import java.util.UUID;
 import org.olf.dcb.security.TestStaticTokenValidator;
 
 import io.micronaut.core.annotation.Nullable;
+import io.micronaut.http.HttpHeaders;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.client.HttpClient;
@@ -88,13 +90,16 @@ class PatronRequestApiClient {
 			return blockingClient.exchange(request, PlacedPatronRequest.class);
 		} catch (HttpClientResponseException error) {
 			final var response = error.getResponse();
+			final var body = response.getBody(String.class).orElse("<empty>")
+				.replace("\r", "\\r").replace("\n", "\\n");
 
 			log.error(
-				"Patron request API call failed: intendedUri={}, method={}, path={}, status={} {}, contentType={}, body={}",
+				"Patron request API call failed: intendedUri={}, method={}, path={}, status={} {}, contentType={}, server={}, via={}, body={}",
 				embeddedServer.getURI().resolve(request.getUri()), request.getMethod(), request.getPath(),
 				response.code(), response.reason(),
 				response.getContentType().map(Object::toString).orElse("<none>"),
-				response.getBody(String.class).orElse("<empty>"));
+				response.getHeaders().get(HttpHeaders.SERVER), response.getHeaders().get(HttpHeaders.VIA),
+				abbreviate(body, 4096));
 
 			throw error;
 		}
