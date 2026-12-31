@@ -19,16 +19,17 @@ public class ProcessingResult {
 	public List<String> failures = new ArrayList<String>();
 	public List<String> messages = new ArrayList<String>();
 	
-	public void failed(String code, String name, String failureMessage) {
+	// Concurrent import operations can finish on different database connections.
+	public synchronized void failed(String code, String name, String failureMessage) {
 		failures.add(code + " / " + name + "- " + failureMessage);
 		message(failureMessage);
 	}
 	
-	public void success(String code, String name) {
+	public synchronized void success(String code, String name) {
 		successes.add(code + " / " + name);
 	}
 	
-	public void message(String message) {
+	public synchronized void message(String message) {
 		messages.add(message);
 	}
 	

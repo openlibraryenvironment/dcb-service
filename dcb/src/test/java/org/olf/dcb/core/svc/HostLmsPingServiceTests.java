@@ -1,6 +1,7 @@
 package org.olf.dcb.core.svc;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasEntry;
@@ -223,8 +224,11 @@ class HostLmsPingServiceTests {
 		siteConfiguration.lmsHosts.add(existing);
 		siteConfiguration.lmsHosts.add(created);
 
-		ingestHostLmsService.ingest(siteConfiguration, new IngestResult());
+		final var result = new IngestResult();
+		ingestHostLmsService.ingest(siteConfiguration, result);
 
+		assertThat(result.lmsHosts.getSuccesses(),
+			containsInAnyOrder(existing.getId() + " / " + CODE, created.getId() + " / " + newCode));
 		assertThat("an existing host keeps its own last ping", lastPing(), hasEntry("status", (Object) "OK"));
 		assertThat("a newly imported host starts with none", pingService.lastPingOf(newCode).block(), nullValue());
 	}
