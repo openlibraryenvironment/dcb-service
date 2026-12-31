@@ -227,8 +227,8 @@ class HostLmsTests {
 
 			// Act
 			final var papiRecord = papi.initIngestRecordBuilder(PolarisLmsClient.BibsPagedRow.builder()
-				.BibliographicRecordID(12345)
-				.IsDisplayInPAC(true)
+				.bibliographicRecordID(12345)
+				.isDisplayInPAC(true)
 				.build()).build();
 
 			final var oaiRecord = oai.initIngestRecordBuilder(new OaiRecord(new OaiRecord.Header(

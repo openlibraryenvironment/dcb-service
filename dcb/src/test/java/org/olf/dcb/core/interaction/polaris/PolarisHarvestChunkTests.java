@@ -13,6 +13,7 @@ import static org.mockserver.verify.VerificationTimes.exactly;
 import static org.olf.dcb.test.PublisherUtils.manyValuesFrom;
 import static org.olf.dcb.test.PublisherUtils.singleValueFrom;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -145,7 +146,7 @@ class PolarisHarvestChunkTests {
 	 * Fails before MR-1: isLastChunk was (rows != nrecs), so 2 rows out of 3 ended the harvest.
 	 */
 	@Test
-	void fullHarvestDoesNotEndOnAShortPageWhenTheCursorStillAdvances() {
+	void fullHarvestDoesNotEndOnAShortPageWhenTheCursorStillAdvances() throws IOException {
 		// Arrange - 2 rows for a page size of 3, but Polaris advanced its cursor to 30
 		mockPolarisFixture.mockGetPagedBibs(0, pagedBibsResponse(30, 10, 20));
 
@@ -157,6 +158,11 @@ class PolarisHarvestChunkTests {
 			chunk.isLastChunk(), is(false));
 
 		assertThat(remoteIds(chunk), contains("10", "20"));
+		for (var source : chunk.getData()) {
+			final var expected = objectMapper.readValue(row(Integer.parseInt(source.getRemoteId())), JsonNode.class);
+			final var decoded = client.convertSourceToInternalType(source);
+			assertThat(objectMapper.writeValueToTree(decoded).getValue(), is(expected.getValue()));
+		}
 
 		final var checkpoint = checkpointOf(chunk);
 		assertThat("Cursor must advance to the LastID Polaris reported, not the last row",

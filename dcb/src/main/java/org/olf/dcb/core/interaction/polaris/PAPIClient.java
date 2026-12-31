@@ -663,7 +663,7 @@ public class PAPIClient {
 	@Serdeable
 	public static class GetBibsPagedResult {
 		@JsonProperty("BibIDListRows")
-		private List<BibIDListRow> BibIDListRows;
+		private List<BibIDListRow> bibIDListRows;
 		@JsonProperty("PAPIErrorCode")
 		private Integer papiErrorCode;
 		@JsonProperty("ErrorMessage")
@@ -676,7 +676,7 @@ public class PAPIClient {
 	@Serdeable
 	public static class BibIDListRow {
 		@JsonProperty("BibliographicRecordID")
-		private Integer BibliographicRecordID;
+		private Integer bibliographicRecordID;
 	}
 
 	@Builder
@@ -992,13 +992,13 @@ public class PAPIClient {
 		@JsonProperty("PAPIErrorCode")
 		private Integer papiErrorCode;
 		@JsonProperty("ErrorMessage")
-		private String ErrorMessage;
+		private String errorMessage;
 		@JsonProperty("WordList")
-		private String WordList;
+		private String wordList;
 		@JsonProperty("TotalRecordsFound")
-		private Integer TotalRecordsFound;
+		private Integer totalRecordsFound;
 		@JsonProperty("PatronSearchRows")
-		private List<PatronSearchRow> PatronSearchRows;
+		private List<PatronSearchRow> patronSearchRows;
 	}
 
 	@Builder
@@ -1007,13 +1007,13 @@ public class PAPIClient {
 	@Serdeable
 	public static class PatronSearchRow {
 		@JsonProperty("PatronID")
-		private Integer PatronID;
+		private Integer patronID;
 		@JsonProperty("Barcode")
-		private String Barcode;
+		private String barcode;
 		@JsonProperty("OrganizationID")
-		private Integer OrganizationID;
+		private Integer organizationID;
 		@JsonProperty("PatronFirstLastName")
-		private String PatronFirstLastName;
+		private String patronFirstLastName;
 	}
 
 		@Builder
@@ -1037,9 +1037,9 @@ public class PAPIClient {
 		@JsonProperty("PAPIErrorCode")
 		private Integer papiErrorCode;
 		@JsonProperty("ErrorMessage")
-		private String ErrorMessage;
+		private String errorMessage;
 		@JsonProperty("ItemGetRows")
-		private List<ItemGetRow> ItemGetRows;
+		private List<ItemGetRow> itemGetRows;
 	}
 
 	@Builder
@@ -1049,29 +1049,29 @@ public class PAPIClient {
 	// public for ItemResultToItemMapper
 	public static class ItemGetRow {
 		@JsonProperty("LocationID")
-		private Integer LocationID;
+		private Integer locationID;
 		@JsonProperty("LocationName")
-		private String LocationName;
+		private String locationName;
 		@JsonProperty("CollectionID")
-		private Integer CollectionID;
+		private Integer collectionID;
 		@JsonProperty("CollectionName")
-		private String CollectionName;
+		private String collectionName;
 		@JsonProperty("Barcode")
-		private String Barcode;
+		private String barcode;
 		@JsonProperty("PublicNote")
-		private String PublicNote;
+		private String publicNote;
 		@JsonProperty("CallNumber")
-		private String CallNumber;
+		private String callNumber;
 		@JsonProperty("Designation")
-		private String Designation;
+		private String designation;
 		@JsonProperty("VolumeNumber")
-		private String VolumeNumber;
+		private String volumeNumber;
 		@JsonProperty("ShelfLocation")
-		private String ShelfLocation;
+		private String shelfLocation;
 
 		// believed to be the item status 'description'
 		@JsonProperty("CircStatus")
-		private String CircStatus;
+		private String circStatus;
 		@JsonProperty("CircStatusID")
 		private Integer circStatusID;
 		@JsonProperty("CircStatusName")
@@ -1080,40 +1080,40 @@ public class PAPIClient {
 		private String circStatusBanner;
 
 		@JsonProperty("LastCircDate")
-		private String LastCircDate;
+		private String lastCircDate;
 		@JsonProperty("MaterialTypeID")
-		private String MaterialTypeID;
+		private String materialTypeID;
 		@JsonProperty("MaterialType")
-		private String MaterialType;
+		private String materialType;
 		@JsonProperty("TextualHoldingsNote")
-		private String TextualHoldingsNote;
+		private String textualHoldingsNote;
 		@JsonProperty("RetentionStatement")
-		private String RetentionStatement;
+		private String retentionStatement;
 		@JsonProperty("HoldingsStatement")
-		private String HoldingsStatement;
+		private String holdingsStatement;
 		@JsonProperty("HoldingsNote")
-		private String HoldingsNote;
+		private String holdingsNote;
 		@JsonProperty("Holdable")
-		private Boolean Holdable;
+		private Boolean holdable;
 		@JsonProperty("DueDate")
-		private String DueDate;
+		private String dueDate;
 		@JsonProperty("ItemRecordID")
-		private Integer ItemRecordID;
+		private Integer itemRecordID;
 		@JsonProperty("BibliographicRecordID")
-		private Integer BibliographicRecordID;
+		private Integer bibliographicRecordID;
 		@JsonProperty("IsDisplayInPAC")
-		private Boolean IsDisplayInPAC;
+		private Boolean isDisplayInPAC;
 		@JsonProperty("CreationDate")
-		private String CreationDate;
+		private String creationDate;
 		@JsonProperty("FirstAvailableDate")
-		private String FirstAvailableDate;
+		private String firstAvailableDate;
 		@JsonProperty("ModificationDate")
 		@JsonInclude(JsonInclude.Include.NON_NULL)
-		private String ModificationDate;
+		private String modificationDate;
 		@JsonProperty("NonCirculating")
-		private Boolean NonCirculating;
+		private Boolean nonCirculating;
 		@JsonProperty("LoanableOutsideSystem")
-		private Boolean LoanableOutsideSystem;
+		private Boolean loanableOutsideSystem;
 	}
 
 	@Builder
@@ -1124,24 +1124,24 @@ public class PAPIClient {
 		@JsonProperty("PAPIErrorCode")
 		private Integer papiErrorCode;
 		@JsonProperty("ErrorMessage")
-		private String ErrorMessage;
+		private String errorMessage;
 		@JsonProperty("Barcode")
-		private String Barcode;
+		private String barcode;
 		@JsonProperty("ValidPatron")
-		private Boolean ValidPatron;
+		private Boolean validPatron;
 		@JsonProperty("PatronID")
-		private Integer PatronID;
+		private Integer patronID;
 		@JsonProperty("PatronCodeID")
-		private Integer PatronCodeID;
+		private Integer patronCodeID;
 		@JsonProperty("AssignedBranchID")
-		private Integer AssignedBranchID;
+		private Integer assignedBranchID;
 		@JsonProperty("PatronBarcode")
-		private String PatronBarcode;
+		private String patronBarcode;
 		@JsonProperty("AssignedBranchName")
-		private String AssignedBranchName;
+		private String assignedBranchName;
 		@JsonProperty("ExpirationDate")
-		private String ExpirationDate;
+		private String expirationDate;
 		@JsonProperty("OverridePasswordUsed")
-		private Boolean OverridePasswordUsed;
+		private Boolean overridePasswordUsed;
 	}
 }

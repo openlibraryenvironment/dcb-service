@@ -1109,15 +1109,15 @@ class PolarisHostLmsClientTests {
 
 				mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
 					ItemGetRow.builder()
-						.ItemRecordID(itemId)
-						.BibliographicRecordID(bibId)
-						.Barcode(barcode)
-						.MaterialType("Book")
-						.IsDisplayInPAC(true)
-						.CircStatus(checkedOutCirculationStatus())
-						.DueDate(formatDueDate(dueDate))
-						.LocationID(15)
-						.CallNumber(callNumber)
+						.itemRecordID(itemId)
+						.bibliographicRecordID(bibId)
+						.barcode(barcode)
+						.materialType("Book")
+						.isDisplayInPAC(true)
+						.circStatus(checkedOutCirculationStatus())
+						.dueDate(formatDueDate(dueDate))
+						.locationID(15)
+						.callNumber(callNumber)
 						.build()));
 
 				// Act
@@ -1175,16 +1175,16 @@ class PolarisHostLmsClientTests {
 
 			mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
 				ItemGetRow.builder()
-					.ItemRecordID(itemId)
-					.BibliographicRecordID(bibId)
-					.Barcode(barcode)
-					.MaterialType("Book")
-					.IsDisplayInPAC(true)
-					.CircStatus(checkedOutCirculationStatus())
-					.DueDate(formatDueDate(dueDate))
-					.LocationID(locationId)
-					.ShelfLocation("Bestseller")
-					.CallNumber(callNumber)
+					.itemRecordID(itemId)
+					.bibliographicRecordID(bibId)
+					.barcode(barcode)
+					.materialType("Book")
+					.isDisplayInPAC(true)
+					.circStatus(checkedOutCirculationStatus())
+					.dueDate(formatDueDate(dueDate))
+					.locationID(locationId)
+					.shelfLocation("Bestseller")
+					.callNumber(callNumber)
 					.build()));
 
 			mockPolarisFixture.mockGetMaterialTypes(List.of(bookMaterialType()));
@@ -1230,14 +1230,14 @@ class PolarisHostLmsClientTests {
 
 			mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
 				ItemGetRow.builder()
-					.ItemRecordID(itemId)
-					.BibliographicRecordID(bibId)
-					.Barcode(barcode)
-					.MaterialType("Book")
-					.IsDisplayInPAC(true)
-					.CircStatus(checkedOutCirculationStatus())
-					.DueDate(formatDueDate(dueDate))
-					.CallNumber(callNumber)
+					.itemRecordID(itemId)
+					.bibliographicRecordID(bibId)
+					.barcode(barcode)
+					.materialType("Book")
+					.isDisplayInPAC(true)
+					.circStatus(checkedOutCirculationStatus())
+					.dueDate(formatDueDate(dueDate))
+					.callNumber(callNumber)
 					.build()));
 
 			mockPolarisFixture.mockGetMaterialTypes(List.of(bookMaterialType()));
@@ -1280,20 +1280,20 @@ class PolarisHostLmsClientTests {
 
 			mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
 				ItemGetRow.builder()
-					.ItemRecordID(knownItemId)
-					.BibliographicRecordID(bibId)
-					.Barcode(generateBarcode())
-					.MaterialType("Book")
-					.IsDisplayInPAC(true)
-					.CircStatus(checkedOutCirculationStatus())
+					.itemRecordID(knownItemId)
+					.bibliographicRecordID(bibId)
+					.barcode(generateBarcode())
+					.materialType("Book")
+					.isDisplayInPAC(true)
+					.circStatus(checkedOutCirculationStatus())
 					.build(),
 				ItemGetRow.builder()
-					.ItemRecordID(unknownItemId)
-					.BibliographicRecordID(bibId)
-					.Barcode(generateBarcode())
-					.MaterialType("Book")
-					.IsDisplayInPAC(true)
-					.CircStatus("A status added after DCB read the list")
+					.itemRecordID(unknownItemId)
+					.bibliographicRecordID(bibId)
+					.barcode(generateBarcode())
+					.materialType("Book")
+					.isDisplayInPAC(true)
+					.circStatus("A status added after DCB read the list")
 					.build()));
 
 			mockPolarisFixture.mockGetMaterialTypes(List.of(bookMaterialType()));
@@ -1311,12 +1311,12 @@ class PolarisHostLmsClientTests {
 			final var bibId = generateNumericLocalId();
 			final var itemRows = IntStream.range(0, 12)
 				.mapToObj(index -> ItemGetRow.builder()
-					.ItemRecordID(generateNumericLocalId())
-					.BibliographicRecordID(bibId)
-					.Barcode(generateBarcode())
-					.MaterialType("Book")
-					.IsDisplayInPAC(true)
-					.CircStatus(checkedOutCirculationStatus())
+					.itemRecordID(generateNumericLocalId())
+					.bibliographicRecordID(bibId)
+					.barcode(generateBarcode())
+					.materialType("Book")
+					.isDisplayInPAC(true)
+					.circStatus(checkedOutCirculationStatus())
 					.build())
 				.toList();
 
@@ -1351,11 +1351,11 @@ class PolarisHostLmsClientTests {
 				.build());
 
 			mockPolarisFixture.mockGetPatronByBarcode(barcode, PatronValidateResult.builder()
-				.PatronID(patronId)
-				.Barcode(barcode)
-				.AssignedBranchID(branchId)
-				.PatronCodeID(patronCodeId)
-				.ValidPatron(true)
+				.patronID(patronId)
+				.barcode(barcode)
+				.assignedBranchID(branchId)
+				.patronCodeID(patronCodeId)
+				.validPatron(true)
 				.build());
 
 			// Act
@@ -1582,9 +1582,9 @@ class PolarisHostLmsClientTests {
 
 		private static PAPIClient.PatronSearchRow searchRow(Integer patronId, String barcode) {
 			return PAPIClient.PatronSearchRow.builder()
-				.PatronID(patronId)
-				.Barcode(barcode)
-				.OrganizationID(18)
+				.patronID(patronId)
+				.barcode(barcode)
+				.organizationID(18)
 				.build();
 		}
 
@@ -2058,7 +2058,7 @@ class PolarisHostLmsClientTests {
 				.workflowRequestGuid(workflowRequestId)
 				.workflowStatus(InputRequired)
 				.prompt(Prompt.builder()
-					.WorkflowPromptID(promptId)
+					.workflowPromptID(promptId)
 					.title("Place hold request")
 					.build())
 				.build();
@@ -2380,7 +2380,7 @@ class PolarisHostLmsClientTests {
 				.workflowRequestGuid(randomUUID().toString())
 				.workflowStatus(-3)
 				.prompt(Prompt.builder()
-					.WorkflowPromptID(94)
+					.workflowPromptID(94)
 					.title("Serial Holds")
 					.message(
 						"You have selected a serial title. A request placed on the title will trap any available item.\nSelect one of the following:")
@@ -3540,7 +3540,7 @@ class PolarisHostLmsClientTests {
 					.workflowRequestGuid(randomUUID().toString())
 					.workflowStatus(InputRequired)
 					.prompt(Prompt.builder()
-						.WorkflowPromptID(Prompt.DuplicateRecords)
+						.workflowPromptID(Prompt.DuplicateRecords)
 						.title("Duplicate barcode detected")
 						.message("This record appears to be a duplicate of existing records:")
 						.build())
@@ -3795,13 +3795,13 @@ class PolarisHostLmsClientTests {
 		}
 
 		private static ItemGetRow copy(Integer itemId, Integer bibId, String circStatus) {
-			return ItemGetRow.builder().ItemRecordID(itemId).BibliographicRecordID(bibId).CircStatus(circStatus)
-				.Holdable(true).build();
+			return ItemGetRow.builder().itemRecordID(itemId).bibliographicRecordID(bibId).circStatus(circStatus)
+				.holdable(true).build();
 		}
 
 		private static ItemGetRow notHoldableCopy(Integer itemId, Integer bibId, String circStatus) {
-			return ItemGetRow.builder().ItemRecordID(itemId).BibliographicRecordID(bibId).CircStatus(circStatus)
-				.Holdable(false).build();
+			return ItemGetRow.builder().itemRecordID(itemId).bibliographicRecordID(bibId).circStatus(circStatus)
+				.holdable(false).build();
 		}
 
 		private static PolarisLmsClient.PolarisItemStatus status(int id, String name, String description) {
@@ -3867,14 +3867,14 @@ class PolarisHostLmsClientTests {
 
 			mockPolarisFixture.mockGetItemsForBib(bibId, List.of(
 				ItemGetRow.builder()
-					.ItemRecordID(itemId)
-					.BibliographicRecordID(bibId)
-					.Barcode(generateBarcode())
-					.MaterialType("Book")
-					.IsDisplayInPAC(true)
-					.CircStatus(checkedOutCirculationStatus())
-					.DueDate(formatDueDate(generateDueDate(7)))
-					.LocationID(15)
+					.itemRecordID(itemId)
+					.bibliographicRecordID(bibId)
+					.barcode(generateBarcode())
+					.materialType("Book")
+					.isDisplayInPAC(true)
+					.circStatus(checkedOutCirculationStatus())
+					.dueDate(formatDueDate(generateDueDate(7)))
+					.locationID(15)
 					.build()));
 			mockPolarisFixture.mockGetMaterialTypes(List.of(bookMaterialType()));
 			mockPolarisFixture.mockGetItemStatuses(List.of(checkedOutStatus()));
@@ -4298,7 +4298,7 @@ class PolarisHostLmsClientTests {
 				.workflowRequestGuid(workflowRequestId)
 				.workflowStatus(InputRequired)
 				.prompt(Prompt.builder()
-					.WorkflowPromptID(NoDisplayInPAC)
+					.workflowPromptID(NoDisplayInPAC)
 					.title("Update item record")
 					.message(
 						"This item will not display in PAC. Do you want to continue saving?")
@@ -4312,7 +4312,7 @@ class PolarisHostLmsClientTests {
 				.workflowRequestGuid(workflowRequestId)
 				.workflowStatus(InputRequired)
 				.prompt(Prompt.builder()
-					.WorkflowPromptID(ConfirmBibRecordDelete)
+					.workflowPromptID(ConfirmBibRecordDelete)
 					.title("Delete bibliographic record")
 					.message(
 						"The bibliographic record will be marked for deletion. Do you want to continue?")
@@ -4326,7 +4326,7 @@ class PolarisHostLmsClientTests {
 				.workflowRequestGuid(workflowRequestId)
 				.workflowStatus(InputRequired)
 				.prompt(Prompt.builder()
-					.WorkflowPromptID(ConfirmItemRecordDelete)
+					.workflowPromptID(ConfirmItemRecordDelete)
 					.title("Delete item record")
 					.message(
 						"The item record will be marked for deletion.  Do you want to continue?")
@@ -4339,7 +4339,7 @@ class PolarisHostLmsClientTests {
 				.workflowRequestGuid(workflowRequestId)
 				.workflowStatus(InputRequired)
 				.prompt(Prompt.builder()
-					.WorkflowPromptID(LastCopyOrRecordOptions)
+					.workflowPromptID(LastCopyOrRecordOptions)
 					.title("Last copy options")
 					.message("The following record options are available:")
 					.build())
@@ -4549,8 +4549,8 @@ class PolarisHostLmsClientTests {
 
 			// Assert
 			final var papiBib = papi.initIngestRecordBuilder(PolarisLmsClient.BibsPagedRow.builder()
-				.BibliographicRecordID(6)
-				.IsDisplayInPAC(true)
+				.bibliographicRecordID(6)
+				.isDisplayInPAC(true)
 				.build()).build();
 
 			// Both stored rows of bib 6, the PAPI one and the OAI one

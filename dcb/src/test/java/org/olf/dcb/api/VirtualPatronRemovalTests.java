@@ -521,9 +521,9 @@ class VirtualPatronRemovalTests {
 
 		private static PAPIClient.PatronSearchRow searchRow(Integer polarisPatronId, String barcode) {
 			return PAPIClient.PatronSearchRow.builder()
-				.PatronID(polarisPatronId)
-				.Barcode(barcode)
-				.OrganizationID(18)
+				.patronID(polarisPatronId)
+				.barcode(barcode)
+				.organizationID(18)
 				.build();
 		}
 

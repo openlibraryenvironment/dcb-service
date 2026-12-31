@@ -2344,11 +2344,11 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 		@JsonProperty("PAPIErrorCode")
 		private Integer PAPIErrorCode;
 		@JsonProperty("ErrorMessage")
-		private String ErrorMessage;
+		private String errorMessage;
 		@JsonProperty("LastID")
-		private Integer LastID;
+		private Integer lastID;
 		@JsonProperty("GetBibsByIDRows")
-		private List<BibsPagedRow> GetBibsPagedRows;
+		private List<BibsPagedRow> getBibsPagedRows;
 	}
 
 	@Builder
@@ -2357,19 +2357,19 @@ public class PolarisLmsClient implements MarcIngestSource<PolarisLmsClient.BibsP
 	@Serdeable
 	public static class BibsPagedRow {
 		@JsonProperty("BibliographicRecordID")
-		private Integer BibliographicRecordID;
+		private Integer bibliographicRecordID;
 		@JsonProperty("IsDisplayInPAC")
-		private Boolean IsDisplayInPAC;
+		private Boolean isDisplayInPAC;
 		@JsonProperty("CreationDate")
-		private String CreationDate;
+		private String creationDate;
 		@JsonProperty("FirstAvailableDate")
-		private String FirstAvailableDate;
+		private String firstAvailableDate;
 		@JsonProperty("ModificationDate")
 		@JsonInclude(JsonInclude.Include.NON_NULL)
-		private String ModificationDate;
+		private String modificationDate;
 		@JsonProperty("BibliographicRecordXML")
 		@JsonInclude(JsonInclude.Include.NON_NULL)
-		private String BibliographicRecordXML;
+		private String bibliographicRecordXML;
 		// Not a PAPI field: set only on the rows DCB writes for bibs Polaris reports deleted
 		@JsonProperty("DCBDeleted")
 		@JsonInclude(JsonInclude.Include.NON_NULL)
