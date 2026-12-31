@@ -103,6 +103,9 @@ real wire payloads and saved checkpoint fixtures when adapting DTOs.
 Connect test clients directly to the embedded DCB server. Use the MockServer
 proxy for DCB's outbound calls to external systems.
 
+Wait for background workflows to finish before tearing down their test
+context. A persisted final status can precede the workflow's last write.
+
 ## Dependency Upgrades
 
 Fix application compatibility when upgrading a dependency. Keep established
