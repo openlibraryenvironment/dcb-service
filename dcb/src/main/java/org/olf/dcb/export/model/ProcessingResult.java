@@ -19,7 +19,9 @@ public class ProcessingResult {
 	public List<String> failures = new ArrayList<String>();
 	public List<String> messages = new ArrayList<String>();
 	
-	// Concurrent import operations can finish on different database connections.
+	// Import callbacks can finish on different threads. Concurrent ArrayList appends
+	// can throw or lose entries, so these methods serialize writes on the result.
+	// A failure and its message are recorded under that same lock.
 	public synchronized void failed(String code, String name, String failureMessage) {
 		failures.add(code + " / " + name + "- " + failureMessage);
 		message(failureMessage);

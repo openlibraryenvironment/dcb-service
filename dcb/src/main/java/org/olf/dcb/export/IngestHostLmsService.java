@@ -63,6 +63,7 @@ public class IngestHostLmsService {
 					log.error(errorMessage, e);
 					ingestResult.messages.add(errorMessage);
 				})
+				// One import runs multiple host writes concurrently; their outcomes share lmsHosts.
 				.flatMap(host -> processDataHostLms(host, ingestResult.lmsHosts))
 				.blockLast();
 		}
