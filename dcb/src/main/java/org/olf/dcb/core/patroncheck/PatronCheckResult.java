@@ -2,11 +2,14 @@ package org.olf.dcb.core.patroncheck;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import io.micronaut.serde.annotation.Serdeable;
 
 /** The whole answer to a patron check: nothing from the patron's record is in it. */
 @Serdeable
-public record PatronCheckResult(Outcome outcome, List<PatronCheckReason> reasons) {
+public record PatronCheckResult(Outcome outcome,
+	@JsonInclude(JsonInclude.Include.ALWAYS) List<PatronCheckReason> reasons) {
 
 	public enum Outcome {
 		ELIGIBLE,
