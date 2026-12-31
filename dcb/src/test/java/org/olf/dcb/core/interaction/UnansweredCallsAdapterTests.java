@@ -110,7 +110,17 @@ class UnansweredCallsAdapterTests {
 		// Assert
 		assertThat(item.getLocalId(), is("1047262"));
 		assertThat("attempts sent", mockServerClient.retrieveRecordedRequests(unanswered).length, is(2));
-		assertThat(unansweredCalls.inLastHour(code), is(0));
+		assertThat(countedAs(code, UnansweredCalls.Kind.ITEM), is(0.0));
+
+		// The final sign-in supplied the token. Any preceding sign-in timeout counts
+		// independently of the item read that was eventually answered.
+		final var signInAttempts = mockServerClient.retrieveRecordedRequests(request()
+			.withHeader("host", host)
+			.withMethod("POST")
+			.withPath("/iii/sierra-api/v6/token")).length;
+		final var unansweredSignIns = signInAttempts - 1;
+		assertThat(countedAs(code, UnansweredCalls.Kind.SIGN_IN), is((double) unansweredSignIns));
+		assertThat(unansweredCalls.inLastHour(code), is(unansweredSignIns));
 	}
 
 	@Test
