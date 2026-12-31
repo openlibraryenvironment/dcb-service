@@ -100,6 +100,9 @@ Cover a DCB behaviour that can regress. Reuse an existing integration fixture wh
 Extend or consolidate existing tests before adding cases or classes. Preserve
 real wire payloads and saved checkpoint fixtures when adapting DTOs.
 
+Connect test clients directly to the embedded DCB server. Use the MockServer
+proxy for DCB's outbound calls to external systems.
+
 ## Dependency Upgrades
 
 Fix application compatibility when upgrading a dependency. Keep established

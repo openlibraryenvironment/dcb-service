@@ -2,8 +2,13 @@ package services.k_int.test.mockserver;
 
 import static io.micronaut.http.client.DefaultHttpClientConfiguration.PREFIX;
 
+import java.io.IOException;
 import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -24,8 +29,16 @@ import org.mockserver.socket.tls.KeyStoreFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.micronaut.context.BeanProvider;
+import io.micronaut.context.event.BeanCreatedEvent;
+import io.micronaut.context.event.BeanCreatedEventListener;
+import io.micronaut.http.client.DefaultHttpClientConfiguration;
+import io.micronaut.runtime.server.EmbeddedServer;
+import jakarta.inject.Singleton;
+
 /**
- * Routes a test class's Micronaut HTTP clients through MockServer, as a SOCKS proxy, while the class runs.
+ * Routes outbound HTTP calls through MockServer while the test class runs.
+ * Requests to the embedded DCB server connect directly.
  * <p>
  * Each top level class starts a MockServer of its own, and stops it when it ends. The proxy settings are
  * made before the application context is built and restored after the class, so a class without
@@ -47,6 +60,51 @@ public class MockServerMicronautJunit5Extension implements BeforeAllCallback, Af
 
 	private static final Map<String, String> STASHED = new HashMap<>();
 	private static SSLSocketFactory stashedSocketFactory;
+
+	@Singleton
+	static class EmbeddedServerProxyBypass implements BeanCreatedEventListener<DefaultHttpClientConfiguration> {
+		private final BeanProvider<EmbeddedServer> embeddedServer;
+
+		EmbeddedServerProxyBypass(BeanProvider<EmbeddedServer> embeddedServer) {
+			this.embeddedServer = embeddedServer;
+		}
+
+		@Override
+		public DefaultHttpClientConfiguration onCreated(BeanCreatedEvent<DefaultHttpClientConfiguration> event) {
+			final var configuration = event.getBean();
+			final var proxyAddress = configuration.getProxyAddress();
+			if (configuration.getProxyType() != Proxy.Type.SOCKS || proxyAddress.isEmpty()) {
+				return configuration;
+			}
+
+			final var proxy = new Proxy(Proxy.Type.SOCKS, proxyAddress.orElseThrow());
+			final var fallback = configuration.getProxySelector();
+
+			configuration.setProxySelector(new ProxySelector() {
+				@Override
+				public List<Proxy> select(URI target) {
+					// MockServer assumes TLS for SOCKS destination ports ending in 443.
+					// The embedded DCB server uses a random plain HTTP port.
+					final var isEmbeddedServer = embeddedServer.find(null)
+						.filter(EmbeddedServer::isRunning)
+						.map(EmbeddedServer::getURI)
+						.filter(server -> server.getPort() == target.getPort()
+							&& server.getHost().equalsIgnoreCase(target.getHost()))
+						.isPresent();
+
+					return isEmbeddedServer ? List.of(Proxy.NO_PROXY)
+						: fallback.map(selector -> selector.select(target)).orElseGet(() -> List.of(proxy));
+				}
+
+				@Override
+				public void connectFailed(URI target, SocketAddress address, IOException failure) {
+					fallback.ifPresent(selector -> selector.connectFailed(target, address, failure));
+				}
+			});
+
+			return configuration;
+		}
+	}
 
 	@Override
 	public void beforeAll(ExtensionContext context) {

@@ -19,6 +19,8 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
+import static org.mockserver.model.HttpRequest.request;
+import static org.mockserver.model.HttpResponse.response;
 import static org.olf.dcb.core.model.EventType.FAILED_CHECK;
 import static org.olf.dcb.core.model.PatronRequest.Status.CONFIRMED;
 import static org.olf.dcb.core.model.PatronRequest.Status.ERROR;
@@ -50,6 +52,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.mockserver.client.MockServerClient;
+import org.mockserver.matchers.Times;
 import org.olf.dcb.core.interaction.sierra.SierraApiFixtureProvider;
 import org.olf.dcb.core.interaction.sierra.SierraItem;
 import org.olf.dcb.core.interaction.sierra.SierraItemsAPIFixture;
@@ -655,16 +658,23 @@ class StandardWorkflowPatronRequestApiTests {
 	}
 
 	@Test
-	void cannotPlaceRequestWhenNoInformationIsProvided() {
+	void cannotPlaceRequestWhenNoInformationIsProvided(MockServerClient mockServerClient) {
 		log.info("\n\ncannotPlaceRequestWhenNoInformationIsProvided\n\n");
 
-		// When placing a request with an empty body
-		final var exception = assertThrows(HttpClientResponseException.class,
-			() -> patronRequestApiClient.placePatronRequest(null));
+		// The app request must reach DCB even if the outbound proxy would return a 404 for it.
+		final var proxyExpectation = mockServerClient.when(request()
+			.withMethod("POST").withPath("/patrons/requests/place"), Times.once())
+			.respond(response().withStatusCode(NOT_FOUND.getCode()))[0];
 
-		// Then a bad request response should be returned
-		final var response = exception.getResponse();
-		assertThat("Should return a bad request status", response.getStatus(), is(BAD_REQUEST));
+		try {
+			final var exception = assertThrows(HttpClientResponseException.class,
+				() -> patronRequestApiClient.placePatronRequest(null));
+
+			final var response = exception.getResponse();
+			assertThat("Should return a bad request status", response.getStatus(), is(BAD_REQUEST));
+		} finally {
+			mockServerClient.clear(proxyExpectation.getId());
+		}
 	}
 
 	@Test
