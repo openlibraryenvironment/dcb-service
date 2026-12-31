@@ -106,6 +106,11 @@ proxy for DCB's outbound calls to external systems.
 Wait for background workflows to finish before tearing down their test
 context. A persisted final status can precede the workflow's last write.
 
+For an intermittent integration failure, preserve the failed run's evidence and
+reproduce the failing phase under a controlled condition. Use reruns to measure
+reproducibility. In adapter accounting tests, inject timeouts after the fixture
+receives the expected request. Cover elapsed transport deadlines in dedicated tests.
+
 ## Dependency Upgrades
 
 Fix application compatibility when upgrading a dependency. Keep established

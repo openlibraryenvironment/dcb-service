@@ -5,11 +5,12 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
-import static org.mockserver.model.Delay.milliseconds;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
 
+import java.util.Arrays;
 import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,9 @@ import org.junit.jupiter.api.TestInstance;
 import org.mockserver.client.MockServerClient;
 import org.mockserver.matchers.Times;
 import org.mockserver.model.HttpRequest;
+import org.reactivestreams.Publisher;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.olf.dcb.core.interaction.koha.MockKohaFixture;
 import org.olf.dcb.core.interaction.polaris.MockPolarisFixture;
 import org.olf.dcb.core.interaction.sierra.SierraApiFixtureProvider;
@@ -25,17 +29,31 @@ import org.olf.dcb.test.TestResourceLoaderProvider;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micronaut.context.annotation.Property;
+import io.micronaut.context.annotation.Requires;
+import io.micronaut.http.HttpResponse;
+import io.micronaut.http.MutableHttpRequest;
+import io.micronaut.http.annotation.Filter;
+import io.micronaut.http.client.exceptions.ReadTimeoutException;
+import io.micronaut.http.client.netty.NettyClientCustomizer;
+import io.micronaut.http.filter.ClientFilterChain;
+import io.micronaut.http.filter.HttpClientFilter;
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
 import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import reactor.core.publisher.Mono;
 import services.k_int.interaction.sierra.SierraTestUtils;
 import services.k_int.test.mockserver.MockServerMicronautTest;
 
 /** Every call an adapter sends that gets no answer counts once towards its library system's alarm. */
-@Property(name = "micronaut.http.client.read-timeout", value = "1s")
+@Property(name = "spec.name", value = "UnansweredCallsAdapterTests")
 @MockServerMicronautTest
 @TestInstance(PER_CLASS)
 class UnansweredCallsAdapterTests {
-	private static final int WELL_PAST_THE_READ_TIMEOUT = 3000;
+	private static final String SIMULATE_READ_TIMEOUT = "X-Dcb-Test-Read-Timeout";
+	private static final String KOHA_SIGN_IN_HOST = "unanswered-koha-sign-in-tests";
 	private static final String FOLIO_API_KEY = "eyJzIjoic2FsdCIsInQiOiJ0ZW5hbnQiLCJ1IjoidXNlciJ9";
 
 	@Inject
@@ -49,12 +67,17 @@ class UnansweredCallsAdapterTests {
 	private MeterRegistry meterRegistry;
 	@Inject
 	private SierraApiFixtureProvider sierraApiFixtureProvider;
+	@Inject
+	private NettyClientCustomizer.Registry clientCustomizers;
+	@Inject
+	private KohaRequestTrace kohaRequestTrace;
 
 	private MockServerClient mockServerClient;
 
 	@BeforeAll
 	void beforeAll(MockServerClient mockServerClient) {
 		this.mockServerClient = mockServerClient;
+		clientCustomizers.register(kohaRequestTrace);
 
 		hostLmsFixture.deleteAll();
 	}
@@ -67,7 +90,7 @@ class UnansweredCallsAdapterTests {
 
 		defineSierra(code, host);
 
-		final var unanswered = answerTooLate(host, "/iii/sierra-api/v6/items/.*");
+		final var unanswered = timeOutAfterReceipt(host, "/iii/sierra-api/v6/items/.*");
 
 		// Act
 		attempt(hostLmsFixture.createClient(code).getItem(HostLmsItem.builder()
@@ -95,9 +118,7 @@ class UnansweredCallsAdapterTests {
 			.withPath("/iii/sierra-api/v6/items/1047262");
 
 		mockServerClient.when(unanswered, Times.once())
-			.respond(response()
-				.withStatusCode(200)
-				.withDelay(milliseconds(WELL_PAST_THE_READ_TIMEOUT)));
+			.respond(timeoutMarker());
 
 		sierraApiFixtureProvider.items(mockServerClient, host)
 			.mockGetItemOnLoanWithNoItemHolds("1047262", "2210345");
@@ -112,15 +133,13 @@ class UnansweredCallsAdapterTests {
 		assertThat("attempts sent", mockServerClient.retrieveRecordedRequests(unanswered).length, is(2));
 		assertThat(countedAs(code, UnansweredCalls.Kind.ITEM), is(0.0));
 
-		// The final sign-in supplied the token. Any preceding sign-in timeout counts
-		// independently of the item read that was eventually answered.
 		final var signInAttempts = mockServerClient.retrieveRecordedRequests(request()
 			.withHeader("host", host)
 			.withMethod("POST")
 			.withPath("/iii/sierra-api/v6/token")).length;
-		final var unansweredSignIns = signInAttempts - 1;
-		assertThat(countedAs(code, UnansweredCalls.Kind.SIGN_IN), is((double) unansweredSignIns));
-		assertThat(unansweredCalls.inLastHour(code), is(unansweredSignIns));
+		assertThat("token requests received", signInAttempts, is(1));
+		assertThat(countedAs(code, UnansweredCalls.Kind.SIGN_IN), is(0.0));
+		assertThat(unansweredCalls.inLastHour(code), is(0));
 	}
 
 	@Test
@@ -131,7 +150,7 @@ class UnansweredCallsAdapterTests {
 
 		defineSierra(code, host);
 
-		final var unanswered = answerTooLate(host, "/iii/sierra-api/v6/patrons/holds/.*");
+		final var unanswered = timeOutAfterReceipt(host, "/iii/sierra-api/v6/patrons/holds/.*");
 
 		// Act
 		attempt(hostLmsFixture.createClient(code).getRequest(HostLmsRequest.builder()
@@ -157,7 +176,7 @@ class UnansweredCallsAdapterTests {
 
 		hostLmsFixture.createFolioHostLms(code, "https://" + host, FOLIO_API_KEY, "", "");
 
-		final var unanswered = answerTooLate(host, "/dcbService/transactions/.*/status");
+		final var unanswered = timeOutAfterReceipt(host, "/dcbService/transactions/.*/status");
 
 		// Act
 		attempt(hostLmsFixture.createClient(code).getItem(HostLmsItem.builder()
@@ -180,7 +199,7 @@ class UnansweredCallsAdapterTests {
 		// Answers the token request, so only the hold read goes unanswered
 		new MockKohaFixture(mockServerClient, host);
 
-		final var unanswered = answerTooLate(host, "/api/v1/holds.*");
+		final var unanswered = timeOutAfterReceipt(host, "/api/v1/holds.*");
 
 		// Act
 		attempt(hostLmsFixture.createClient(code).getRequest(HostLmsRequest.builder()
@@ -195,21 +214,23 @@ class UnansweredCallsAdapterTests {
 	void shouldCountAKohaSignInThatGetsNoAnswer() {
 		// Arrange
 		final var code = "unanswered-koha-sign-in";
-		final var host = "unanswered-koha-sign-in-tests";
+		hostLmsFixture.createKohaHostLms(code, "https://" + KOHA_SIGN_IN_HOST);
 
-		hostLmsFixture.createKohaHostLms(code, "https://" + host);
+		// No token is answered, so the hold read behind the sign-in is never sent.
+		final var unanswered = timeOutAfterReceipt(KOHA_SIGN_IN_HOST, "/api/v1/oauth/token");
 
-		// No token is answered, so the hold read behind the sign-in is never sent
-		final var unanswered = answerTooLate(host, "/api/v1/oauth/token");
+		try {
+			attempt(hostLmsFixture.createClient(code).getRequest(HostLmsRequest.builder()
+				.localId("77")
+				.build()));
 
-		// Act
-		attempt(hostLmsFixture.createClient(code).getRequest(HostLmsRequest.builder()
-			.localId("77")
-			.build()));
-
-		// Assert
-		assertEveryCallCounted(code, unanswered);
-		assertThat(countedAs(code, UnansweredCalls.Kind.SIGN_IN), is(1.0));
+			assertEveryCallCounted(code, unanswered);
+			assertThat(countedAs(code, UnansweredCalls.Kind.SIGN_IN), is(1.0));
+			assertThat("hold requests behind the failed sign-in", mockServerClient.retrieveRecordedRequests(request()
+				.withHeader("host", KOHA_SIGN_IN_HOST).withPath("/api/v1/holds")).length, is(0));
+		} finally {
+			kohaRequestTrace.logReceipts(mockServerClient);
+		}
 	}
 
 	@Test
@@ -223,7 +244,7 @@ class UnansweredCallsAdapterTests {
 		// Answers the token request, so only the password check goes unanswered
 		new MockKohaFixture(mockServerClient, host);
 
-		final var unanswered = answerTooLate(host, "/api/v1/auth/password/validation");
+		final var unanswered = timeOutAfterReceipt(host, "/api/v1/auth/password/validation");
 
 		// Act
 		attempt(hostLmsFixture.createClient(code).patronAuth("BASIC/BARCODE+PASSWORD", "21000999", "not-a-real-pin"));
@@ -241,7 +262,7 @@ class UnansweredCallsAdapterTests {
 
 		hostLmsFixture.createAlmaHostLms(code, "https://" + host);
 
-		final var unanswered = answerTooLate(host, "/almaws/v1/bibs/.*");
+		final var unanswered = timeOutAfterReceipt(host, "/almaws/v1/bibs/.*");
 
 		// Act
 		attempt(hostLmsFixture.createClient(code).getItem(HostLmsItem.builder()
@@ -263,7 +284,7 @@ class UnansweredCallsAdapterTests {
 
 		hostLmsFixture.createAlmaHostLms(code, "https://" + host);
 
-		final var unanswered = answerTooLate(host, "/almaws/v1/users/.*");
+		final var unanswered = timeOutAfterReceipt(host, "/almaws/v1/users/.*");
 
 		// Act
 		attempt(hostLmsFixture.createClient(code).patronAuth("BASIC/BARCODE+PASSWORD", "21000999", "not-a-real-pin"));
@@ -283,17 +304,18 @@ class UnansweredCallsAdapterTests {
 
 		hostLmsFixture.createPolarisHostLms(code, "staff-user", "staff-password",
 			"https://" + host, "TEST", "access-id", "access-key", null, 73,
-			Map.of("token-cache-ttl-seconds", "0", "response-timeout-seconds", 1));
+			Map.of("token-cache-ttl-seconds", "0"));
 
 		mockPolarisFixture.mockAppServicesStaffAuthentication();
 		mockPolarisFixture.mockGetHoldRequestDefaults(5);
 		mockPolarisFixture.mockPapiApiKeyAccepted();
-		mockPolarisFixture.mockPapiApiVersionAnsweringAfter("7.6.1234", WELL_PAST_THE_READ_TIMEOUT);
+		final var unanswered = timeOutAfterReceipt(host, ".*/PAPIService/REST/public/.*/api");
 
 		// Act
 		attempt(hostLmsFixture.createClient(code).ping());
 
-		// Assert: one call went unanswered, and the problem built for it is counted only once
+		// The problem built for the unanswered call must be counted only once.
+		assertEveryCallCounted(code, unanswered);
 		assertThat(unansweredCalls.inLastHour(code), is(1));
 	}
 
@@ -307,20 +329,18 @@ class UnansweredCallsAdapterTests {
 
 		hostLmsFixture.createPolarisHostLms(code, "staff-user", "staff-password",
 			"https://" + host, "TEST", "access-id", "access-key", null, 73,
-			Map.of("token-cache-ttl-seconds", "0", "response-timeout-seconds", 1));
+			Map.of("token-cache-ttl-seconds", "0"));
 
-		mockPolarisFixture.mockAppServicesStaffAuthenticationAlwaysAnsweringAfter(WELL_PAST_THE_READ_TIMEOUT);
+		final var unanswered = timeOutAfterReceipt(host, ".*/authentication/staffuser");
 		mockPolarisFixture.mockGetHoldRequestDefaults(5);
 
 		// Act: ping signs in afresh, then reads the hold defaults behind the sign-in
 		attempt(hostLmsFixture.createClient(code).ping());
 
 		// Assert: each sign-in sent counts once, and the call that never went out behind it not at all
-		final var signIns = mockServerClient.retrieveRecordedRequests(request()
-			.withHeader("host", host)
-			.withPath(".*/authentication/staffuser")).length;
+		final var signIns = mockServerClient.retrieveRecordedRequests(unanswered).length;
 
-		assertThat("sign-ins sent", signIns, is(greaterThan(0)));
+		assertThat("sign-ins received by MockServer", signIns, is(greaterThan(0)));
 		assertThat(unansweredCalls.inLastHour(code), is(signIns));
 		assertThat(countedAs(code, UnansweredCalls.Kind.SIGN_IN), is((double) signIns));
 		assertThat(countedAs(code, UnansweredCalls.Kind.OTHER), is(0.0));
@@ -334,28 +354,116 @@ class UnansweredCallsAdapterTests {
 		return counter == null ? 0.0 : counter.count();
 	}
 
-	private HttpRequest answerTooLate(String host, String pathPattern) {
+	private HttpRequest timeOutAfterReceipt(String host, String pathPattern) {
 		final var unanswered = request()
 			.withHeader("host", host)
 			.withPath(pathPattern);
 
-		mockServerClient.when(unanswered)
-			.respond(response()
-				.withStatusCode(200)
-				.withDelay(milliseconds(WELL_PAST_THE_READ_TIMEOUT)));
-
+		mockServerClient.when(unanswered).respond(timeoutMarker());
 		return unanswered;
 	}
 
 	private void assertEveryCallCounted(String hostLmsCode, HttpRequest unanswered) {
 		final var sent = mockServerClient.retrieveRecordedRequests(unanswered).length;
 
-		assertThat("calls sent", sent, is(greaterThan(0)));
+		assertThat("calls received by MockServer for " + hostLmsCode, sent, is(greaterThan(0)));
 		assertThat(unansweredCalls.inLastHour(hostLmsCode), is(sent));
 	}
 
-	// Whether the adapter raises the timeout or recovers from it, the call went unanswered
+	private static org.mockserver.model.HttpResponse timeoutMarker() {
+		return response().withStatusCode(200).withHeader(SIMULATE_READ_TIMEOUT, "true");
+	}
+
+	// Some adapters recover from a timeout. Let unrelated errors fail the test.
 	private static void attempt(Mono<?> call) {
-		call.onErrorResume(error -> Mono.empty()).block();
+		call.onErrorResume(UnexpectedHttpResponseProblem::hasUnknownOutcome, error -> Mono.empty()).block();
+	}
+
+	@Filter("/**")
+	@Requires(property = "spec.name", value = "UnansweredCallsAdapterTests")
+	static class ReadTimeoutAfterReceipt implements HttpClientFilter {
+		private final KohaRequestTrace kohaRequestTrace;
+
+		ReadTimeoutAfterReceipt(KohaRequestTrace kohaRequestTrace) {
+			this.kohaRequestTrace = kohaRequestTrace;
+		}
+
+		@Override
+		public Publisher<? extends HttpResponse<?>> doFilter(MutableHttpRequest<?> request, ClientFilterChain chain) {
+			kohaRequestTrace.prepare(request);
+			// MockServer's marker proves the request reached its fixture. Inject the
+			// transport error at that point, independent of the runner's timing.
+			return Mono.from(chain.proceed(request))
+				.flatMap(answer -> answer.getHeaders().contains(SIMULATE_READ_TIMEOUT)
+					? Mono.error(ReadTimeoutException.TIMEOUT_EXCEPTION)
+					: Mono.just(answer));
+		}
+	}
+
+	@Singleton
+	@Requires(property = "spec.name", value = "UnansweredCallsAdapterTests")
+	static class KohaRequestTrace implements NettyClientCustomizer {
+		private static final Logger log = LoggerFactory.getLogger(KohaRequestTrace.class);
+		private static final String TRACE_HEADER = "X-Dcb-Test-Request-Id";
+
+		private final ConcurrentLinkedQueue<String> requestIds = new ConcurrentLinkedQueue<>();
+
+		void prepare(MutableHttpRequest<?> request) {
+			if (KOHA_SIGN_IN_HOST.equalsIgnoreCase(request.getUri().getHost())) {
+				final var id = randomUUID().toString();
+				request.getHeaders().set(TRACE_HEADER, id);
+				requestIds.add(id);
+				log.info("Koha request {} prepared {} {}", id, request.getMethod(), request.getPath());
+			}
+		}
+
+		@Override
+		public NettyClientCustomizer specializeForChannel(Channel channel, ChannelRole role) {
+			return new NettyClientCustomizer() {
+				@Override
+				public void onStreamPipelineBuilt() {
+					channel.pipeline().addLast(new ClientWriteTrace());
+				}
+			};
+		}
+
+		private static final class ClientWriteTrace extends ChannelOutboundHandlerAdapter {
+			@Override
+			public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) {
+				final var id = message instanceof io.netty.handler.codec.http.HttpRequest request
+					? request.headers().get(TRACE_HEADER) : null;
+				if (id == null) {
+					context.write(message, promise);
+					return;
+				}
+
+				log.info("Koha request {} client write started", id);
+				final var observed = promise.unvoid();
+				observed.addListener(result -> {
+					final var cause = result.cause();
+					log.info("Koha request {} client write finished success={} errorType={}",
+						id, result.isSuccess(), cause == null ? "-" : cause.getClass().getSimpleName());
+				});
+				context.write(message, observed);
+			}
+		}
+
+		void logReceipts(MockServerClient mockServerClient) {
+			if (requestIds.isEmpty()) {
+				log.info("Koha sign-in test prepared no request for {}", KOHA_SIGN_IN_HOST);
+			}
+			for (var id = requestIds.poll(); id != null; id = requestIds.poll()) {
+				try {
+					// The ID lookup also finds a request whose method or path missed the expectation.
+					final var receipts = mockServerClient.retrieveRecordedRequests(request().withHeader(TRACE_HEADER, id));
+					log.info("Koha request {} MockServer receipts={}", id, Arrays.stream(receipts)
+						.map(receipt -> receipt.getMethod().getValue() + " " + receipt.getPath().getValue())
+						.toList());
+				} catch (RuntimeException failure) {
+					log.warn("Koha request {} MockServer receipt lookup failed errorType={}",
+						id, failure.getClass().getSimpleName());
+				}
+			}
+		}
 	}
 }
