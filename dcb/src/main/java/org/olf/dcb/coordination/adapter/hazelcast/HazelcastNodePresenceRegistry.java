@@ -15,6 +15,7 @@ import org.olf.dcb.coordination.NodePresenceRegistry;
 import com.hazelcast.core.HazelcastInstance;
 import com.hazelcast.map.IMap;
 
+import io.micronaut.context.annotation.Requires;
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +23,8 @@ import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
 @Singleton
+@Named("hazelcast")
+@Requires(property = "dcb.federation.presence-provider", value = "hazelcast", defaultValue = "hazelcast")
 @Slf4j
 class HazelcastNodePresenceRegistry implements NodePresenceRegistry {
 

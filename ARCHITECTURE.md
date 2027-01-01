@@ -59,7 +59,8 @@ extension points, or constraints need more detail than this overview.
 - Host LMS implementations must not depend on workflow transitions.
 - Persistence remains behind repositories in `storage`.
 - Jobs and node-roster consumers depend on coordination ports. Hazelcast
-  dependencies belong in `coordination.adapter.hazelcast`.
+  dependencies belong in `coordination.adapter.hazelcast`. The PostgreSQL
+  adapters use dedicated stores in `storage.postgres`.
 - New cross-module dependencies need an explicit architecture note or backlog
   item.
 - `core.HostLmsDeletionGuard` reads `DcbProfileMembershipRepository` in

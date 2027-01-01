@@ -15,7 +15,7 @@ import reactor.core.publisher.Mono;
 
 @Singleton
 public class PostgresDeletionJobStore implements DeletionJobStore {
-	// Advisory lock keys are (BATCH_SLOT_NAMESPACE, slot); nothing else in DCB takes advisory locks
+	// Deletion batch slot keys are (BATCH_SLOT_NAMESPACE, slot), separate from whole-job locks
 	static final int BATCH_SLOT_NAMESPACE = 0x44454C42;
 
 	private static final String LOCK_NOT_AVAILABLE = "55P03";

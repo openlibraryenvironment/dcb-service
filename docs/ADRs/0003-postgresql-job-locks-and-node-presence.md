@@ -15,11 +15,12 @@ supplies the node roster in `/info`. PostgreSQL already stores job checkpoints.
 run-if-acquired operation. Preserve the existing job keys and skip semantics.
 Keep the Hazelcast adapter during migration. The PostgreSQL adapter uses
 `pg_try_advisory_lock` with reserved, stable keys in the database shared by the
-replicas. Hold one physical session per active lock for the run. Unlock on that
-session on completion, error or cancellation. Discard the session if release
-cannot be confirmed. Keep work in its existing short transactions and budget
-lock sessions within the service's connection capacity. An unavailable lock
-backend fails the run. Detect lost ownership and stop further work.
+replicas. Share one physical session per replica outside the application
+pool. Serialize commands and admit each job key once locally because
+PostgreSQL advisory locks are reentrant within a session. Release each job's
+lock on completion, error or cancellation. If ownership is lost or release
+cannot be confirmed, discard the session and stop every job it protected.
+Work keeps its existing transactions.
 [PostgreSQL advisory locks](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)
 
 **Node presence.** Use a separate registry port backed by `dcb_node_presence`.
@@ -42,6 +43,13 @@ Filter expired rows in SQL and prune them in bounded batches.
 `nodeStart` and `scheduledTasks` as strings. `lastHeartbeat` remains absent
 until the first heartbeat and is then an epoch-millisecond string.
 [Current projection](../../dcb/src/main/java/org/olf/dcb/info/DcbInfoSource.java#L84)
+
+## Provider settings
+
+Both providers default to Hazelcast. Set `dcb.federation.lock-provider=postgres`
+and `dcb.federation.presence-provider=postgres` independently. The presence
+table is created by `V9_4_004`. PostgreSQL presence shows the replicas using
+that registry. The adapter release precedes the dual-publishing bridge.
 
 ## Rollout and rollback
 
