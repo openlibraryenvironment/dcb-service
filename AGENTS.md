@@ -119,6 +119,9 @@ release to defer that work.
 
 ## Definition Of Done
 
+- Confirm the checkout and its upstream before editing. Base independent work on current `origin/main`.
+- Carry implementation through validation, the merge request where used, and landing on remote `main` unless the user requests an earlier handoff. Verify the result on the remote before reporting completion. If someone else must clear a gate, report the exact gate and link to the merge request.
+- For release requests, verify the published tag or image and any requested deployment. Report merge, publication, and deployment as distinct outcomes.
 - Relevant tests or a clear reason they were not run.
 - Documentation updated when architecture, module boundaries, extension points,
   persistence ownership, or external integration boundaries change.
