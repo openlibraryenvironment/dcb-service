@@ -13,9 +13,7 @@ import java.util.UUID;
 import org.olf.dcb.core.model.BibRecord;
 import org.olf.dcb.core.clustering.model.ClusterRecord;
 import org.olf.dcb.ingest.model.Author;
-import org.olf.dcb.storage.BibIdentifierRepository;
 import org.olf.dcb.storage.BibRepository;
-import org.olf.dcb.storage.MatchPointRepository;
 
 import static java.time.Instant.now;
 import static org.olf.dcb.utils.DCBStringUtilities.generateBlockingString;
@@ -25,16 +23,11 @@ public class BibRecordFixture {
 	private final DataAccess dataAccess = new DataAccess();
 
 	private final BibRepository bibRepository;
-	private final BibIdentifierRepository bibIdentifierRepository;
-	private final MatchPointRepository matchPointRepository;
+	private final TransactionSql sql;
 
-	public BibRecordFixture(BibRepository bibRepository,
-		BibIdentifierRepository bibIdentifierRepository,
-		MatchPointRepository matchPointRepository) {
-
+	public BibRecordFixture(BibRepository bibRepository, TransactionSql sql) {
 		this.bibRepository = bibRepository;
-		this.bibIdentifierRepository = bibIdentifierRepository;
-		this.matchPointRepository = matchPointRepository;
+		this.sql = sql;
 	}
 
 	public void createBibRecord(UUID bibRecordId, UUID sourceSystemId,
@@ -93,13 +86,9 @@ public class BibRecordFixture {
 	}
 
 	public void deleteAll() {
-
-		dataAccess.deleteAll(matchPointRepository.queryAll(),
-			bibIdentifierRecord -> matchPointRepository.delete(bibIdentifierRecord.getId()));
-		
-		dataAccess.deleteAll(bibIdentifierRepository.queryAll(),
-			bibIdentifierRecord -> bibIdentifierRepository.delete(bibIdentifierRecord.getId()));
-		dataAccess.deleteAll(bibRepository.queryAll(),
-			bibRecord -> bibRepository.delete(bibRecord.getId()));
+		// Remove references to bibs first so the reset keeps foreign-key checks active.
+		dataAccess.deleteAllInBatches(sql, "match_point");
+		dataAccess.deleteAllInBatches(sql, "bib_identifier");
+		dataAccess.deleteAllInBatches(sql, "bib_record");
 	}
 }

@@ -18,12 +18,14 @@ public class ClusterRecordFixture {
 	private final ClusterRecordRepository clusterRecordRepository;
 
 	private final BibRecordFixture bibRecordFixture;
+	private final TransactionSql sql;
 
 	public ClusterRecordFixture(ClusterRecordRepository clusterRecordRepository,
-		BibRecordFixture bibRecordFixture) {
+		BibRecordFixture bibRecordFixture, TransactionSql sql) {
 
 		this.clusterRecordRepository = clusterRecordRepository;
 		this.bibRecordFixture = bibRecordFixture;
+		this.sql = sql;
 	}
 
 	public ClusterRecord createClusterRecord(UUID clusterRecordId, UUID selectedBibId) {
@@ -46,9 +48,8 @@ public class ClusterRecordFixture {
 	}
 
 	public void deleteAll() {
+		// Bibs reference clusters, so drain the bib tables before deleting clusters.
 		bibRecordFixture.deleteAll();
-
-		dataAccess.deleteAll(clusterRecordRepository.queryAll(),
-			clusterRecord -> clusterRecordRepository.delete(clusterRecord.getId()));
+		dataAccess.deleteAllInBatches(sql, "cluster_record");
 	}
 }
