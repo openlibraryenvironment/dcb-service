@@ -6,6 +6,15 @@ assessment, rationale and verification evidence. Use `TBC` for unknown
 effort. Link future source contributions with the `Audit-Item` and
 `Audit-Role` commit trailers.
 
+## DCB-OCI-PUBLICATION-RECEIPT: Record the candidate build published by CI
+
+Effort-Days: TBC
+Effort-Status: unresolved
+
+Record the exact source revision, image repository, tag and manifest digest
+after publishing the JVM candidate. Check that the Harbor manifest points to
+the image built by the same workflow before uploading the receipt.
+
 ## DCB-CLUSTERING-TRANSACTIONS: Preserve clustering transaction boundaries
 
 Effort-Days: 3.25

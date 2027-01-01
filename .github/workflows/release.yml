@@ -64,11 +64,13 @@ jobs:
           docker info
           docker ps
       - name: Build And Push Docker Image - Release
+        id: jvm-publication
         env:
           DOCKER_REPOSITORY_PATH: ${{ secrets.DOCKER_KINT_REPOSITORY_PATH }}
           DOCKER_REGISTRY_URL: ${{ secrets.DOCKER_KINT_REGISTRY_URL }}
           TESTCONTAINERS_RYUK_DISABLED: true
           BRANCH_NAME: ${{ github.ref_name }}
+          CANDIDATE_TAG: ${{ vars.DCB_CANDIDATE_TAG || 'next' }}
         run: |
           echo "git.tag=$GIT_TAG" > dcb/src/main/resources/git.properties
           echo "git.commit.id=$(git rev-parse HEAD)" >> dcb/src/main/resources/git.properties
@@ -76,6 +78,29 @@ jobs:
           export DCB_NAME_PART=$([ "$BRANCH_NAME" = "main" ] && echo "dcb" || echo dcb-${BRANCH_NAME} )
           export DOCKER_IMAGE=`echo "${DOCKER_REGISTRY_URL}/${DOCKER_REPOSITORY_PATH}/${DCB_NAME_PART}" | sed -e 's#//#/#' -e 's#^/##'`
           ./gradlew check jacocoTestReport licenseReport dockerPush --no-daemon
+          if [ "$BRANCH_NAME" = main ]; then
+            set -euo pipefail
+            image="$DOCKER_IMAGE:$CANDIDATE_TAG"
+            digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$image")
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            local_config=$(docker image inspect --format '{{.Id}}' "$image")
+            remote_config=$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE@$digest" | jq -er '.config.digest')
+            test "$remote_config" = "$local_config"
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            receipt="$RUNNER_TEMP/oci-publication.env"
+            printf 'OCI_SOURCE_COMMIT=%s\nOCI_IMAGE_REPOSITORY=%s\nOCI_IMAGE_TAG=%s\nOCI_IMAGE_DIGEST=%s\n' \
+              "$GITHUB_SHA" "$DOCKER_IMAGE" "$CANDIDATE_TAG" "$digest" > "$receipt"
+            checksum=$(sha256sum "$receipt" | cut -d ' ' -f 1)
+            echo "receipt-name=oci-publication-v1-$checksum-attempt-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload OCI publication receipt
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.jvm-publication.outputs.receipt-name }}
+          path: ${{ runner.temp }}/oci-publication.env
+          if-no-files-found: error
 
       - name: Build And Push Docker Native Image
         continue-on-error: true # Ensure if this fails it does not fail the build
