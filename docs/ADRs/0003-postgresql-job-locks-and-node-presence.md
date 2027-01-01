@@ -49,28 +49,20 @@ until the first heartbeat and is then an epoch-millisecond string.
 Both providers default to Hazelcast. Set `dcb.federation.lock-provider=postgres`
 and `dcb.federation.presence-provider=postgres` independently. The presence
 table is created by `V9_4_004`. PostgreSQL presence shows the replicas using
-that registry. The adapter release precedes the dual-publishing bridge.
+that registry.
 
 ## Rollout and rollback
 
-1. Obtain schema approval. Deploy a bridge release that publishes presence to
-   both backends under the same Hazelcast member UUID. Keep reads and locks on
-   Hazelcast until all replicas run the bridge.
-2. Switch `/info` reads to PostgreSQL after verifying roster parity, response
-   shape and crash expiry. Switch reads back independently during dual publishing.
-3. Pause protected schedules and manual reindex. Drain active jobs and delayed
-   index cleanup. Switch every replica to PostgreSQL locking before resuming.
-   Reverse the same sequence for lock rollback. The two backends grant locks
-   independently.
-4. After the rollback window, remove Hazelcast and dual publishing. For a later
-   rollback, restore the bridge fleet-wide with PostgreSQL selected before
-   switching either capability back. Verify the Hazelcast roster before
-   switching presence reads.
+1. For each current single-replica deployment, let active jobs and delayed index
+   cleanup finish. Stop DCB, then start it with both providers set to PostgreSQL.
+2. Check that `/info` shows the running node with the existing response shape
+   and verify a scheduled job runs. After verification, remove Hazelcast from
+   the build and retain the previous image for rollback.
+3. To roll back, stop DCB and start the Hazelcast-capable image with both
+   providers set to Hazelcast.
 
 ## Consequences
 
 PostgreSQL availability governs job coordination and the shared roster.
 Advisory locks prevent overlap while held. External LMS and index operations
-still need idempotency where an in-flight call can outlive its lock. Validate
-contention, cancellation, process loss and database failover with two replicas
-before removing Hazelcast.
+still need idempotency where an in-flight call can outlive its lock.
