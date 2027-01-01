@@ -97,8 +97,9 @@ diagnostics before changing the Hazelcast setup.
 
 Cover a DCB behaviour that can regress. Reuse an existing integration fixture when it can exercise that behaviour. A new application or container setup needs a test case that the existing fixture cannot cover.
 
-Extend or consolidate existing tests before adding cases or classes. Preserve
-real wire payloads and saved checkpoint fixtures when adapting DTOs.
+Extend the nearest existing scenario and assert related behavior in the same
+run. Add a separate case or class only when an existing scenario cannot cover
+the regression clearly. Preserve real wire payloads and saved checkpoint fixtures.
 
 Connect test clients directly to the embedded DCB server. Use the MockServer
 proxy for DCB's outbound calls to external systems.

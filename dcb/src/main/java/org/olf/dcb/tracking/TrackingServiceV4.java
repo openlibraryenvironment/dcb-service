@@ -22,6 +22,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 
+import org.olf.dcb.coordination.FederatedLockService;
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.interaction.HostLmsItem;
 import org.olf.dcb.core.interaction.HostLmsRequest;
@@ -49,7 +50,6 @@ import jakarta.transaction.Transactional;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import services.k_int.federation.reactor.ReactorFederatedLockService;
 
 @Slf4j
 @Refreshable
@@ -64,7 +64,7 @@ public class TrackingServiceV4 implements TrackingService {
 	private final HostLmsService hostLmsService;
 	private final TrackingEventSink trackingEventSink;
 	private final PatronRequestWorkflowService patronRequestWorkflowService;
-	private final ReactorFederatedLockService reactorFederatedLockService;
+	private final FederatedLockService lockService;
 	private final RequestWorkflowContextHelper requestWorkflowContextHelper;
 	private final PatronRequestAuditService patronRequestAuditService;
 	private final RequestTrackingPolicy requestTrackingPolicy;
@@ -87,7 +87,7 @@ public class TrackingServiceV4 implements TrackingService {
 		HostLmsService hostLmsService,
 		LifecycleEvidenceTrackingEventSink trackingEventSink,
 		PatronRequestWorkflowService patronRequestWorkflowService,
-		ReactorFederatedLockService reactorFederatedLockService,
+		FederatedLockService lockService,
 		RequestWorkflowContextHelper requestWorkflowContextHelper,
 		PatronRequestAuditService patronRequestAuditService,
 		RequestTrackingPolicy requestTrackingPolicy,
@@ -101,7 +101,7 @@ public class TrackingServiceV4 implements TrackingService {
 		this.hostLmsService = hostLmsService;
 		this.trackingEventSink = trackingEventSink;
 		this.patronRequestWorkflowService = patronRequestWorkflowService;
-		this.reactorFederatedLockService = reactorFederatedLockService;
+		this.lockService = lockService;
 		this.requestWorkflowContextHelper = requestWorkflowContextHelper;
 		this.patronRequestAuditService = patronRequestAuditService;
 		this.requestTrackingPolicy = requestTrackingPolicy;
@@ -119,7 +119,7 @@ public class TrackingServiceV4 implements TrackingService {
 		Flux.from(patronRequestRepository.findScheduledChecks())
 			.doOnNext( tracking_record -> log.debug("Scheduled check for {}",tracking_record))
 			.flatMap(this::doTracking, MAX_TRACKING_CONCURRENCY)
-			.transformDeferred(reactorFederatedLockService.withLockOrEmpty(LOCK_NAME))
+			.transformDeferred(work -> lockService.runIfAcquired(LOCK_NAME, work))
 			.count()
       .doOnSuccess(total -> {
         this.lastTrackingRunDuration = Duration.between(start, Instant.now()); // ⏱ Store duration

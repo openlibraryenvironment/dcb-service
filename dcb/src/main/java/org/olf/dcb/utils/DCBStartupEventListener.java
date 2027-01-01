@@ -10,12 +10,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.HashMap;
 import java.util.Optional;
 
 import io.micronaut.management.endpoint.info.*;
 
 
+import org.olf.dcb.coordination.NodePresenceRegistry;
 import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.audit.AuditedWrites;
 import org.olf.dcb.core.model.DataHostLms;
@@ -44,8 +44,6 @@ import reactor.core.publisher.Hooks;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
 
-import com.hazelcast.core.HazelcastInstance;
-import com.hazelcast.map.IMap;
 import jakarta.annotation.PreDestroy;
 
 import org.olf.dcb.core.AppConfig;
@@ -64,7 +62,7 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 	private final StatusCodeRepository statusCodeRepository;
 	private final GrantRepository grantRepository;
 	private final Collection<ConfigHostLms> configHosts;
-	private final HazelcastInstance hazelcastInstance;
+	private final NodePresenceRegistry nodePresenceRegistry;
 	private final AppConfig appConfig;
 	private final PollingConfig pollingConfig;
 	private final AlarmsService alarmsService;
@@ -79,7 +77,7 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 	public DCBStartupEventListener(Environment environment,
 		HostLmsRepository hostLmsRepository, StatusCodeRepository statusCodeRepository,
 		GrantRepository grantRepository, List<ConfigHostLms> configHosts,
-		HazelcastInstance hazelcastInstance,
+		NodePresenceRegistry nodePresenceRegistry,
 		AppConfig appConfig,
 		PollingConfig pollingConfig,
     AlarmsService alarmsService,
@@ -90,7 +88,7 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 		this.hostLmsRepository = hostLmsRepository;
 		this.grantRepository = grantRepository;
 		this.configHosts = configHosts;
-		this.hazelcastInstance = hazelcastInstance;
+		this.nodePresenceRegistry = nodePresenceRegistry;
 		this.appConfig = appConfig;
 		this.pollingConfig = pollingConfig;
 		this.alarmsService = alarmsService;
@@ -281,38 +279,23 @@ public class DCBStartupEventListener implements ApplicationEventListener<Startup
 		return statusCodeRepository.saveOrUpdate(statusCode);
 	}
 
-	/**
-	 * Create a distributed map controlled by hazelcast and add this node to the node info structure.
-	 */
+	/** Publish this node in the shared roster. */
 	private void registerNode() {
 		try {
-			IMap<String,Map<String,String>> dcbNodeInfo = hazelcastInstance.getMap("DCBNodes");
-			String thisNodeUUID = hazelcastInstance.getCluster().getLocalMember().getUuid().toString();
-
-			Map<String,String> nodeInfo = new HashMap();
-			nodeInfo.put("name",hazelcastInstance.getName().toString());
-			nodeInfo.put("nodeStart",new java.util.Date().toString());
-			nodeInfo.put("scheduledTasks", String.valueOf(appConfig.getScheduledTasks().isEnabled()));
-
-			dcbNodeInfo.put(thisNodeUUID, nodeInfo);
+			nodePresenceRegistry.registerLocalNode(appConfig.getScheduledTasks().isEnabled());
 		}
-		catch ( Exception e ) {
-			log.error("problem",e);
+		catch (Exception error) {
+			log.error("Unable to register this node", error);
 		}
 	}
 
 	@PreDestroy
 	void preDestroy() {
 		try {
-			log.info("preDestroy");
-			IMap<String,Map<String,String>> dcbNodeInfo = hazelcastInstance.getMap("DCBNodes");
-			String thisNodeUUID = hazelcastInstance.getCluster().getLocalMember().getUuid().toString();
-			dcbNodeInfo.remove(thisNodeUUID);
+			nodePresenceRegistry.deregisterLocalNode();
 		}
-		catch ( Exception e ) {
-			log.info("Unable to deregister - likely last instance {}",e.getMessage());
-			// log.error("pre-destroy problem",e);
-			// If this was the last HZ instance, an exception is thrown - lets not pollute the logs as this is OK
+		catch (Exception error) {
+			log.info("Unable to deregister this node: {}", error.getMessage());
 		}
 	}
 

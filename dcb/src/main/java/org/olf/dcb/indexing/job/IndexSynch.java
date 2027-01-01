@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.olf.dcb.coordination.FederatedLockService;
 import org.olf.dcb.core.clustering.RecordClusteringService;
 import org.olf.dcb.core.error.DcbError;
 import org.olf.dcb.operations.OperationsService;
@@ -40,7 +41,6 @@ import reactor.core.scheduler.Schedulers;
 import reactor.function.TupleUtils;
 import reactor.util.function.Tuple2;
 import reactor.util.retry.RetrySpec;
-import services.k_int.federation.reactor.ReactorFederatedLockService;
 import services.k_int.jobs.Job;
 import services.k_int.jobs.JobChunk;
 import services.k_int.jobs.JobChunkProcessor;
@@ -58,7 +58,7 @@ public class IndexSynch implements Job<UUID>, JobChunkProcessor {
 	private final static String JOB_ID = "indexing-job";
 	private final static String JOB_NAME = "Indexing Job";
 	private final ReactiveJobRunnerService jobRunnerService;
-  private final ReactorFederatedLockService lockService;
+  private final FederatedLockService lockService;
 	private final RecordClusteringService clusters;
 	private final SharedIndexService indexer;
 	private final OperationsService operationsService;
@@ -168,7 +168,7 @@ public class IndexSynch implements Job<UUID>, JobChunkProcessor {
 	public void scheduleJob() {
 		buildIndexingStream()
     	// Lock operator returns empty if not acquired
-		  .transformDeferred(lockService.withLockOrEmpty(JOB_ID))
+		  .transformDeferred(work -> lockService.runIfAcquired(JOB_ID, work))
 			.doOnSuccess( res -> {
 				if (res == null) {
 					log.info("{} already running (NOOP)", getName());
@@ -222,7 +222,7 @@ public class IndexSynch implements Job<UUID>, JobChunkProcessor {
 	public void tryStartJob() {
 		jobRunnerService.resetJob(this)
 			.then(buildIndexingStream())
-			.transformDeferred(lockService.withLockOrEmpty(JOB_ID))
+			.transformDeferred(work -> lockService.runIfAcquired(JOB_ID, work))
 			.subscribeOn(Schedulers.boundedElastic())
 			.doOnSuccess( res -> {
 				if (res == null) {

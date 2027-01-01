@@ -7,6 +7,8 @@ in focused docs or module notes.
 
 - `core.model`: persisted domain records and shared value objects.
 - `storage`: repository interfaces and persistence adapters.
+- `coordination`: job-lock and node-presence ports. See
+  `dcb/src/main/java/org/olf/dcb/coordination/MODULE.md`.
 - `request.workflow`: DCB request state machine transitions.
 - `request.fulfilment`: request orchestration and host-facing fulfilment work.
 - `request.lifecycle`: lifecycle strategy and evidence boundaries. See
@@ -56,6 +58,9 @@ extension points, or constraints need more detail than this overview.
   must not directly decide DCB request state.
 - Host LMS implementations must not depend on workflow transitions.
 - Persistence remains behind repositories in `storage`.
+- Jobs and node-roster consumers depend on coordination ports. Hazelcast
+  dependencies belong in `coordination.adapter.hazelcast`. The PostgreSQL
+  adapters use dedicated stores in `storage.postgres`.
 - New cross-module dependencies need an explicit architecture note or backlog
   item.
 - `core.HostLmsDeletionGuard` reads `DcbProfileMembershipRepository` in

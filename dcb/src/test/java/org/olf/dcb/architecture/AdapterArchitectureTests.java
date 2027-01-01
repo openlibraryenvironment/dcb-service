@@ -1,5 +1,6 @@
 package org.olf.dcb.architecture;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -12,8 +13,15 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.olf.dcb.info.DcbInfoSource;
 
-class ProtocolAdapterArchitectureTests {
+import com.tngtech.archunit.ArchConfiguration;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+
+class AdapterArchitectureTests {
+	private static final String ADAPTERS = "org.olf.dcb.coordination.adapter..";
+	private static final String HAZELCAST_ADAPTER = "org.olf.dcb.coordination.adapter.hazelcast..";
+
 	private static final List<ProtocolAdapterBoundary> PROTOCOL_BOUNDARIES
 		= List.of(
 			new ProtocolAdapterBoundary(
@@ -53,7 +61,7 @@ class ProtocolAdapterArchitectureTests {
 	}
 
 	@Test
-	void lifecycleCodeOutsideProtocolAdapterPackagesDoesNotImportAdapters()
+	void adapterDependenciesStayInsideTheirModuleBoundaries()
 		throws IOException {
 
 		final var offenders = new ArrayList<String>();
@@ -78,6 +86,8 @@ class ProtocolAdapterArchitectureTests {
 		assertTrue(offenders.isEmpty(),
 			() -> "Lifecycle abstractions must not depend on protocol adapter packages: "
 				+ offenders);
+
+		assertCoordinationAdapterIsolation();
 	}
 
 	@Test
@@ -104,6 +114,26 @@ class ProtocolAdapterArchitectureTests {
 		assertTrue(offenders.isEmpty(),
 			() -> "Protocol-specific production code must stay inside its adapter package: "
 				+ offenders);
+	}
+
+	private static void assertCoordinationAdapterIsolation() {
+		ArchConfiguration.withThreadLocalScope(config -> {
+			// Direct package dependencies are visible in DCB's class files. Importing the
+			// transitive library graph would use far more memory and adds nothing to these rules.
+			config.setResolveMissingDependenciesFromClassPath(false);
+			var classes = new ClassFileImporter()
+				.importUrl(DcbInfoSource.class.getProtectionDomain().getCodeSource().getLocation());
+			assertTrue(classes.contain(DcbInfoSource.class));
+			assertTrue(classes.contain("org.olf.dcb.coordination.adapter.hazelcast.HazelcastNodePresenceRegistry"));
+
+			noClasses().that().resideOutsideOfPackage(ADAPTERS)
+				.should().dependOnClassesThat().resideInAPackage(ADAPTERS)
+				.check(classes);
+
+			noClasses().that().resideOutsideOfPackage(HAZELCAST_ADAPTER)
+				.should().dependOnClassesThat().resideInAPackage("com.hazelcast..")
+				.check(classes);
+		});
 	}
 
 	private static boolean importsProtocolAdapter(

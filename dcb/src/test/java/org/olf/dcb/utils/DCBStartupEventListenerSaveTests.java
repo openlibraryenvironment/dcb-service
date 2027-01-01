@@ -15,6 +15,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.olf.dcb.coordination.NodePresenceRegistry;
 import org.olf.dcb.core.AppConfig;
 import org.olf.dcb.core.audit.AuditContext;
 import org.olf.dcb.core.audit.AuditedWrites;
@@ -25,8 +26,6 @@ import org.olf.dcb.storage.GrantRepository;
 import org.olf.dcb.storage.HostLmsRepository;
 import org.olf.dcb.storage.StatusCodeRepository;
 import org.olf.dcb.tracking.PollingConfig;
-
-import com.hazelcast.core.HazelcastInstance;
 
 import io.micronaut.context.env.Environment;
 import reactor.core.publisher.Mono;
@@ -42,7 +41,7 @@ class DCBStartupEventListenerSaveTests {
 		auditedWrites = mock(AuditedWrites.class);
 		listener = new DCBStartupEventListener(mock(Environment.class),
 			mock(HostLmsRepository.class), mock(StatusCodeRepository.class), mock(GrantRepository.class), List.of(),
-			mock(HazelcastInstance.class), mock(AppConfig.class), mock(PollingConfig.class), mock(AlarmsService.class),
+			mock(NodePresenceRegistry.class), mock(AppConfig.class), mock(PollingConfig.class), mock(AlarmsService.class),
 			auditedWrites);
 	}
 

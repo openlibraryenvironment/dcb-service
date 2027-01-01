@@ -14,6 +14,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.olf.dcb.coordination.FederatedLockService;
 import org.olf.dcb.availability.job.AvailabilityCheckChunk.AvailabilityCheckChunkBuilder;
 import org.olf.dcb.availability.job.BibAvailabilityCount.Status;
 import org.olf.dcb.core.HostLmsService;
@@ -51,7 +52,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.function.TupleUtils;
 import reactor.util.function.Tuples;
-import services.k_int.federation.reactor.ReactorFederatedLockService;
 import services.k_int.jobs.Job;
 import services.k_int.jobs.JobChunk;
 import services.k_int.jobs.JobChunkProcessor;
@@ -195,13 +195,13 @@ public class AvailabilityCheckJob implements Job<MissingAvailabilityInfo>, JobCh
 	
 	private final BibRecordService bibRecordService;
 	private final ReactiveJobRunnerService jobRunnerService;
-  private final ReactorFederatedLockService lockService;
+  private final FederatedLockService lockService;
   private final OperationsService operations;
 
 	public AvailabilityCheckJob(LiveAvailabilityService liveAvailabilityService, SharedIndexService sharedIndexService,
 			BibRecordService bibRecordService, LocationToAgencyMappingService locationToAgencyMappingService,
 			HostLmsService hostLmsService, BibAvailabilityCountRepository bibCounts,
-			ReactiveJobRunnerService jobRunnerService, ReactorFederatedLockService lockService, OperationsService operations,
+			ReactiveJobRunnerService jobRunnerService, FederatedLockService lockService, OperationsService operations,
 			AvailabilityCheckJobConfig jobConfig) {
 		
 		this.liveAvailabilityService = liveAvailabilityService;
@@ -527,7 +527,7 @@ public class AvailabilityCheckJob implements Job<MissingAvailabilityInfo>, JobCh
 					.orElse(0L))
 			.reduce( Long::sum )
 			.elapsed()
-			.transformDeferred( lockService.withLockOrEmpty(JOB_LOCK) )
+			.transformDeferred(work -> lockService.runIfAcquired(JOB_LOCK, work))
 			.doOnSuccess( res -> {
 				if (res == null) {
 					log.info(JOB_NAME + " allready running (NOOP)");
