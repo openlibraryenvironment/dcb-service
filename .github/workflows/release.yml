@@ -81,11 +81,19 @@ jobs:
           if [ "$BRANCH_NAME" = main ]; then
             set -euo pipefail
             image="$DOCKER_IMAGE:$CANDIDATE_TAG"
-            digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$image")
-            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-            local_config=$(docker image inspect --format '{{.Id}}' "$image")
-            remote_config=$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE@$digest" | jq -er '.config.digest')
-            test "$remote_config" = "$local_config"
+            manifest="$RUNNER_TEMP/oci-candidate-manifest.json"
+            docker buildx imagetools inspect --raw "$image" > "$manifest"
+            digest="sha256:$(sha256sum "$manifest" | cut -d ' ' -f 1)"
+            config=$(jq -er '.config.digest | select(test("^sha256:[a-f0-9]{64}$"))' "$manifest")
+            image_id=$(docker image inspect --format '{{.Id}}' "$image")
+            # Docker image stores can use the manifest, config or local OCI index as the image ID.
+            if [[ "$image_id" != "$digest" && "$image_id" != "$config" ]]; then
+              if ! exported=$(docker image save "$image" | tar -xOf - "blobs/sha256/${config#sha256:}" | sha256sum | cut -d ' ' -f 1) \
+                  || [[ "sha256:$exported" != "$config" ]]; then
+                echo "The published candidate manifest does not match this job's image." >&2
+                exit 1
+              fi
+            fi
             test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
             receipt="$RUNNER_TEMP/oci-publication.env"
             printf 'OCI_SOURCE_COMMIT=%s\nOCI_IMAGE_REPOSITORY=%s\nOCI_IMAGE_TAG=%s\nOCI_IMAGE_DIGEST=%s\n' \
