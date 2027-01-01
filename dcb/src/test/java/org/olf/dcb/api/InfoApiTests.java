@@ -5,18 +5,24 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.olf.dcb.coordination.FederatedLockService;
 import org.olf.dcb.core.interaction.koha.KohaHostLmsClient;
 import org.olf.dcb.core.interaction.koha.KohaOaiPmhIngestSource;
+import org.olf.dcb.stats.StatsService;
 import org.olf.dcb.test.DcbTest;
 import org.olf.dcb.test.HostLmsFixture;
 import org.olf.dcb.test.PatronRequestsFixture;
@@ -28,6 +34,7 @@ import io.micronaut.http.HttpRequest;
 import io.micronaut.http.client.HttpClient;
 import io.micronaut.http.client.annotation.Client;
 import jakarta.inject.Inject;
+import jakarta.inject.Named;
 
 /**
  * The keys DCB adds to {@code /info}, which DCB Admin and operators read. The endpoint itself, and
@@ -47,6 +54,13 @@ class InfoApiTests {
 	private MeterRegistry meterRegistry;
 	@Inject
 	private PatronRequestsFixture patronRequestsFixture;
+	@Inject
+	private StatsService statsService;
+	@Inject
+	private FederatedLockService lockService;
+	@Inject
+	@Named("hazelcast")
+	private FederatedLockService hazelcastLockService;
 
 	@AfterEach
 	void afterEach() {
@@ -59,8 +73,23 @@ class InfoApiTests {
 	 * ever fail with a 404 that carries no message. A key nobody asserts is a key somebody renames.
 	 */
 	@Test
-	void infoSaysWhichBrandAssetStoreIsInUse() {
-		assertThat(dcbSection("branding", "assets", "store"), is("database"));
+	void infoReportsTheBrandAssetStoreAndTheCurrentNodeRoster() {
+		assertSame(hazelcastLockService, lockService);
+		statsService.run();
+		var response = info();
+
+		assertThat(dcbSection(response, "branding", "assets", "store"), is("database"));
+		assertThat(response.get("dcbNodes"), instanceOf(Map.class));
+		var nodes = (Map<?, ?>) response.get("dcbNodes");
+		assertThat(nodes.size(), is(1));
+		var node = nodes.entrySet().iterator().next();
+		assertDoesNotThrow(() -> UUID.fromString((String) node.getKey()));
+		assertThat(node.getValue(), instanceOf(Map.class));
+		var fields = (Map<?, ?>) node.getValue();
+		assertThat(fields.get("name"), instanceOf(String.class));
+		assertThat(fields.get("nodeStart"), instanceOf(String.class));
+		assertThat(fields.get("scheduledTasks"), instanceOf(String.class));
+		assertDoesNotThrow(() -> Long.parseLong((String) fields.get("lastHeartbeat")));
 	}
 
 	/** A Host LMS that cannot produce an ingest source is skipped, not allowed to cut the response short. */
@@ -98,8 +127,8 @@ class InfoApiTests {
 	}
 
 	@SuppressWarnings("unchecked")
-	private Object dcbSection(String... path) {
-		Object value = info().get("dcb");
+	private Object dcbSection(Map<String, Object> response, String... path) {
+		Object value = response.get("dcb");
 		for (var key : path) {
 			value = ((Map<String, Object>) value).get(key);
 		}

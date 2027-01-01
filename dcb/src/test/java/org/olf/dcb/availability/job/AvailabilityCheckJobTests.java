@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.olf.dcb.coordination.FederatedLockService;
 import org.olf.dcb.availability.job.BibAvailabilityCount.Status;
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.clustering.RecordClusteringService.MissingAvailabilityInfo;
@@ -44,7 +45,6 @@ import org.olf.dcb.storage.BibAvailabilityCountRepository;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
-import services.k_int.federation.reactor.ReactorFederatedLockService;
 import services.k_int.jobs.ReactiveJobRunnerService;
 
 class AvailabilityCheckJobTests {
@@ -69,7 +69,7 @@ class AvailabilityCheckJobTests {
 			mock(HostLmsService.class),
 			counts,
 			mock(ReactiveJobRunnerService.class),
-			mock(ReactorFederatedLockService.class),
+			mock(FederatedLockService.class),
 			mock(OperationsService.class),
 			config);
 	}

@@ -13,6 +13,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
+import org.olf.dcb.coordination.FederatedLockService;
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.model.Alarm;
 import org.olf.dcb.core.svc.AlarmsService;
@@ -46,7 +47,6 @@ import services.k_int.utils.UUIDUtils;
 import reactor.function.TupleUtils;
 import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
-import services.k_int.federation.reactor.ReactorFederatedLockService;
 import services.k_int.jobs.JobChunk;
 import services.k_int.jobs.JobChunkProcessor;
 import services.k_int.jobs.JobChunkProcessor.ApplicableChunkTypes;
@@ -65,7 +65,7 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 	private final SourceRecordRepository sourceRecords;
 	private final ReactiveJobRunnerService jobService;
   private final ConcurrencyGroupService concurrency;
-  private final ReactorFederatedLockService lockService;
+  private final FederatedLockService lockService;
 	private final BibRepository bibRepository;
 	private final SourceImportProperties sourceImportProperties;
 	// One alarm, so a broken version check is seen however many records it touches
@@ -73,7 +73,7 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 	private static final Duration INGEST_ALARM_LIFETIME = Duration.ofDays(5);
 	private final AlarmsService alarmsService;
 
-	public SourceRecordService(HostLmsService lmsService, SourceRecordRepository sourceRecords, ReactiveJobRunnerService jobService, ConcurrencyGroupService concurrency, ReactorFederatedLockService lockService, BibRepository bibRepository, SourceImportProperties sourceImportProperties, AlarmsService alarmsService) {
+	public SourceRecordService(HostLmsService lmsService, SourceRecordRepository sourceRecords, ReactiveJobRunnerService jobService, ConcurrencyGroupService concurrency, FederatedLockService lockService, BibRepository bibRepository, SourceImportProperties sourceImportProperties, AlarmsService alarmsService) {
 		log.info("SourceRecordService::init");
 		this.lmsService = lmsService;
 		this.sourceRecords = sourceRecords;
@@ -187,7 +187,7 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 
 		getSourceRecordDataSources()
 			.concatMap(this::nudgeIfStalled)
-			.transformDeferred(lockService.withLockOrEmpty("checkpoint-watchdog"))
+			.transformDeferred(work -> lockService.runIfAcquired("checkpoint-watchdog", work))
 			.subscribe(
 				jobId -> log.info("Nudged stalled checkpoint for job [{}]", jobId),
 				error -> log.error("Checkpoint stall watchdog failed", error));
@@ -569,7 +569,7 @@ public class SourceRecordService implements JobChunkProcessor, ApplicationEventL
 			.map( this::getDataCountForChunk )
 			.reduce( Long::sum )
 			.elapsed()
-			.transformDeferred(lockService.withLockOrEmpty("import-job"))
+			.transformDeferred(work -> lockService.runIfAcquired("import-job", work))
 			.subscribe(
 					TupleUtils.consumer(this::jobSubscriber),
 					this::errorSubscriber);

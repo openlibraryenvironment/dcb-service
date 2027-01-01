@@ -201,7 +201,7 @@ GRADLE_USER_HOME="$PWD/.gradle-codex" ./gradlew :dcb:test --tests 'org.olf.dcb.r
 NCIP plus lifecycle boundary regression:
 
 ```bash
-GRADLE_USER_HOME="$PWD/.gradle-codex" ./gradlew :dcb:test --tests org.olf.dcb.architecture.ProtocolAdapterArchitectureTests --tests 'org.olf.dcb.request.lifecycle.ncip.*' --tests org.olf.dcb.request.lifecycle.placement.RequestPlacementStrategyTests --tests org.olf.dcb.request.lifecycle.tracking.InboundLifecycleMessageHandlerTests --tests org.olf.dcb.request.lifecycle.tracking.RequestTrackingPolicyTests --tests org.olf.dcb.request.workflow.DeclarativeCancellationGuardTests --no-daemon
+GRADLE_USER_HOME="$PWD/.gradle-codex" ./gradlew :dcb:test --tests org.olf.dcb.architecture.AdapterArchitectureTests --tests 'org.olf.dcb.request.lifecycle.ncip.*' --tests org.olf.dcb.request.lifecycle.placement.RequestPlacementStrategyTests --tests org.olf.dcb.request.lifecycle.tracking.InboundLifecycleMessageHandlerTests --tests org.olf.dcb.request.lifecycle.tracking.RequestTrackingPolicyTests --tests org.olf.dcb.request.workflow.DeclarativeCancellationGuardTests --no-daemon
 ```
 
 Full discovery/API-facing workflow tests for NCIP are still a follow-on. The

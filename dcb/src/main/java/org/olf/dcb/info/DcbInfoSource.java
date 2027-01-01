@@ -5,13 +5,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+import org.olf.dcb.coordination.NodePresence;
+import org.olf.dcb.coordination.NodePresenceRegistry;
 import org.olf.dcb.core.AppConfig;
 import org.olf.dcb.ingest.IngestSource;
 import org.olf.dcb.ingest.IngestSourcesProvider;
 import org.reactivestreams.Publisher;
-
-import com.hazelcast.core.HazelcastInstance;
-import com.hazelcast.map.IMap;
 
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.context.env.MapPropertySource;
@@ -31,14 +30,14 @@ public class DcbInfoSource implements InfoSource {
 
 	private final IngestSourcesProvider[] ingestSourcesProviders;
 	private final AppConfig appConfig;
-	private final HazelcastInstance hazelcastInstance;
+	private final NodePresenceRegistry nodePresenceRegistry;
 
 	public DcbInfoSource(IngestSourcesProvider[] ingestSourcesProviders, AppConfig appConfig,
-			HazelcastInstance hazelcastInstance) {
+			NodePresenceRegistry nodePresenceRegistry) {
 
 		this.ingestSourcesProviders = ingestSourcesProviders;
 		this.appConfig = appConfig;
-		this.hazelcastInstance = hazelcastInstance;
+		this.nodePresenceRegistry = nodePresenceRegistry;
 	}
 
 	/**
@@ -48,7 +47,7 @@ public class DcbInfoSource implements InfoSource {
 	 */
 	@Override
 	public Publisher<PropertySource> getSource() {
-		return Flux.concat(getIngestSourceProperties(), getAppConfigProperties(), getDCBNodes())
+		return Flux.concat(getIngestSourceProperties(), getAppConfigProperties(), getNodeProperties())
 				.reduceWith(HashMap<String, Object>::new, (combined, single) -> {
 					combined.putAll(single);
 					return combined;
@@ -81,28 +80,19 @@ public class DcbInfoSource implements InfoSource {
 		return Mono.just(props);
 	}
 
-	private Mono<Map<String, Object>> getDCBNodes() {
-		Map<String, Object> props = new HashMap<>();
-
-		if (hazelcastInstance != null) {
-			IMap<String, Map<String, String>> dcbNodeInfo = hazelcastInstance.getMap("DCBNodes");
-			// log.debug("Got dcbNode info {}",dcbNodeInfo);
-
-			Map<String, Map<String, String>> nodeinfo = new HashMap<>();
-
-			for (var n : dcbNodeInfo) {
-				Map<String, String> m = (Map<String, String>) n.getValue();
-				nodeinfo.put(n.getKey().toString(), m);
-			}
-
-			/*
-			 * IMap<String, StatCounter> stat_counters = hazelcastInstance.getMap("stats");
-			 * props.put("stats", stat_counters);
-			 */
-			props.put("dcbNodes", nodeinfo);
-		}
-
-		return Mono.just(props);
+	private Mono<Map<String, ?>> getNodeProperties() {
+		return nodePresenceRegistry.listNodes()
+			.collectMap(node -> node.id().toString(), this::nodeProperties)
+			.map(nodes -> Map.of("dcbNodes", nodes));
 	}
 
+	private Map<String, String> nodeProperties(NodePresence node) {
+		Map<String, String> properties = new HashMap<>();
+		properties.put("name", node.name());
+		properties.put("nodeStart", node.nodeStart());
+		properties.put("scheduledTasks", Boolean.toString(node.scheduledTasks()));
+		node.lastHeartbeat().ifPresent(heartbeat ->
+			properties.put("lastHeartbeat", Long.toString(heartbeat.toEpochMilli())));
+		return properties;
+	}
 }

@@ -1,4 +1,4 @@
-package services.k_int.hazelcast.federation;
+package org.olf.dcb.coordination.adapter.hazelcast;
 
 import java.util.Optional;
 

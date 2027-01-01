@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
+import org.olf.dcb.coordination.FederatedLockService;
 import org.olf.dcb.ingest.IngestService;
 import org.olf.dcb.storage.ClusterRecordRepository;
 
@@ -27,7 +28,6 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.function.TupleUtils;
-import services.k_int.federation.reactor.ReactorFederatedLockService;
 import services.k_int.micronaut.scheduling.processor.AppTask;
 
 @Slf4j
@@ -41,10 +41,10 @@ public class ClusterHousekeepingService {
 	private final RecordClusteringService recordClusteringService;
 	private final Counter processedClusters;
 	private final LinkedHashSet<String> priorityReprocessingQueue = new LinkedHashSet<>();
-  private final ReactorFederatedLockService lockService;
+  private final FederatedLockService lockService;
 	
 	public ClusterHousekeepingService(ClusterRecordRepository clusterRecordRepo, RecordClusteringService recordClusteringService,
-			ReactorFederatedLockService lockService, MeterRegistry meterRegistry) {
+			FederatedLockService lockService, MeterRegistry meterRegistry) {
 		this.clusterRecordRepo = clusterRecordRepo;
 		this.recordClusteringService = recordClusteringService;
 		this.lockService = lockService;
@@ -200,7 +200,7 @@ public class ClusterHousekeepingService {
 			.takeUntil( count -> count == 0 )
 			.reduce(Long::sum)
 			.elapsed()
-			.transformDeferred( lockService.withLockOrEmpty(TASK_LOCK) )
+			.transformDeferred(work -> lockService.runIfAcquired(TASK_LOCK, work))
 			.doOnSuccess( res -> {
 				if (res == null) {
 					log.info("Cluster Housekeeping allready running (NOOP)");

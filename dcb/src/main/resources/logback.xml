@@ -107,8 +107,7 @@
 	<logger name="io.micronaut.security" level="WARN" />
 
 
-	<logger name="services.k_int.federation" level="INFO"/>
-	<logger name="services.k_int.hazelcast" level="INFO"/>
+	<logger name="org.olf.dcb.coordination.adapter" level="INFO"/>
 	<logger name="services.k_int.jobs.ReactiveJobRunnerService" level="WARN"/>
 
 	<logger name="org.olf.dcb.operations" level="INFO"/>

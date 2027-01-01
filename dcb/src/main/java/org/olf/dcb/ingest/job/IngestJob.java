@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.olf.dcb.coordination.FederatedLockService;
 import org.olf.dcb.core.HostLmsService;
 import org.olf.dcb.core.InstanceConfig;
 import org.olf.dcb.core.audit.ProcessAuditService;
@@ -53,7 +54,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.function.TupleUtils;
 import reactor.util.function.Tuple2;
-import services.k_int.federation.reactor.ReactorFederatedLockService;
 import services.k_int.jobs.Job;
 import services.k_int.jobs.JobChunk;
 import services.k_int.jobs.JobChunkProcessor;
@@ -80,12 +80,12 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 	private final HostLmsService hostLmsService;
 	private final BibRecordService bibRecordService;
 	private final RecordClusteringService recordClusteringService;
-  private final ReactorFederatedLockService lockService;
+  private final FederatedLockService lockService;
 	private final ApplicationEventPublisher<IngestEvent> ingestEventPublisher;
 	private final AtomicInteger lastFetchedPageSize = new AtomicInteger(-1);
 	private final Counter committedRecords;
 	
-	public IngestJob(SourceRecordService sourceRecordService, ConversionService conversionService, ReactiveJobRunnerService jobRunnerService, HostLmsService hostLmsService, RecordClusteringService recordClusteringService, BibRecordService bibRecordService, ReactorFederatedLockService lockService,
+	public IngestJob(SourceRecordService sourceRecordService, ConversionService conversionService, ReactiveJobRunnerService jobRunnerService, HostLmsService hostLmsService, RecordClusteringService recordClusteringService, BibRecordService bibRecordService, FederatedLockService lockService,
 		ApplicationEventPublisher<IngestEvent> ingestEventPublisher, InstanceConfig instanceConfig,
 		MeterRegistry meterRegistry) {
 		this.instanceConfig = instanceConfig;
@@ -452,7 +452,7 @@ public class IngestJob implements Job<IngestOperation>, JobChunkProcessor {
 			})
       // Lock operator returns empty if not acquired; keep EMPTY semantics for callers
 			.transformDeferred(ProcessAuditService.withNewProcessAudit("ingest"))
-      .transformDeferred(lockService.withLockOrEmpty("ingest-job"));
+      .transformDeferred(work -> lockService.runIfAcquired("ingest-job", work));
   }
 	
 	@AppTask

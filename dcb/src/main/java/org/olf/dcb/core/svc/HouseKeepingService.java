@@ -25,7 +25,6 @@ import org.olf.dcb.storage.HostLmsRepository;
 import org.olf.dcb.core.clustering.RecordClusteringService;
 import org.olf.dcb.core.interaction.PingResponse;
 
-import services.k_int.federation.reactor.ReactorFederatedLockService;
 import services.k_int.micronaut.scheduling.processor.AppTask;
 
 import org.olf.dcb.core.svc.AlarmsService;
